@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { NFCTag } from '@/types'
 import { logger } from '@/lib/logger'
 
@@ -62,7 +63,8 @@ class NFCService {
   }
 
   async goToSettings(): Promise<boolean> {
-    if (!NfcManager) return false
+    // iOS has no NFC toggle or settings page — NFC is always on when supported.
+    if (!NfcManager || Platform.OS === 'ios') return false
     try {
       await NfcManager.goToNfcSetting()
       return true
@@ -79,8 +81,13 @@ class NFCService {
     }, timeoutMs)
     
     try {
-      // Request NFC technology
-      const techs = [NfcTech.Ndef, NfcTech.NfcA, NfcTech.IsoDep]
+      // Request NFC technology. On iOS the library maps NfcA → MifareIOS (which
+      // covers NTAG213 and reports its UID). IsoDep is left out on iOS: ISO 7816
+      // sessions need app-specific AIDs in Info.plist, which Noir doesn't use.
+      const techs =
+        Platform.OS === 'ios'
+          ? [NfcTech.NfcA, NfcTech.Ndef]
+          : [NfcTech.Ndef, NfcTech.NfcA, NfcTech.IsoDep]
       await NfcManager.requestTechnology(techs, {
         alertMessage: 'Tap your RFID sticker or NFC card against the back of your phone',
       })
@@ -89,7 +96,8 @@ class NFCService {
       const tag = await NfcManager.getTag()
       if (!tag?.id) return null
 
-      // Handle different ID formats
+      // Handle different ID formats. Both platforms report uppercase hex today;
+      // uppercase anyway so a card linked on Android hashes the same on iOS.
       let uid = ''
       if (typeof tag.id === 'string') {
         uid = tag.id
@@ -99,6 +107,11 @@ class NFCService {
       } else {
         uid = String(tag.id)
       }
+      uid = uid.toUpperCase()
+
+      // iOS keeps its system NFC sheet open until the session ends — tell the
+      // user the read worked before finally{} closes it.
+      if (Platform.OS === 'ios') await NfcManager.setAlertMessageIOS?.('Tag read')?.catch?.(() => {})
 
       return {
         uid,
@@ -141,6 +154,7 @@ class NFCService {
       if (bytes) {
         await NfcManager.writeNdefMessage(bytes)
       }
+      if (Platform.OS === 'ios') await NfcManager.setAlertMessageIOS?.('Tag linked')?.catch?.(() => {})
       return true
     } catch (error) {
       logger.warn('NFC writeTag failed or timed out:', (error as any)?.message ?? error)

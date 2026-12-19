@@ -89,8 +89,31 @@
           ]
         }
       ],
+      [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "Noir uses NFC to link RFID cards and stickers to your wallet, and to process contactless payments.",
+          "includeNdefEntitlement": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Noir uses the camera to scan wallet-address and payment QR codes.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Noir can use Face ID to unlock your wallet if you turn on phone unlock."
+        }
+      ],
       "./plugins/withDisableReleaseLint",
-      "expo-background-task"
+      "./plugins/withSceneLifecycle",
+      "expo-background-task",
+      "expo-sharing"
     ]
   }
 }

@@ -1,3 +1,4 @@
+import type { NfcUnavailableReason } from '@/lib/nfcAvailability'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
@@ -45,6 +46,8 @@ interface AppState {
   isWalletCreated: boolean
   isScanning: boolean
   nfcSupported: boolean
+  /** Why NFC is unusable, when nfcSupported is false (lib/nfcAvailability.ts). Not persisted. */
+  nfcUnavailableReason: NfcUnavailableReason | null
 
   network: StellarNetwork
   security: SecuritySettings
@@ -68,6 +71,7 @@ interface AppState {
   setIsWalletCreated: (val: boolean) => void
   setIsScanning: (val: boolean) => void
   setNfcSupported: (val: boolean) => void
+  setNfcUnavailableReason: (reason: NfcUnavailableReason | null) => void
   setNetwork: (network: StellarNetwork) => void
   setBackgroundLockTimeoutSec: (sec: number) => void
   setDeviceUnlockEnabled: (enabled: boolean) => void
@@ -92,6 +96,7 @@ const initialState = {
   isWalletCreated: false,
   isScanning: false,
   nfcSupported: false,
+  nfcUnavailableReason: null,
   network: stellarNetwork as StellarNetwork,
   security: {
     backgroundLockTimeoutSec: 60,
@@ -140,6 +145,7 @@ export const useAppStore = create<AppState>()(
       setIsWalletCreated: (isWalletCreated) => set({ isWalletCreated }),
       setIsScanning: (isScanning) => set({ isScanning }),
       setNfcSupported: (nfcSupported) => set({ nfcSupported }),
+      setNfcUnavailableReason: (nfcUnavailableReason) => set({ nfcUnavailableReason }),
       setNetwork: (network) => {
         // Keep the on-chain service in lock-step with the UI toggle, otherwise
         // the app queries one network while the explorer link points at another.

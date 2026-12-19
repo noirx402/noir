@@ -65,6 +65,7 @@ export default function RootLayout() {
   const router = useRouter()
   const [ready, setReady] = useState(false)
   const setNfcSupported = useAppStore((s) => s.setNfcSupported)
+  const setNfcUnavailableReason = useAppStore((s) => s.setNfcUnavailableReason)
   const pendingPayments = useAppStore((s) => s.pendingPayments)
   const removePendingPayment = useAppStore((s) => s.removePendingPayment)
   const addTransaction = useAppStore((s) => s.addTransaction)
@@ -105,6 +106,7 @@ export default function RootLayout() {
       await useAppStore.persist.rehydrate()
       const nfcOk = await nfcService.isSupported()
       setNfcSupported(nfcOk)
+      setNfcUnavailableReason(nfcOk ? null : await nfcService.unavailableReason())
 
       // Sync devices against the on-chain device_registry contract.
       // Remove stale local devices that no longer exist on-chain, and add

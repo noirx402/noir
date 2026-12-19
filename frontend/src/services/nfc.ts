@@ -1,5 +1,13 @@
+import { Platform } from 'react-native'
 import { NFCTag } from '@/types'
 import { logger } from '@/lib/logger'
+import { detectTagModel, GET_VERSION_COMMAND } from '@/lib/nfcHardware'
+import {
+  classifyNfcUnavailable,
+  nfcUnavailableCopy,
+  NO_CARD_DETECTED,
+  type NfcUnavailableReason,
+} from '@/lib/nfcAvailability'
 
 /**
  * react-native-nfc-manager is a NATIVE module. It is unavailable in Expo Go and
@@ -22,6 +30,23 @@ try {
   Ndef = mod.Ndef
 } catch {
   NfcManager = null
+}
+
+/**
+ * Wait for `requestTechnology` with a hard deadline. Cancelling the native
+ * request is not enough: when CoreNFC can't start a session at all (iOS
+ * Simulator, iPads, iPhones without NFC) the native callback never fires, so
+ * the promise would hang forever and the UI would spin. Rejects on timeout.
+ */
+export function requestWithTimeout(request: Promise<unknown>, timeoutMs: number): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      NfcManager?.cancelTechnologyRequest?.()?.catch?.(() => {})
+      reject(new Error('NFC request timed out'))
+    }, timeoutMs)
+  })
+  return Promise.race([request, timeout]).finally(() => clearTimeout(timer))
 }
 
 class NFCService {
@@ -52,6 +77,23 @@ class NFCService {
     }
   }
 
+  /** Why NFC can't be used on this phone and build, or null when it can. See lib/nfcAvailability.ts. */
+  async unavailableReason(): Promise<NfcUnavailableReason | null> {
+    return classifyNfcUnavailable(
+      { os: Platform.OS, isPad: Platform.OS === 'ios' && !!(Platform as { isPad?: boolean }).isPad },
+      { hasNativeModule: !!NfcManager, readingAvailable: await this.isSupported() },
+    )
+  }
+
+  /**
+   * The sentence to show when a tap read came back empty: the real reason
+   * when NFC can't work at all, otherwise "no card detected".
+   */
+  async noCardMessage(): Promise<string> {
+    const reason = await this.unavailableReason()
+    return reason ? nfcUnavailableCopy(reason).short : NO_CARD_DETECTED
+  }
+
   async isEnabled(): Promise<boolean> {
     if (!NfcManager) return false
     try {
@@ -62,7 +104,8 @@ class NFCService {
   }
 
   async goToSettings(): Promise<boolean> {
-    if (!NfcManager) return false
+    // iOS has no NFC toggle or settings page — NFC is always on when supported.
+    if (!NfcManager || Platform.OS === 'ios') return false
     try {
       await NfcManager.goToNfcSetting()
       return true
@@ -73,23 +116,31 @@ class NFCService {
 
   async readTag(timeoutMs = 5000): Promise<NFCTag | null> {
     if (!NfcManager || !NfcTech) return null
-    
-    const timer = setTimeout(() => {
-      NfcManager.cancelTechnologyRequest().catch(() => {})
-    }, timeoutMs)
-    
+    if (!(await this.isSupported())) return null
+
     try {
-      // Request NFC technology
-      const techs = [NfcTech.Ndef, NfcTech.NfcA, NfcTech.IsoDep]
-      await NfcManager.requestTechnology(techs, {
-        alertMessage: 'Tap your RFID sticker or NFC card against the back of your phone',
-      })
+      // Request NFC technology. On iOS the library maps NfcA → MifareIOS (which
+      // covers NTAG21x and reports its UID). IsoDep is left out on iOS: ISO 7816
+      // sessions need app-specific AIDs in Info.plist, which Noir doesn't use yet.
+      // Android connects the first tech in the list the tag supports; NfcA goes
+      // first so GET_VERSION can be sent (getTag still reports the NDEF size).
+      const techs =
+        Platform.OS === 'ios'
+          ? [NfcTech.NfcA, NfcTech.Ndef]
+          : [NfcTech.NfcA, NfcTech.Ndef, NfcTech.IsoDep]
+      await requestWithTimeout(
+        NfcManager.requestTechnology(techs, {
+          alertMessage: 'Tap your RFID sticker or NFC card against the back of your phone',
+        }),
+        timeoutMs,
+      )
 
       // Get the tag
       const tag = await NfcManager.getTag()
       if (!tag?.id) return null
 
-      // Handle different ID formats
+      // Handle different ID formats. Both platforms report uppercase hex today;
+      // uppercase anyway so a card linked on Android hashes the same on iOS.
       let uid = ''
       if (typeof tag.id === 'string') {
         uid = tag.id
@@ -99,38 +150,63 @@ class NFCService {
       } else {
         uid = String(tag.id)
       }
+      uid = uid.toUpperCase()
+
+      // Which chip is it? Best effort: a failure here never fails the read.
+      const { model } = detectTagModel({ version: await this.readVersion(), maxSize: tag.maxSize })
+
+      // iOS keeps its system NFC sheet open until the session ends — tell the
+      // user the read worked before finally{} closes it.
+      if (Platform.OS === 'ios') await NfcManager.setAlertMessageIOS?.('Tag read')?.catch?.(() => {})
 
       return {
         uid,
         type: tag.type ?? 'unknown',
         isWritable: tag.isWritable ?? true,
         maxCapacity: tag.maxSize ?? 0,
+        model,
       }
     } catch (error) {
       logger.error('NFC readTag error:', error)
       return null
     } finally {
-      clearTimeout(timer)
       try {
         await NfcManager.cancelTechnologyRequest()
       } catch {}
     }
   }
 
+  /**
+   * Send NXP GET_VERSION to the connected tag. Must run inside an open
+   * technology request. Returns null when the tag refuses it (e.g. NTAG424 DNA
+   * answers it only over ISO-DEP, or Android connected a tech other than NfcA).
+   */
+  private async readVersion(): Promise<number[] | null> {
+    try {
+      const response =
+        Platform.OS === 'ios'
+          ? await NfcManager.sendMifareCommandIOS(GET_VERSION_COMMAND)
+          : await NfcManager.nfcAHandler.transceive(GET_VERSION_COMMAND)
+      return Array.isArray(response) ? response : null
+    } catch {
+      return null
+    }
+  }
+
   async writeTag(data: Record<string, string>, timeoutMs = 15000): Promise<boolean> {
     if (!NfcManager || !NfcTech || !Ndef) return false
-
-    // requestTechnology() waits indefinitely for a tag. If the user already
-    // pulled the card away after the initial scan, provisioning would hang on
-    // "Writing to NFC tag..." forever — cancel the request after timeoutMs.
-    const timer = setTimeout(() => {
-      NfcManager.cancelTechnologyRequest().catch(() => {})
-    }, timeoutMs)
+    if (!(await this.isSupported())) return false
 
     try {
-      await NfcManager.requestTechnology(NfcTech.Ndef, {
-        alertMessage: 'Hold your tag against the phone to link it',
-      })
+      // requestTechnology() waits indefinitely for a tag. If the user already
+      // pulled the card away after the initial scan, provisioning would hang on
+      // "Writing to NFC tag..." forever — give up after timeoutMs.
+      await requestWithTimeout(
+        NfcManager.requestTechnology(NfcTech.Ndef, {
+          alertMessage: 'Hold your tag against the phone to link it',
+        }),
+        timeoutMs,
+      )
 
       const bytes = Ndef.encodeMessage([
         Ndef.textRecord(data.walletAddress ?? ''),
@@ -141,12 +217,12 @@ class NFCService {
       if (bytes) {
         await NfcManager.writeNdefMessage(bytes)
       }
+      if (Platform.OS === 'ios') await NfcManager.setAlertMessageIOS?.('Tag linked')?.catch?.(() => {})
       return true
     } catch (error) {
       logger.warn('NFC writeTag failed or timed out:', (error as any)?.message ?? error)
       return false
     } finally {
-      clearTimeout(timer)
       try {
         await NfcManager.cancelTechnologyRequest()
       } catch {}

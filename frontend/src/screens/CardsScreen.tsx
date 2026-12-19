@@ -42,7 +42,7 @@ export function CardsScreen() {
     try {
       const tag = await nfcService.readTag(10000)
       if (!tag?.uid) {
-        setStatus({ kind: 'error', text: 'No card detected. Try again.' })
+        setStatus({ kind: 'error', text: await nfcService.noCardMessage() })
         return
       }
       const res = await apiService.provisionCard(tag.uid)

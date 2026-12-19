@@ -1,6 +1,15 @@
 # Supported NFC Hardware
 
-Noir's reference implementation supports exactly **one** tag type: **NXP NTAG213**, read by an **Android** phone with NFC. Other tags may work, but they are not validated and are out of scope for this sprint.
+Sprint 1 validated exactly **one** tag type: **NXP NTAG213**, read by an **Android** phone with NFC.
+
+Sprint 2 extends this to iOS and to four NXP tags behind one hardware layer. Status as of Sprint 2, Week 1:
+
+| Tag | Detected by the hardware layer | Validated for payment | Taps authenticated |
+|-----|-------------------------------|-----------------------|--------------------|
+| NTAG213 | ✅ in code, Android + iOS (on-device check pending) | ✅ Android (Sprint 1); iOS on-device run pending | No (static UID) |
+| NTAG215 | ✅ in code, Android + iOS (on-device check pending) | ⏳ Week 2 | No (static UID) |
+| NTAG216 | ✅ in code, Android + iOS (on-device check pending) | ⏳ Week 2 | No (static UID) |
+| NTAG424 DNA | 🟡 parser ready; reading it needs ISO-DEP (Week 3) | ⏳ Week 3 | Yes (SUN messages, Week 3) |
 
 ## NTAG213 at a glance
 
@@ -27,7 +36,7 @@ A cloned UID cannot spend anything on its own. Spending needs the agent key, whi
 
 ## How a tag becomes a `device_hash`
 
-1. **Read.** [`frontend/src/services/nfc.ts`](../frontend/src/services/nfc.ts) uses `react-native-nfc-manager` and requests `NfcA`, `Ndef` or `IsoDep`. It returns the tag's `id` as a hex string: the library's string form as-is, or a byte array converted to lowercase hex.
+1. **Read.** [`frontend/src/services/nfc.ts`](../frontend/src/services/nfc.ts) uses `react-native-nfc-manager` and requests `NfcA`, `Ndef` or `IsoDep` (iOS: `NfcA` and `Ndef`). It returns the tag's `id` as an **uppercase** hex string on both platforms: the library's string form, or a byte array converted to hex, then uppercased.
 2. **Hash.** The app computes `SHA-256` over the **UTF-8 bytes of that UID string** (not the raw 7 bytes):
 
    ```ts
@@ -47,6 +56,32 @@ Reproduce a hash on the command line:
 printf '%s' '<UID string exactly as read>' | sha256sum
 ```
 
+## Hardware layer: which chip is it?
+
+The UID says *which* tag it is; the hardware layer in [`frontend/src/lib/nfcHardware.ts`](../frontend/src/lib/nfcHardware.ts) says *what kind* of tag it is. Every `NFCTag` returned by `nfcService.readTag()` now carries a `model`: `NTAG213`, `NTAG215`, `NTAG216`, `NTAG424_DNA` or `unknown`. Detection never fails a read; if nothing matches, the model is `unknown` and the UID flow works as before.
+
+Signals, strongest first:
+
+1. **GET_VERSION** (NXP command `0x60`), sent inside the same NFC session: `nfcAHandler.transceive` on Android, `sendMifareCommandIOS` on iOS. The answer names the chip exactly:
+
+   | Chip | GET_VERSION response | Storage byte | Protocol byte |
+   |------|----------------------|--------------|---------------|
+   | NTAG213 | `00 04 04 02 01 00 0F 03` | `0F` | `03` (Type 2) |
+   | NTAG215 | `00 04 04 02 01 00 11 03` | `11` | `03` |
+   | NTAG216 | `00 04 04 02 01 00 13 03` | `13` | `03` |
+   | NTAG424 DNA | `04 04 02 30 00 11 05` (ISO-DEP) | `11` | `05` (ISO 14443-4) |
+
+   NTAG215 and NTAG424 DNA share storage byte `11`, so the parser checks the protocol byte too.
+2. **NDEF capacity** (Android only), when GET_VERSION is refused: about 137 bytes → NTAG213, 492–504 → NTAG215, 868–888 → NTAG216. Capacity cannot identify an NTAG424 DNA.
+
+Android connects the first technology in the request list that the tag supports. `NfcA` is listed first so GET_VERSION can be sent; the UID, and so the `device_hash`, is the same whichever technology connects.
+
+Unit tests: [`frontend/tests/03b-nfc-hardware.test.ts`](../frontend/tests/03b-nfc-hardware.test.ts) (datasheet responses for all four chips, unknown vendors, capacity fallback).
+
+## iOS setup
+
+See [iOS Setup](ios-setup.md) for the Core NFC entitlement, signing and TestFlight. In short: NFC is always on, reading happens only inside Apple's system sheet, and the antenna is at the top edge of the iPhone.
+
 ## Android setup
 
 - **Permission.** [`frontend/app.json`](../frontend/app.json) declares only `android.permission.NFC` for NFC. Nothing else is needed.
@@ -64,8 +99,8 @@ printf '%s' '<UID string exactly as read>' | sha256sum
 | Revoked tag can be registered again | `test_revoke_removes_entry_enabling_re_registration` |
 | Physical NTAG213 on a real phone | ⏳ To do: on-device run still pending (see [to-do](README.md#still-to-do)) |
 
-## Not supported in this sprint
+## Not supported
 
-iOS (Core NFC), Mifare Classic, NTAG215/216 (likely to work, since they share the UID behaviour, but unvalidated), HCE phone-as-card, wearables, and writing data to tags.
+MIFARE Classic, NFC hardware other than the four NXP tags above (including bank cards and wearables), HCE phone-as-card, and storing data on tags.
 
-Related: [Walkthrough](walkthrough.md) · [Architecture](architecture.md)
+Related: [iOS Setup](ios-setup.md) · [Walkthrough](walkthrough.md) · [Architecture](architecture.md)

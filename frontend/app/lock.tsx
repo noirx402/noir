@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { View, Text, StyleSheet, Image, TouchableOpacity, AppState, TextInput, KeyboardAvoidingView, Platform } from 'react-native'
+import { unlockCopy } from '@/lib/unlockCopy'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
@@ -162,7 +163,7 @@ export default function LockScreen() {
           <PrimaryButton icon="lock-open-outline" label="Unlock" onPress={unlockWithPassword} disabled={busy || !pw || isLockedOut} />
           {options.device && (
             <TextAction
-              label={options.deviceBiometric ? 'Use fingerprint or face' : 'Use phone screen lock'}
+              label={options.deviceBiometric ? unlockCopy.biometricAction : unlockCopy.deviceAction}
               onPress={unlockWithDevice}
               disabled={busy}
             />

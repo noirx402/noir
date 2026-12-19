@@ -1,6 +1,7 @@
 import { colorWithOpacity } from '@/constants/designTokens'
 import { useCallback, useState } from 'react'
 import { View, Text, StyleSheet, ScrollView, Switch } from 'react-native'
+import { unlockCopy } from '@/lib/unlockCopy'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -101,7 +102,7 @@ export function SecurityScreen() {
         <ListRow
           icon={device.biometric ? 'finger-print-outline' : 'phone-portrait-outline'}
           title="Phone unlock"
-          subtitle={device.secured ? 'Fingerprint, face or phone PIN before the password' : 'Set a screen lock on your phone to use this'}
+          subtitle={device.secured ? unlockCopy.securitySubtitle : unlockCopy.securityUnavailable}
           disabled={!device.secured}
           right={
             <Switch

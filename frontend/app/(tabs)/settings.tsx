@@ -8,6 +8,7 @@ import { popup } from '@/components/popup/Popup'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NetworkPicker } from '@/components/NetworkPicker'
 import { PageTitle, SectionLabel, ListRow, TextAction } from '@/components/ui/List'
+import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useAppStore } from '@/store/useAppStore'
 import { useToast } from '@/components/ToastProvider'
 import { Colors, Spacing, FontSize, Fonts } from '@/constants/theme'
@@ -22,7 +23,7 @@ function lockLabel(sec: number): string {
 export default function SettingsScreen() {
   const router = useRouter()
   const toast = useToast()
-  const { user, nfcSupported, security, reset } = useAppStore()
+  const { user, nfcSupported, nfcUnavailableReason, security, reset } = useAppStore()
   const [busy, setBusy] = useState(false)
   const name = user?.displayName?.trim() || 'My wallet'
   const key = user?.stellarPublicKey
@@ -73,7 +74,7 @@ export default function SettingsScreen() {
 
         <SectionLabel title="Network" />
         <ListRow icon="git-network-outline" title="Stellar network" right={<NetworkPicker align="right" />} />
-        <ListRow icon="radio-outline" title="NFC" value={nfcSupported ? 'Available' : 'Unavailable'} valueColor={nfcSupported ? Colors.success : Colors.danger} last />
+        <ListRow icon="radio-outline" title="NFC" value={nfcSupported ? 'Available' : nfcUnavailableCopy(nfcUnavailableReason ?? 'no-hardware').status} valueColor={nfcSupported ? Colors.success : Colors.danger} last />
 
         <SectionLabel title="Cards & alerts" />
         <ListRow icon="card-outline" title="Cards" subtitle="Add any NFC card or sticker, or revoke one" chevron onPress={() => router.push('/cards')} />

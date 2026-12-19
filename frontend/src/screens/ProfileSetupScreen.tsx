@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { View, Text, StyleSheet, TextInput, KeyboardAvoidingView, Platform, ScrollView } from 'react-native'
+import { unlockCopy } from '@/lib/unlockCopy'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
@@ -107,7 +108,7 @@ export function ProfileSetupScreen() {
               <Ionicons name="key-outline" size={44} color={Colors.gold} style={styles.keyIcon} />
               <Text style={styles.title}>Create wallet password</Text>
               <Text style={styles.subtitle}>
-                You’ll use this to unlock Noir. You can also turn on fingerprint or phone unlock in Security settings.
+                You’ll use this to unlock Noir. You can also turn on {unlockCopy.setupHint} in Security settings.
               </Text>
 
               <NewPasswordFields

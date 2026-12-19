@@ -46,6 +46,21 @@ describe('NFC Service', () => {
   })
 })
 
+describe('requestWithTimeout', () => {
+  // iOS Simulator / iPads: CoreNFC can't start a session and the native
+  // requestTechnology callback never fires. The wait must still end.
+  it('rejects when the native request never settles', async () => {
+    const { requestWithTimeout } = await import('@/services/nfc')
+    const never = new Promise(() => {})
+    await expect(requestWithTimeout(never, 50)).rejects.toThrow('NFC request timed out')
+  })
+
+  it('resolves with the native result when a tag arrives in time', async () => {
+    const { requestWithTimeout } = await import('@/services/nfc')
+    await expect(requestWithTimeout(Promise.resolve('Ndef'), 1000)).resolves.toBe('Ndef')
+  })
+})
+
 describe('useNfc Hook (logic only)', () => {
   it('exports a function', async () => {
     const { useNfc } = await import('@/hooks/useNfc')

@@ -88,7 +88,7 @@ export function ReceiveScreen() {
       const tag = await nfcService.readTag(10000)
 
       if (!tag?.uid) {
-        fail('No card detected — hold the card flat against the back of the phone and try again.')
+        fail(await nfcService.noCardMessage())
         return
       }
 

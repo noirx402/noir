@@ -30,6 +30,12 @@ All of this is already in the repo:
 
 The *NFC Tag Reading* capability is only available to **paid** Apple Developer Program members ($99/year). A free Apple ID can build for the Simulator but cannot sign an NFC app for a real iPhone or use TestFlight.
 
+### Unsigned or sideloaded builds have no NFC
+
+An unsigned IPA (like `noir-unsigned.ipa` on the Beta-Testing release) can be installed with AltStore or Sideloadly and a free Apple ID, but the free signing drops the NFC entitlement. Core NFC then reports `readingAvailable = false`, the same answer as a phone with no reader, even on an iPhone 15.
+
+The app recognises this case (`frontend/src/lib/nfcAvailability.ts`): on an iPhone it says *NFC is off in this build* and points to TestFlight instead of claiming the phone has no NFC reader. Settings shows NFC as *Not in this build*. Wallet, send, receive and QR payments work; linking a card and Tap to Pay need a build signed by a paid account. A free-signed app also stops opening after 7 days.
+
 ## Build options
 
 | Goal | Command (from `frontend/`) | Account needed |

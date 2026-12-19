@@ -21,6 +21,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen'
 import { useAppStore } from '@/store/useAppStore'
 import { readCardHash, resolveCardRecipient } from '@/lib/cardTap'
+import { nfcService } from '@/services/nfc'
 import { sendXlm } from '@/lib/sendPayment'
 import { parsePaymentQr } from '@/lib/paymentQr'
 import { Segmented } from '@/components/ui/Segmented'
@@ -138,7 +139,7 @@ export function SendScreen() {
     try {
       const card = await readCardHash()
       if (!card) {
-        setError('No card detected — hold the card flat against the back of the phone and try again.')
+        setError(await nfcService.noCardMessage())
         return
       }
       setNfcState('resolving')

@@ -78,7 +78,7 @@ export function MerchantPosScreen() {
         if (Platform.OS !== 'web') {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
         }
-        setLastError('No NFC tag detected — hold a card near the reader')
+        setLastError(await nfcService.noCardMessage())
         setPaymentState('idle')
         return
       }
@@ -205,7 +205,7 @@ export function MerchantPosScreen() {
     try {
       const card = await readCardHash()
       if (!card) {
-        setLastError('No card detected — hold the card flat against the back of the phone and try again.')
+        setLastError(await nfcService.noCardMessage())
         return
       }
       setSendState('resolving')

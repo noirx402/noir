@@ -67,3 +67,12 @@ describe('useNfc Hook (logic only)', () => {
     expect(typeof useNfc).toBe('function')
   })
 })
+
+describe('nfcService.noCardMessage', () => {
+  it('explains the real cause instead of "no card detected" when NFC is unusable', async () => {
+    const { nfcService } = await import('@/services/nfc')
+    // No native module in the test runner.
+    expect(await nfcService.unavailableReason()).toBe('no-native-module')
+    expect(await nfcService.noCardMessage()).toBe('This version of the app was built without NFC support.')
+  })
+})

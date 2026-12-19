@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { Buffer } from 'buffer'
+import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useNfc } from '@/hooks/useNfc'
 import { useAppStore } from '@/store/useAppStore'
 import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
@@ -115,7 +116,7 @@ function describeError(registerError: string, scanError: string | null) {
 
 export function DeviceProvisioningScreen() {
   const router = useRouter()
-  const { isSupported, isEnabled, lastTag, error, scanTag, goToNfcSettings, clearTag } = useNfc()
+  const { isSupported, unavailableReason, isEnabled, lastTag, error, scanTag, goToNfcSettings, clearTag } = useNfc()
   const { user, addDevice, network } = useAppStore()
   const [step, setStep] = useState<Step>('intro')
   const [label, setLabel] = useState('')
@@ -366,7 +367,8 @@ export function DeviceProvisioningScreen() {
 
   let content: React.ReactNode = null
   if (step === 'intro' && !isSupported) {
-    content = <ErrorState icon="phone-portrait-outline" tone="neutral" title="This phone can’t read cards" message="It has no NFC reader. You can still send and receive XLM — just not tap to pay." primary={{ label: 'Back to wallet', onPress: close }} />
+    const copy = nfcUnavailableCopy(unavailableReason ?? 'no-hardware')
+    content = <ErrorState icon="phone-portrait-outline" tone="neutral" title={copy.title} message={copy.message} primary={{ label: 'Back to wallet', onPress: close }} />
   } else if (step === 'intro' && !isEnabled) {
     content = <ErrorState icon="radio-outline" tone="neutral" title="NFC is off" message="Turn on NFC in your phone’s settings to link a card." primary={{ label: 'Open NFC settings', icon: 'settings-outline', onPress: goToNfcSettings }} secondary={{ label: 'Not now', onPress: close }} />
   } else if (step === 'intro') {

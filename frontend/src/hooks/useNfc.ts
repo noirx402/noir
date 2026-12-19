@@ -2,9 +2,11 @@ import { useEffect, useState, useCallback } from 'react'
 import { AppState } from 'react-native'
 import { nfcService } from '@/services/nfc'
 import { NFCTag } from '@/types'
+import type { NfcUnavailableReason } from '@/lib/nfcAvailability'
 
 export function useNfc() {
   const [isSupported, setIsSupported] = useState(false)
+  const [unavailableReason, setUnavailableReason] = useState<NfcUnavailableReason | null>(null)
   const [isEnabled, setIsEnabled] = useState(false)
   const [isScanning, setIsScanning] = useState(false)
   const [lastTag, setLastTag] = useState<NFCTag | null>(null)
@@ -14,6 +16,7 @@ export function useNfc() {
     ;(async () => {
       const supported = await nfcService.isSupported()
       setIsSupported(supported)
+      if (!supported) setUnavailableReason(await nfcService.unavailableReason())
       if (supported) {
         const enabled = await nfcService.isEnabled()
         setIsEnabled(enabled)
@@ -85,6 +88,7 @@ export function useNfc() {
 
   return {
     isSupported,
+    unavailableReason,
     isEnabled,
     isScanning,
     lastTag,

@@ -2,6 +2,12 @@ import { Platform } from 'react-native'
 import { NFCTag } from '@/types'
 import { logger } from '@/lib/logger'
 import { detectTagModel, GET_VERSION_COMMAND } from '@/lib/nfcHardware'
+import {
+  classifyNfcUnavailable,
+  nfcUnavailableCopy,
+  NO_CARD_DETECTED,
+  type NfcUnavailableReason,
+} from '@/lib/nfcAvailability'
 
 /**
  * react-native-nfc-manager is a NATIVE module. It is unavailable in Expo Go and
@@ -69,6 +75,23 @@ class NFCService {
     } catch {
       return false
     }
+  }
+
+  /** Why NFC can't be used on this phone and build, or null when it can. See lib/nfcAvailability.ts. */
+  async unavailableReason(): Promise<NfcUnavailableReason | null> {
+    return classifyNfcUnavailable(
+      { os: Platform.OS, isPad: Platform.OS === 'ios' && !!(Platform as { isPad?: boolean }).isPad },
+      { hasNativeModule: !!NfcManager, readingAvailable: await this.isSupported() },
+    )
+  }
+
+  /**
+   * The sentence to show when a tap read came back empty: the real reason
+   * when NFC can't work at all, otherwise "no card detected".
+   */
+  async noCardMessage(): Promise<string> {
+    const reason = await this.unavailableReason()
+    return reason ? nfcUnavailableCopy(reason).short : NO_CARD_DETECTED
   }
 
   async isEnabled(): Promise<boolean> {

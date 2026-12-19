@@ -111,7 +111,9 @@
         }
       ],
       "./plugins/withDisableReleaseLint",
-      "expo-background-task"
+      "./plugins/withSceneLifecycle",
+      "expo-background-task",
+      "expo-sharing"
     ]
   }
 }

@@ -1,6 +1,7 @@
 import { Platform } from 'react-native'
 import { NFCTag } from '@/types'
 import { logger } from '@/lib/logger'
+import { detectTagModel, GET_VERSION_COMMAND } from '@/lib/nfcHardware'
 
 /**
  * react-native-nfc-manager is a NATIVE module. It is unavailable in Expo Go and
@@ -96,12 +97,14 @@ class NFCService {
 
     try {
       // Request NFC technology. On iOS the library maps NfcA → MifareIOS (which
-      // covers NTAG213 and reports its UID). IsoDep is left out on iOS: ISO 7816
-      // sessions need app-specific AIDs in Info.plist, which Noir doesn't use.
+      // covers NTAG21x and reports its UID). IsoDep is left out on iOS: ISO 7816
+      // sessions need app-specific AIDs in Info.plist, which Noir doesn't use yet.
+      // Android connects the first tech in the list the tag supports; NfcA goes
+      // first so GET_VERSION can be sent (getTag still reports the NDEF size).
       const techs =
         Platform.OS === 'ios'
           ? [NfcTech.NfcA, NfcTech.Ndef]
-          : [NfcTech.Ndef, NfcTech.NfcA, NfcTech.IsoDep]
+          : [NfcTech.NfcA, NfcTech.Ndef, NfcTech.IsoDep]
       await requestWithTimeout(
         NfcManager.requestTechnology(techs, {
           alertMessage: 'Tap your RFID sticker or NFC card against the back of your phone',
@@ -126,6 +129,9 @@ class NFCService {
       }
       uid = uid.toUpperCase()
 
+      // Which chip is it? Best effort: a failure here never fails the read.
+      const { model } = detectTagModel({ version: await this.readVersion(), maxSize: tag.maxSize })
+
       // iOS keeps its system NFC sheet open until the session ends — tell the
       // user the read worked before finally{} closes it.
       if (Platform.OS === 'ios') await NfcManager.setAlertMessageIOS?.('Tag read')?.catch?.(() => {})
@@ -135,6 +141,7 @@ class NFCService {
         type: tag.type ?? 'unknown',
         isWritable: tag.isWritable ?? true,
         maxCapacity: tag.maxSize ?? 0,
+        model,
       }
     } catch (error) {
       logger.error('NFC readTag error:', error)
@@ -143,6 +150,23 @@ class NFCService {
       try {
         await NfcManager.cancelTechnologyRequest()
       } catch {}
+    }
+  }
+
+  /**
+   * Send NXP GET_VERSION to the connected tag. Must run inside an open
+   * technology request. Returns null when the tag refuses it (e.g. NTAG424 DNA
+   * answers it only over ISO-DEP, or Android connected a tech other than NfcA).
+   */
+  private async readVersion(): Promise<number[] | null> {
+    try {
+      const response =
+        Platform.OS === 'ios'
+          ? await NfcManager.sendMifareCommandIOS(GET_VERSION_COMMAND)
+          : await NfcManager.nfcAHandler.transceive(GET_VERSION_COMMAND)
+      return Array.isArray(response) ? response : null
+    } catch {
+      return null
     }
   }
 

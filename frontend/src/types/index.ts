@@ -1,3 +1,5 @@
+import type { TagModel } from '@/lib/nfcHardware'
+
 export type UserRole = 'consumer' | 'merchant'
 
 export type StellarNetwork = 'testnet' | 'mainnet'
@@ -81,6 +83,8 @@ export interface NFCTag {
   type: string
   isWritable: boolean
   maxCapacity: number
+  /** Chip model from the NFC hardware layer (lib/nfcHardware.ts). */
+  model: TagModel
 }
 
 export interface ChatMessage {

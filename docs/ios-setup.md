@@ -1,0 +1,68 @@
+# iOS Setup
+
+Sprint 2 brings the Noir reference wallet to iPhone. This guide covers building the app for iOS, installing it on a phone, and distributing it through TestFlight.
+
+> [!NOTE]
+> This guide is being written during Sprint 2. Week 1 covers the build, Core NFC and TestFlight setup. Wallet, payment and multi-tag steps come in later weeks.
+
+## Declared test device
+
+The SOW validates **one** iPhone model and iOS version. Results on other models are not part of this sprint.
+
+| | Value |
+|---|---|
+| iPhone model | _to be declared_ (any iPhone 7 or later can read NFC tags) |
+| iOS version | _to be declared_ |
+| Simulator used for build checks | iPhone 18 Pro Simulator, iOS 27.3 (has no NFC) |
+| Xcode | 27 |
+| Expo SDK | 57 |
+
+## What the iOS build needs
+
+All of this is already in the repo:
+
+- **Core NFC entitlement and usage string.** The `react-native-nfc-manager` config plugin in [`frontend/app.json`](../frontend/app.json) adds the *NFC Tag Reading* entitlement (NDEF + TAG formats) and `NFCReaderUsageDescription`. Without it, Core NFC sessions fail.
+- **Bundle identifier.** `com.noirwallet.app` (`ios.bundleIdentifier` in `app.json`).
+- **UIScene life cycle.** Required by apps built with the iOS 27 SDK; handled by the local config plugin added in commit `0ecbabf`.
+- **Tag polling.** On iOS, [`nfc.ts`](../frontend/src/services/nfc.ts) requests `NfcA` (mapped to MIFARE, which covers NTAG21x) and `Ndef`. `IsoDep` is left out because ISO 7816 sessions need app-specific AIDs in `Info.plist`; NTAG424 DNA support (Week 3) will add them.
+
+## Apple Developer account
+
+The *NFC Tag Reading* capability is only available to **paid** Apple Developer Program members ($99/year). A free Apple ID can build for the Simulator but cannot sign an NFC app for a real iPhone or use TestFlight.
+
+## Build options
+
+| Goal | Command (from `frontend/`) | Account needed |
+|---|---|---|
+| Check the build on the Simulator (no NFC) | `npx expo run:ios` or `eas build -p ios --profile ios-simulator` | None |
+| Install on your own iPhone over USB | `npx expo run:ios --device --configuration Release` | Paid |
+| Install on registered iPhones (ad hoc) | `eas device:create`, then `eas build -p ios --profile preview` | Paid |
+| TestFlight | `eas build -p ios --profile production`, then `eas submit -p ios` | Paid |
+
+Every EAS profile extends `base` in [`frontend/eas.json`](../frontend/eas.json), which carries the Testnet contract IDs, so iOS builds point at the same contracts as Android.
+
+## TestFlight pipeline
+
+1. **Create the app record.** In [App Store Connect](https://appstoreconnect.apple.com), go to *Apps → +* and create *Noir* with bundle ID `com.noirwallet.app`. EAS can also create it on the first submit.
+2. **Build.** `eas build -p ios --profile production`. On the first run EAS asks for your Apple ID and creates the distribution certificate and provisioning profile (with the NFC entitlement). `autoIncrement` bumps the build number on every build.
+3. **Submit.** `eas submit -p ios --latest`. The first time, EAS asks for the App Store Connect app ID. Save it under `submit.production.ios.ascAppId` in `eas.json` so later submits don't ask again.
+4. **Testers.** In App Store Connect, open *TestFlight*:
+   - *Internal testers* (people on your App Store Connect team) can install as soon as the build finishes processing.
+   - *External testers* (anyone with an email) need one short Beta App Review for the first build.
+5. **Install.** Testers install Apple's TestFlight app, open the invite, and tap *Install*. Builds expire after 90 days.
+
+Never put Apple credentials or API keys in `eas.json`; use `eas credentials` or `eas env`.
+
+## NFC on iPhone: how it differs from Android
+
+| | Android | iOS |
+|---|---|---|
+| NFC on/off | User toggle; the app can open the setting | Always on; no setting |
+| Reading | Background dispatch or app session | Only inside an app session, which shows Apple's system sheet |
+| Antenna | Usually the upper back | Top edge of the phone |
+| Session limit | None | Core NFC ends a session after about 60 seconds |
+| Tag types | NfcA, Ndef, IsoDep, … | MIFARE (NTAG21x), ISO 7816 (needs AIDs), ISO 15693, FeliCa |
+
+Both platforms report the tag UID as uppercase hex, so a tag linked on Android hashes to the same `device_hash` on iOS. See [Supported NFC Hardware](nfc-hardware.md).
+
+Related: [Supported NFC Hardware](nfc-hardware.md) · [Installation](installation.md)

@@ -94,6 +94,21 @@ Evidence index: [`docs/evidence-package.md`](docs/evidence-package.md).
 
 ---
 
+## Sprint 2 (iOS + multi-tag NFC) — Week 1
+
+SOW Week 1: configure iOS, code signing, Core NFC entitlements and the TestFlight pipeline; declare the supported iPhone model and iOS version; Core NFC reader sessions; start the shared NFC hardware layer with NTAG213 on both platforms.
+
+- [x] React Native project configured for iOS: Core NFC entitlement + usage string, bundle ID, UIScene life cycle (`7d3fb83`, `0ecbabf`)
+- [x] App builds and launches on the iPhone 18 Pro Simulator, iOS 27.3 (`0ecbabf`)
+- [x] Core NFC reader sessions: NfcA → MIFARE for NTAG21x, timeout guard, no hang (`2b3f430`)
+- [x] NFC hardware layer interface: `frontend/src/lib/nfcHardware.ts` (GET_VERSION + capacity detection for NTAG213/215/216/424 DNA); `readTag()` returns `model`; 11 unit tests
+- [x] iOS setup guide started: `docs/ios-setup.md` (build options, TestFlight pipeline); `docs/nfc-hardware.md` updated
+- [ ] Declare the supported iPhone model and iOS version (`docs/ios-setup.md#declared-test-device`)
+- [ ] Paid Apple Developer account → `eas build -p ios --profile production` + `eas submit -p ios` → first TestFlight build
+- [ ] On-device: Core NFC reads an NTAG213 on the declared iPhone, `model` = `NTAG213` on both platforms
+
+---
+
 ## CI Status
 
 Workflows live in `.github/workflows/`. Both now run on the Instaward branches (`instaward`, `instaward-staging`, `instaward-development`) as well as `main` — previously `frontend.yml` only triggered on `main`, so no Instaward push ever ran CI.

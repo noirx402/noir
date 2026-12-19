@@ -85,7 +85,8 @@ export function ReceiptScreen() {
         await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Save receipt' })
         return
       }
-      await MediaLibrary.saveToLibraryAsync(uri)
+      // SDK 57's expo-media-library: saveToLibraryAsync is a stub that throws.
+      await MediaLibrary.Asset.create(uri)
       setToast({ visible: true, type: 'success', title: 'Saved', message: 'Receipt saved to your photos' })
     } catch (e: any) {
       logger.warn('receipt save failed:', e?.message)

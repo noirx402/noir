@@ -6,6 +6,8 @@ import { KeyStore } from './keys.js'
 import { RateLimiter } from './ratelimit.js'
 import { WebhookHub } from './webhooks.js'
 import { PaymentRelay } from './relay.js'
+import { GaianClient } from './gaian.js'
+import { GaianBridge } from './gaianRoutes.js'
 
 const cfg = loadConfig()
 const keys = new KeyStore(cfg.keys)
@@ -30,9 +32,12 @@ const server = createServer(createApp({
       return [device.owner, device.agent, ...(policy ? [policy.agent] : [])]
     },
   }) : undefined,
+  gaian: cfg.gaian
+    ? new GaianBridge({ client: new GaianClient(cfg.gaian), defaultCountry: cfg.gaian.country })
+    : undefined,
 }))
 
-server.listen(cfg.port, () => log(`listening on :${cfg.port} (${keys.size} key(s), contracts ${client.contracts.paymentEscrow.slice(0, 6)}…)`))
+server.listen(cfg.port, () => log(`listening on :${cfg.port} (${keys.size} key(s), Gaian ${cfg.gaian ? cfg.gaian.baseUrl : 'off'}, contracts ${client.contracts.paymentEscrow.slice(0, 6)}…)`))
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => { hub.close(); server.close(() => process.exit(0)) })

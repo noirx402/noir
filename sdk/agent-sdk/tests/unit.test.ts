@@ -402,3 +402,14 @@ describe('NTAG 424 DNA SUN (AN12196 example, all-zero keys)', () => {
     expect(parseSunUrl('https://noir.example/t?uid=04DE')).toBeNull()
   })
 })
+
+describe('requestAuthSubject', () => {
+  it('binds method, path and the exact body', async () => {
+    const { requestAuthSubject } = await import('../src/index.js')
+    const a = requestAuthSubject('post', '/v1/gaian/orders', '{"quoteId":"qt_1"}')
+    expect(a).toMatch(/^POST \/v1\/gaian\/orders [0-9a-f]{64}$/)
+    expect(requestAuthSubject('POST', '/v1/gaian/orders', '{"quoteId":"qt_2"}')).not.toBe(a)
+    // SHA-256 of the empty string
+    expect(requestAuthSubject('GET', '/x', '')).toBe('GET /x e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
+  })
+})

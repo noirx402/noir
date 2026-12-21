@@ -12,7 +12,7 @@
  * refuses a nonce it has already signed). The contract adds its own
  * per-(device, agent) nonce, so a replayed transaction fails on-chain too.
  */
-import { Keypair, StrKey } from '@stellar/stellar-sdk'
+import { Keypair, StrKey, hash } from '@stellar/stellar-sdk'
 import { normalizeDeviceHash } from './hash.js'
 import { toHex } from './bytes.js'
 import type { NoirAgentPolicy, PaymentRefusal } from './client.js'
@@ -193,7 +193,18 @@ export function nextAuthorizeNonce(lastUsed: bigint | null, now: number = Date.n
 // `noir-relay:<action>\n<subject>\n<unix seconds>` with their wallet key; the
 // relay checks the signer owns the card in device_registry.
 
-export type RelayAction = 'poll' | 'result'
+/** poll/result: the payment-request relay. gaian: wallet-signed calls to the gateway's Gaian routes. */
+export type RelayAction = 'poll' | 'result' | 'gaian'
+
+/**
+ * The subject a wallet signs for one gateway request: method, path and the
+ * SHA-256 of the exact body, so a captured signature can't be reused for a
+ * different request.
+ */
+export function requestAuthSubject(method: string, path: string, body: string): string {
+  const digest = toHex(hash(new TextEncoder().encode(body) as Bin) as Uint8Array)
+  return `${method.toUpperCase()} ${path} ${digest}`
+}
 
 export function relayAuthBytes(action: RelayAction, subject: string, ts: number): Uint8Array {
   return new TextEncoder().encode(`noir-relay:${action}\n${subject}\n${ts}`)

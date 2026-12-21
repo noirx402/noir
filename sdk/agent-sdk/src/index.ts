@@ -18,7 +18,7 @@ export type { Sep43Wallet } from './wallets.js'
 export { toStroops, fromStroops } from './amounts.js'
 export {
   createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, paymentRequestBytes,
-  nextAuthorizeNonce, REQUEST_TTL_SEC, CLOCK_SKEW_SEC, relayAuthBytes, relayAuthHeaders, verifyStellarSignature,
+  nextAuthorizeNonce, REQUEST_TTL_SEC, CLOCK_SKEW_SEC, relayAuthBytes, relayAuthHeaders, requestAuthSubject, verifyStellarSignature,
 } from './paymentRequest.js'
 export type { NoirPaymentRequest, SignedPaymentRequest, RequestRejection, RequestCheck, PaymentDecision, RelayAction } from './paymentRequest.js'
 export { verifySun, parseSunUrl } from './sun.js'

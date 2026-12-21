@@ -11,6 +11,8 @@ export interface ServerConfig {
   allowInsecureWebhooks: boolean
   /** Run the payment-request relay (NOIR_RELAY=false turns it off). */
   relay: boolean
+  /** Gaian QR payments; on when GAIAN_API_KEY and GAIAN_API_SECRET are set. */
+  gaian?: { baseUrl: string; apiKey: string; secret: string; country?: string }
   client: NoirAgentClientOptions
 }
 
@@ -34,6 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     webhooksFile: env.NOIR_API_WEBHOOKS_FILE ?? './webhooks.json',
     allowInsecureWebhooks: env.NOIR_API_ALLOW_INSECURE_WEBHOOKS === 'true',
     relay: env.NOIR_RELAY !== 'false',
+    gaian: gaianConfig(env, custom ? env.NOIR_NETWORK_PASSPHRASE! : 'Test SDF Network ; September 2015'),
     client: custom
       ? {
           network: {
@@ -44,4 +47,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
         }
       : { rpcUrl: env.NOIR_RPC_URL },
   }
+}
+
+const GAIAN_SANDBOX = 'https://sandbox.gaian.network'
+
+function gaianConfig(env: NodeJS.ProcessEnv, passphrase: string): ServerConfig['gaian'] {
+  if (!env.GAIAN_API_KEY || !env.GAIAN_API_SECRET) return undefined
+  const baseUrl = (env.GAIAN_BASE_URL ?? GAIAN_SANDBOX).replace(/\/$/, '')
+  // Gaian's sandbox settles on Stellar Testnet and its production on mainnet: never cross them.
+  const testnet = passphrase.startsWith('Test SDF')
+  if (testnet !== (baseUrl === GAIAN_SANDBOX)) {
+    throw new Error(`GAIAN_BASE_URL ${baseUrl} doesn't match the Stellar network (${testnet ? 'Testnet needs the Gaian sandbox' : 'mainnet needs Gaian production'})`)
+  }
+  return { baseUrl, apiKey: env.GAIAN_API_KEY, secret: env.GAIAN_API_SECRET, country: env.GAIAN_DEFAULT_COUNTRY || undefined }
 }

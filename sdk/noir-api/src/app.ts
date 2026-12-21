@@ -7,6 +7,7 @@ import { presentedKey, type ApiKeyRecord, type KeyStore, type Scope } from './ke
 import type { RateLimiter } from './ratelimit.js'
 import { checkWebhookUrl, isEventType, type WebhookHub } from './webhooks.js'
 import { ownerAuthFrom, RelayError, type PaymentRelay } from './relay.js'
+import { bridgeErrorFrom, type GaianBridge } from './gaianRoutes.js'
 
 export type NoirApiClient = Pick<NoirAgentClient,
   'config' | 'getPolicy' | 'getDeviceOwner' | 'getEscrowBalance' | 'getPendingBalance' | 'listDevices' | 'getPeriodRemaining' |
@@ -23,6 +24,8 @@ export interface AppOptions {
   allowInsecureWebhooks?: boolean
   /** Payment-request relay (issue #C). Its routes use Stellar signatures, not API keys. */
   relay?: PaymentRelay
+  /** Pay QR codes through Gaian. Its routes use the wallet's Stellar signature, not API keys. */
+  gaian?: GaianBridge
 }
 
 const MAX_BODY = 64 * 1024
@@ -214,6 +217,7 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 }
 
 const RELAY_RATE_PER_MIN = 240
+const GAIAN_RATE_PER_MIN = 60
 
 async function relayRoute(relay: PaymentRelay, req: IncomingMessage, url: URL): Promise<unknown> {
   const p = url.pathname
@@ -269,6 +273,17 @@ export function createApp(o: AppOptions) {
       } catch (e) {
         if (e instanceof RelayError || e instanceof HttpError) return send(res, e.status, { error: { code: e.code, message: e.message } }, corsHeaders)
         return send(res, 502, { error: { code: 'upstream_error', message: String((e as Error)?.message ?? e) } }, corsHeaders)
+      }
+    }
+
+    if (o.gaian && url.pathname.startsWith('/v1/gaian/')) {
+      const limit = o.limiter.take(`gaian:${req.socket.remoteAddress ?? '?'}`, GAIAN_RATE_PER_MIN)
+      if (!limit.ok) return send(res, 429, { error: { code: 'rate_limited', message: 'Too many requests' } }, { ...corsHeaders, 'Retry-After': String(limit.retryAfterSec) })
+      try {
+        return send(res, 200, await o.gaian.handle(req, url), corsHeaders)
+      } catch (e) {
+        const err = bridgeErrorFrom(e)
+        return send(res, err.status, { error: { code: err.code, message: err.message } }, corsHeaders)
       }
     }
 

@@ -79,3 +79,6 @@ skills-lock.json
 # Vercel CLI link + pulled OIDC token (vercel link)
 .vercel
 .env.local
+
+# Private deploy repo (noirx402/noir-backend), its own git repository
+noir-backend/

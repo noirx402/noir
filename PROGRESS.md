@@ -107,6 +107,19 @@ SOW Week 1: configure iOS, code signing, Core NFC entitlements and the TestFligh
 - [ ] Paid Apple Developer account → `eas build -p ios --profile production` + `eas submit -p ios` → first TestFlight build
 - [ ] On-device: Core NFC reads an NTAG213 on the declared iPhone, `model` = `NTAG213` on both platforms
 
+## Sprint 2 (iOS + multi-tag NFC) — Week 2
+
+SOW Week 2: port wallet creation and import (Keychain storage, Face ID unlock), tag provisioning, device registration, delegated agent authorization, escrow funding, x402 payment and revocation to iOS; add NTAG215 and NTAG216 support; add iOS automated tests. Expected output: complete flow on iOS with Testnet transaction evidence, NTAG213/215/216 working on both platforms, iOS tests passing.
+
+- [x] Wallet keys in the iOS Keychain with *when unlocked, this device only* access; secrets saved by older builds moved once, never lost (`907a72b`, `docs/ios-setup.md#wallet-keys-on-ios`)
+- [x] NTAG215 and NTAG216 supported in the hardware layer on iOS and Android; the detected model is saved with each card and shown on its page (`1a3df83`)
+- [x] iOS automated tests: Keychain storage (7), NFC read path on iOS vs Android for NTAG213/215/216, same UID and registry hash on both (8). Frontend suite 363/363
+- [x] Simulator + emulator run (2026-12-21): app built and launched on the iPhone 18 Pro Simulator (iOS 27.3) and an Android Pixel 8 emulator from one dev server. On Android: import, profile + password, token add (USDC trustline), send 1 XLM (confirmed on Horizon), receive, agents, settings
+- [x] Bugs found in that run and fixed: import screen allowed screenshots and keyboard learning of the phrase (`ed5406d`); display name lost if the app closed during setup (`ed5406d`); token issuer shown as an address in Send (`ed5406d`); keyboard covered the Unlock / Save buttons on Android (`932b202`); Send amount formatting (`932b202`)
+- [ ] **Blocked: contract redeploy.** The app sends `register_agent` with the daily-limit arguments (8); the live Testnet contracts take 6, so linking a card fails with `WasmVm, UnexpectedSize` (`npm run test:testnet`, 2026-12-21). Redeploy needs the deployer key (`STELLAR_DEPLOYER_SECRET` is not set in GitHub). After the redeploy: security matrix, `npm run test:testnet` evidence, ID propagation
+- [ ] On a physical iPhone (paid Apple Developer account, TestFlight): link a tag, register, agent, fund, tap-to-pay, revoke, with tx hashes
+- [ ] Physical NTAG215 and NTAG216 tags on both phones
+
 ---
 
 ## CI Status

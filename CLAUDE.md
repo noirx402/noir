@@ -79,7 +79,8 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
 - Live security matrix: `cd sdk/agent-sdk && npm run test:security-matrix` (override IDs with
   `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`). **PASS** on 2026-10-24
   (`deploy-evidence/week4-security-matrix-20261024T131458Z.md`).
-- Frontend: `tsc --noEmit` clean, Vitest 350/350 passing (as of 2026-12-21; multi-token wallet added). SDK 37 unit, gateway 25
+- **Testnet is broken for card linking until the redeploy:** the app sends 8-arg `register_agent`, live contracts take 6 (`WasmVm, UnexpectedSize`). Deployer key needed (`STELLAR_DEPLOYER_SECRET` not in GitHub).
+- Frontend: `tsc --noEmit` clean, Vitest 363/363 passing (as of 2026-12-21; Sprint 2 Week 2: iOS Keychain + NTAG215/216 tests). SDK 37 unit, gateway 25
   (gateway needs `npm run setup` first — it depends on the built SDK).
   `npm run test:testnet` (opt-in, live Testnet) runs the Week 2 path through the app's own
   `x402` code and writes tx evidence to `deploy-evidence/week2-testnet-flow-*.md` — passing.

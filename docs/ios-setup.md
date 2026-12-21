@@ -3,7 +3,7 @@
 Sprint 2 brings the Noir reference wallet to iPhone. This guide covers building the app for iOS, installing it on a phone, and distributing it through TestFlight.
 
 > [!NOTE]
-> This guide is being written during Sprint 2. Week 1 covers the build, Core NFC and TestFlight setup. Wallet, payment and multi-tag steps come in later weeks.
+> This guide is being written during Sprint 2. Week 1 covered the build, Core NFC and TestFlight setup; Week 2 adds wallet key storage and the multi-tag read path. NTAG424 DNA comes in Week 3.
 
 ## Declared test device
 
@@ -25,6 +25,21 @@ All of this is already in the repo:
 - **Bundle identifier.** `com.noirwallet.app` (`ios.bundleIdentifier` in `app.json`).
 - **UIScene life cycle.** Required by apps built with the iOS 27 SDK; handled by the local config plugin added in commit `0ecbabf`.
 - **Tag polling.** On iOS, [`nfc.ts`](../frontend/src/services/nfc.ts) requests `NfcA` (mapped to MIFARE, which covers NTAG21x) and `Ndef`. `IsoDep` is left out because ISO 7816 sessions need app-specific AIDs in `Info.plist`; NTAG424 DNA support (Week 3) will add them.
+
+## Wallet keys on iOS
+
+The recovery phrase, wallet secret and each card's agent secret are stored in the iOS Keychain through `expo-secure-store` ([`secureStorage.ts`](../frontend/src/services/secureStorage.ts)) with **when unlocked, this device only** access (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`):
+
+- readable only while the iPhone is unlocked;
+- never copied to iCloud Keychain and never restored to another iPhone from a backup. A new phone is restored from the recovery phrase.
+
+The `expo-secure-store` default (`WHEN_UNLOCKED`) can be restored from an encrypted backup, and overwriting an existing item keeps its old setting. A secret saved by an older build is therefore moved once, the first time it is read: it is deleted, written again device-only and read back. If any step fails, the original is put back and the move is tried again on the next read, so a wallet is never lost. Tests: [`frontend/tests/24-ios-keychain.test.ts`](../frontend/tests/24-ios-keychain.test.ts).
+
+The wallet password unlocks the app. Face ID is an opt-in toggle in **Settings → Phone lock** (`NSFaceIDUsageDescription` is set by the `expo-local-authentication` plugin in `app.json`).
+
+## Reading NTAG213, NTAG215 and NTAG216 on iOS
+
+All three are NFC Forum Type 2 tags. The app opens a Core NFC session for `NfcA` (MIFARE on iOS) and `Ndef`, reads the UID, and sends NXP GET_VERSION as a MIFARE command to tell the three apart. See [Supported NFC Hardware](nfc-hardware.md#hardware-layer-which-chip-is-it). The UID is uppercased, so a tag linked on Android hashes to the same `device_hash` on iOS.
 
 ## Apple Developer account
 

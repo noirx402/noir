@@ -473,6 +473,9 @@ export function AgentDetailScreen() {
           <KeyValueRow label="Auto-approve" value={autoApprove === null ? '—' : autoApprove === 0n ? 'Always ask' : `Up to ${xlmOf(autoApprove)} XLM`} />
         )}
         <KeyValueRow label="Works until" value={policy && policy.expiresAt !== 0n ? describeExpiry(policy.expiresAt) : 'You revoke it'} last />
+        {relayConfigured() && (
+          <TextAction label="NTAG 424 tap proof" icon="shield-checkmark-outline" onPress={() => router.push({ pathname: '/card-proof/[id]', params: { id: device.id } })} />
+        )}
         {(authorized || frozen) && (
           <View style={styles.limits}>
             <Text style={styles.limitsLabel}>Daily limit</Text>

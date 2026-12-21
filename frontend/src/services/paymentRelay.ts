@@ -15,11 +15,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Keypair } from '@stellar/stellar-sdk'
 import {
-  createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, relayAuthHeaders, verifySun,
+  createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, relayAuthHeaders, verifySun, parseSunUrl,
   type SignedPaymentRequest, type NoirAgentPolicy, type PaymentDecision, type SunKeys,
 } from '@noirx402/agent-sdk'
 import { AppConfig, Config } from '@/constants/config'
-import { secureGetItem, secureSetItem } from '@/services/secureStorage'
+import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
 
 export const STROOPS = 10_000_000n
 /** Default auto-approve amount for a card: small taps go through without a prompt. */
@@ -228,4 +228,27 @@ export async function reportResult(id: string, card: OwnerCard, result: { status
 export const relayStore = {
   seen: async (nonce: string) => (await seenNonces()).includes(nonce),
   markSeen,
+}
+
+/**
+ * Sets up a card's NTAG 424 tap proofs from one tap: checks the keys the
+ * owner entered against the proof the card just produced, and returns the
+ * config to store (its UID and the counter, so this proof can't be reused).
+ * Throws a sentence the UI can show.
+ */
+export function sunConfigFromTap(keys: SunKeys, ndefUrl: string | undefined): CardSunConfig {
+  const clean = (k: string) => k.replace(/\s+/g, '').toLowerCase()
+  const k = { metaReadKey: clean(keys.metaReadKey), fileReadKey: clean(keys.fileReadKey) }
+  if (!/^[0-9a-f]{32}$/.test(k.metaReadKey) || !/^[0-9a-f]{32}$/.test(k.fileReadKey)) {
+    throw new Error('Each key is 32 hexadecimal characters (16 bytes).')
+  }
+  const sun = ndefUrl ? parseSunUrl(ndefUrl) : null
+  if (!sun) throw new Error('This card didn’t send a tap proof. Set it up for SUN first (NXP TagXplorer or TagWriter).')
+  const r = verifySun(sun, k)
+  if (!r.ok) throw new Error(r.reason === 'bad_picc' || r.reason === 'bad_mac' ? 'Those keys don’t match this card.' : 'The card’s tap proof couldn’t be read.')
+  return { ...k, uid: r.uid, lastCounter: r.counter }
+}
+
+export async function removeCardSun(hash: string): Promise<void> {
+  await secureDeleteItem(sunKey(hash))
 }

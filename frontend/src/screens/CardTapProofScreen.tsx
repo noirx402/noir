@@ -1,0 +1,162 @@
+import { useEffect, useState } from 'react'
+import { View, Text, StyleSheet, TextInput, ScrollView, KeyboardAvoidingView, Platform } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import { Ionicons } from '@expo/vector-icons'
+import { useRouter, useLocalSearchParams } from 'expo-router'
+import { useAppStore } from '@/store/useAppStore'
+import { Colors, Spacing, FontSize, Fonts } from '@/constants/theme'
+import { colorWithOpacity } from '@/constants/designTokens'
+import { ScreenHeader } from '@/components/ScreenHeader'
+import { Button } from '@/components/Button'
+import { ErrorMessage } from '@/components/ErrorMessage'
+import { TextAction, KeyValueRow } from '@/components/ui/List'
+import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
+import { popup } from '@/components/popup/Popup'
+import { nfcService } from '@/services/nfc'
+import { hashTagUid } from '@/lib/cardTap'
+import { getCardSun, setCardSun, removeCardSun, sunConfigFromTap, type CardSunConfig } from '@/services/paymentRelay'
+
+/**
+ * NTAG 424 DNA tap proofs for one card. The owner enters the card's two SUN
+ * keys and taps it once; the keys are checked against that tap and kept only
+ * on this phone. From then on, a payment request for this card must carry a
+ * fresh proof from the real card.
+ */
+export function CardTapProofScreen() {
+  const router = useRouter()
+  const { id } = useLocalSearchParams<{ id: string }>()
+  const device = useAppStore((s) => s.devices.find((d) => d.id === id) ?? null)
+  const [current, setCurrent] = useState<CardSunConfig | null | undefined>(undefined)
+  const [metaKey, setMetaKey] = useState('')
+  const [fileKey, setFileKey] = useState('')
+  const [scanning, setScanning] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (device) getCardSun(device.deviceUidHash).then(setCurrent, () => setCurrent(null))
+  }, [device])
+
+  if (!device) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ScreenHeader title="Tap proof" onBackPress={() => router.back()} />
+      </SafeAreaView>
+    )
+  }
+
+  const save = async () => {
+    setError(null)
+    setScanning(true)
+    try {
+      const tag = await nfcService.readTag(15_000)
+      if (!tag) throw new Error(await nfcService.noCardMessage())
+      if (hashTagUid(tag.uid) !== device.deviceUidHash) throw new Error(`That isn’t ${device.label}. Tap the card this screen is for.`)
+      const cfg = sunConfigFromTap({ metaReadKey: metaKey, fileReadKey: fileKey }, tag.ndefUrl)
+      await setCardSun(device.deviceUidHash, cfg)
+      setCurrent(cfg)
+      setMetaKey(''); setFileKey('')
+    } catch (e: any) {
+      setError(e?.message ?? 'Couldn’t read the card.')
+    } finally {
+      setScanning(false)
+    }
+  }
+
+  const remove = async () => {
+    const ok = await popup.confirm({
+      title: 'Stop checking tap proofs?',
+      message: `Payment requests for ${device.label} will no longer need a proof from the real card. Its keys are deleted from this phone.`,
+      icon: 'shield-outline',
+      tone: 'danger',
+      confirmLabel: 'Stop checking',
+    })
+    if (!ok) return
+    await removeCardSun(device.deviceUidHash)
+    setCurrent(null)
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <ScreenHeader title="Tap proof" onBackPress={() => router.back()} />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          <Ionicons name="shield-checkmark-outline" size={40} color={Colors.gold} style={styles.icon} />
+          <Text style={styles.title}>NTAG 424 DNA tap proof</Text>
+          <Text style={styles.subtitle}>
+            An NTAG 424 card signs every tap. With its keys on this phone, a copied card or a recorded tap can’t ask you for a payment. The keys never leave this phone.
+          </Text>
+
+          {current ? (
+            <>
+              <KeyValueRow label="Status" value="Checking every tap" valueStyle={{ color: Colors.success }} />
+              <KeyValueRow label="Card UID" value={current.uid.toUpperCase()} mono />
+              <KeyValueRow label="Last tap counter" value={String(current.lastCounter)} last />
+              <View style={styles.actions}>
+                <TextAction label="Stop checking tap proofs" color={Colors.danger} onPress={remove} />
+              </View>
+            </>
+          ) : current === null ? (
+            <>
+              <KeyField label="SDM Meta Read key" value={metaKey} onChange={setMetaKey} />
+              <KeyField label="SDM File Read key" value={fileKey} onChange={setFileKey} />
+              {error ? <ErrorMessage message={error} variant="inline" /> : null}
+              <Text style={styles.note}>
+                Set the card up for SUN with NXP TagXplorer or TagWriter first. Then enter its keys and tap it once: Noir checks them against that tap before saving.
+              </Text>
+              <Button
+                label="Tap card to check and save"
+                icon="radio"
+                onPress={save}
+                disabled={scanning || metaKey.length < 32 || fileKey.length < 32}
+                fullWidth
+              />
+            </>
+          ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+      <ProcessingOverlay visible={scanning} variant="nfc" title={`Hold ${device.label} to your phone`} subtitle="Checking its tap proof" />
+    </SafeAreaView>
+  )
+}
+
+function KeyField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <View style={styles.fieldWrap}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <View style={[styles.field, value.length > 0 && styles.fieldActive]}>
+        <TextInput
+          style={styles.input}
+          value={value}
+          onChangeText={(v) => onChange(v.replace(/[^0-9a-fA-F]/g, '').slice(0, 32))}
+          placeholder="32 hex characters"
+          placeholderTextColor={Colors.mutedWhite}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          secureTextEntry
+          accessibilityLabel={label}
+        />
+        <Text style={styles.counter}>{value.length}/32</Text>
+      </View>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.surfaceBg },
+  body: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.sm },
+  icon: { alignSelf: 'center', marginBottom: Spacing.sm },
+  title: { fontFamily: Fonts.display, fontSize: 22, color: Colors.cream, textAlign: 'center' },
+  subtitle: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 21, marginBottom: Spacing.md },
+  fieldWrap: { gap: 6 },
+  fieldLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite },
+  field: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    backgroundColor: Colors.midGrey, borderRadius: 14, borderWidth: 1, borderColor: 'transparent',
+    paddingHorizontal: Spacing.md, minHeight: 54,
+  },
+  fieldActive: { borderColor: colorWithOpacity(Colors.gold, 0.6) },
+  input: { flex: 1, color: Colors.white, fontSize: FontSize.md, paddingVertical: Spacing.md, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  counter: { fontSize: FontSize.xs, color: Colors.mutedWhite },
+  note: { fontSize: FontSize.xs, color: Colors.mutedWhite, lineHeight: 18, marginVertical: Spacing.sm },
+  actions: { marginTop: Spacing.lg },
+})

@@ -10,7 +10,7 @@ vi.mock('@/services/secureStorage', () => ({
   secureDeleteItem: vi.fn(() => Promise.resolve()),
 }))
 
-import { handleOwnerRequest, type OwnerCard, type OwnerDeps, type CardSunConfig } from '@/services/paymentRelay'
+import { handleOwnerRequest, sunConfigFromTap, type OwnerCard, type OwnerDeps, type CardSunConfig } from '@/services/paymentRelay'
 import { cardPaymentNotices } from '@/lib/cardPayments'
 import { buildAgentPolicy } from '@/domain/x402'
 import { firstNdefUrl } from '@/services/nfc'
@@ -150,5 +150,18 @@ describe('NDEF URL from a tapped card', () => {
     expect(firstNdefUrl([{ tnf: 1, type: [0x55], payload }])).toBe(`https://${url}`)
     expect(firstNdefUrl([{ tnf: 1, type: [0x54], payload: [2, 101, 110, 104, 105] }])).toBeUndefined()
     expect(firstNdefUrl(undefined)).toBeUndefined()
+  })
+})
+
+describe('NTAG 424 setup from one tap', () => {
+  const url = 'https://noir.example/t?picc_data=EF963FF7828658A599F3041510671E88&cmac=94EED9EE65337086'
+  it('checks the keys against the tap and stores the UID and counter', () => {
+    expect(sunConfigFromTap({ metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16) }, url))
+      .toEqual({ metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16), uid: '04de5f1eacc040', lastCounter: 61 })
+  })
+  it('refuses wrong keys, short keys and a card with no proof', () => {
+    expect(() => sunConfigFromTap({ metaReadKey: '11'.repeat(16), fileReadKey: '00'.repeat(16) }, url)).toThrow(/don’t match/)
+    expect(() => sunConfigFromTap({ metaReadKey: '00', fileReadKey: '00'.repeat(16) }, url)).toThrow(/32 hexadecimal/)
+    expect(() => sunConfigFromTap({ metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16) }, undefined)).toThrow(/tap proof/)
   })
 })

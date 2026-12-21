@@ -165,6 +165,7 @@ class NFCService {
         isWritable: tag.isWritable ?? true,
         maxCapacity: tag.maxSize ?? 0,
         model,
+        ndefUrl: firstNdefUrl(tag.ndefMessage),
       }
     } catch (error) {
       logger.error('NFC readTag error:', error)
@@ -238,6 +239,26 @@ class NFCService {
     } catch {}
     this.initialized = false
   }
+}
+
+/** The first URI record's URL in an NDEF message (react-native-nfc-manager shape), or undefined. */
+export function firstNdefUrl(message: unknown): string | undefined {
+  if (!Array.isArray(message)) return undefined
+  for (const rec of message as { tnf?: number; type?: number[] | string; payload?: number[] }[]) {
+    const type = Array.isArray(rec.type) ? String.fromCharCode(...rec.type) : rec.type
+    if (rec.tnf !== 1 || type !== 'U' || !Array.isArray(rec.payload)) continue
+    try {
+      const url = Ndef?.uri?.decodePayload ? Ndef.uri.decodePayload(rec.payload) : decodeUri(rec.payload)
+      if (typeof url === 'string' && url) return url
+    } catch { /* not a URI we can read */ }
+  }
+  return undefined
+}
+
+// NFC Forum URI record prefixes (first payload byte).
+const URI_PREFIX = ['', 'http://www.', 'https://www.', 'http://', 'https://']
+function decodeUri(payload: number[]): string {
+  return (URI_PREFIX[payload[0]] ?? '') + String.fromCharCode(...payload.slice(1))
 }
 
 export const nfcService = new NFCService()

@@ -8,6 +8,9 @@ import { useAppStore } from '@/store/useAppStore'
 import { x402 } from '@/domain/x402'
 import { logger } from '@/lib/logger'
 import { incomingNotification, newIncomingPayments, type HorizonPaymentRecord } from '@/lib/incomingPayments'
+import { decodeEvent, cursorLedger } from '@noirx402/agent-sdk'
+import { AppConfig } from '@/constants/config'
+import { cardPaymentNotices } from '@/lib/cardPayments'
 
 /**
  * "You received a payment" notifications while the app is not on screen.
@@ -64,6 +67,60 @@ async function fetchPayments(account: string): Promise<HorizonPaymentRecord[]> {
   return body?._embedded?.records ?? []
 }
 
+const eventsCursorKey = () => `noir.notify.cardEvents.${stellarService.networkName}`
+// RPC keeps about a day of events; after a gap longer than that, resume this far back.
+const EVENTS_LOOKBACK_LEDGERS = 120
+const EVENTS_PAGE = 100
+
+type EventsPosition = { cursor: string } | { startLedger: number }
+
+/**
+ * Notifies every payment one of this phone's cards made from its escrow
+ * (payment_escrow `authorize` events), so the owner sees every tap, wherever
+ * it happened (issue #H). The first check only records where the chain is.
+ */
+async function checkCardPayments(): Promise<number> {
+  const contracts = {
+    deviceRegistry: AppConfig.stellar.deviceRegistryContract,
+    agentRegistry: AppConfig.stellar.agentRegistryContract,
+    paymentEscrow: AppConfig.stellar.paymentEscrowContract,
+  }
+  const { devices } = useAppStore.getState()
+  if (!contracts.paymentEscrow || devices.length === 0) return 0
+  const cards = new Map(devices.map((d) => [d.deviceUidHash, d.label] as const))
+  const key = eventsCursorKey()
+  const raw = await AsyncStorage.getItem(key)
+  if (!raw) {
+    await AsyncStorage.setItem(key, JSON.stringify({ startLedger: await stellarService.latestLedgerNumber() }))
+    return 0
+  }
+  let pos = JSON.parse(raw) as EventsPosition
+  let shown = 0
+  for (let page = 0; page < 5; page++) {
+    let res
+    try {
+      res = await stellarService.getContractEvents({ contractIds: [contracts.paymentEscrow], limit: EVENTS_PAGE, ...pos })
+    } catch {
+      // Out of RPC's retention window: skip ahead rather than fail forever.
+      const latest = await stellarService.latestLedgerNumber()
+      await AsyncStorage.setItem(key, JSON.stringify({ startLedger: Math.max(1, latest - EVENTS_LOOKBACK_LEDGERS) }))
+      return shown
+    }
+    const decoded = res.events.map((e) => decodeEvent(e as never, contracts))
+    for (const n of cardPaymentNotices(decoded, cards)) {
+      await Notifications.scheduleNotificationAsync({
+        content: { title: n.title, body: n.body, sound: true, data: { eventId: n.id } },
+        trigger: Platform.OS === 'android' ? { channelId: PAYMENTS_CHANNEL } : null,
+      })
+      shown++
+    }
+    pos = { cursor: res.cursor }
+    await AsyncStorage.setItem(key, JSON.stringify(pos))
+    if (res.events.length < EVENTS_PAGE || cursorLedger(res.cursor) >= res.latestLedger) break
+  }
+  return shown
+}
+
 let checking: Promise<number> | null = null
 
 /**
@@ -97,6 +154,11 @@ export function checkIncomingPayments(): Promise<number> {
         } catch (e: any) {
           logger.debug('[payment notifier] check failed for account', e?.message)
         }
+      }
+      try {
+        shown += await checkCardPayments()
+      } catch (e: any) {
+        logger.debug('[payment notifier] card events check failed', e?.message)
       }
       return shown
     } finally {

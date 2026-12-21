@@ -1,5 +1,5 @@
 import { Keypair, xdr, Address, Asset, scValToNative } from '@stellar/stellar-sdk'
-import { toCall, parseContractError, toHex, type NoirContracts, type NoirOperation } from '@noirx402/agent-sdk'
+import { toCall, parseContractError, parsePolicy, nextAuthorizeNonce, toHex, type NoirContracts, type NoirOperation } from '@noirx402/agent-sdk'
 import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
 import { stellarService } from '@/services/stellar-service'
 import { AppConfig } from '@/constants/config'
@@ -107,7 +107,12 @@ export interface AgentPolicyInput {
   maxAmountStroops: bigint
   /** Unix seconds after which the agent can no longer pay. 0n = never. */
   expiresAt: bigint
+  /** Most the agent may pay per 24 hours, in stroops. 0n = no daily limit. */
+  dailyCapStroops?: bigint
 }
+
+/** The daily window payment_escrow enforces for `dailyCapStroops`. */
+export const DAY_SECS = 86_400
 
 /**
  * Turn UI choices (XLM cap, expiry in days) into contract-ready policy values.
@@ -124,28 +129,44 @@ export const DEFAULT_AGENT_CAP_XLM = 100_000
 export function buildAgentPolicy(opts: {
   maxAmountXlm?: number
   expiryDays?: number
+  /** Daily limit in XLM; 0 = none. A per-payment cap above it is lowered to it. */
+  dailyXlm?: number
   nowSec?: number
 }): AgentPolicyInput {
-  const max = opts.maxAmountXlm ?? 0
+  let max = opts.maxAmountXlm ?? 0
   const days = opts.expiryDays ?? 0
+  const daily = opts.dailyXlm ?? 0
   if (!Number.isFinite(max) || max < 0) throw new Error('Spending limit must be zero or positive')
   if (!Number.isFinite(days) || days < 0) throw new Error('Expiry must be zero or positive days')
+  if (!Number.isFinite(daily) || daily < 0) throw new Error('Daily limit must be zero or positive')
+  // register_agent rejects a per-payment cap above the daily cap (it could never be spent).
+  if (daily > 0 && (max === 0 || max > daily)) max = daily
   const now = opts.nowSec ?? Math.floor(Date.now() / 1000)
   return {
     maxAmountStroops: BigInt(Math.round(max * 10_000_000)),
     expiresAt: days === 0 ? 0n : BigInt(now + Math.round(days * 86_400)),
+    dailyCapStroops: BigInt(Math.round(daily * 10_000_000)),
   }
+}
+
+/** register_agent's period arguments for a policy. */
+function periodArgs(policy: AgentPolicyInput): { periodSecs: number; periodCap: bigint } {
+  const cap = policy.dailyCapStroops ?? 0n
+  return cap > 0n ? { periodSecs: DAY_SECS, periodCap: cap } : { periodSecs: 0, periodCap: 0n }
 }
 
 // The policy chosen at provisioning is kept per device so an automatic
 // re-registration (e.g. after a contract redeploy) restores the user's own
 // limits instead of silently widening them to "uncapped, never expires".
 const policyKey = (deviceHashHex: string) => `x402.policy.${deviceHashHex}`
+// Set while the owner has a card frozen, so automatic re-registration never unfreezes it.
+const frozenKey = (deviceHashHex: string) => `x402.frozen.${deviceHashHex}`
 
 async function savePolicy(deviceHashHex: string, policy: AgentPolicyInput): Promise<void> {
   await SecureStore.setItemAsync(policyKey(deviceHashHex), JSON.stringify({
     maxAmountStroops: policy.maxAmountStroops.toString(),
     expiresAt: policy.expiresAt.toString(),
+    dailyCapStroops: (policy.dailyCapStroops ?? 0n).toString(),
   }))
 }
 
@@ -154,7 +175,7 @@ async function loadSavedPolicy(deviceHashHex: string): Promise<AgentPolicyInput 
   if (!raw) return null
   try {
     const p = JSON.parse(raw)
-    return { maxAmountStroops: BigInt(p.maxAmountStroops), expiresAt: BigInt(p.expiresAt) }
+    return { maxAmountStroops: BigInt(p.maxAmountStroops), expiresAt: BigInt(p.expiresAt), dailyCapStroops: BigInt(p.dailyCapStroops ?? '0') }
   } catch {
     return null
   }
@@ -180,6 +201,9 @@ export interface OnChainAgentPolicy {
   maxAmountStroops: bigint
   asset: string
   expiresAt: bigint
+  /** Daily limit in stroops; 0n = none. */
+  dailyCapStroops: bigint
+  periodSecs: number
 }
 
 // ── Per-agent SecureStore keys ──────────────────────────────────────────────
@@ -828,12 +852,12 @@ export const x402 = {
 
     if (!agentRegistered) {
       const policy = params.policy ?? (await loadSavedPolicy(params.deviceHashHex))
-      const { maxAmountStroops, expiresAt } = policy ?? { maxAmountStroops: 0n, expiresAt: 0n }
+      const chosen: AgentPolicyInput = policy ?? { maxAmountStroops: 0n, expiresAt: 0n }
       try {
         await stellarService.invokeContractAndWait({
           ...sdkCall(pub, {
             kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey,
-            asset: nativeXlmSac(), maxAmount: maxAmountStroops, expiresAt: expiryDate(expiresAt),
+            asset: nativeXlmSac(), maxAmount: chosen.maxAmountStroops, expiresAt: expiryDate(chosen.expiresAt), ...periodArgs(chosen),
           }),
           signerSecret: params.walletSecret,
           sourceAccount: account,
@@ -898,6 +922,10 @@ export const x402 = {
           const why = ownership.status === 'free' ? 'device not registered on-chain'
             : ownership.status === 'other' ? 'device owned by another wallet' : 'device revoked'
           results.push({ deviceUidHash: hash, before, outcome: 'skipped', reason: why })
+          continue
+        }
+        if (await SecureStore.getItemAsync(frozenKey(hash))) {
+          results.push({ deviceUidHash: hash, before, outcome: 'skipped', reason: 'frozen by its owner' })
           continue
         }
         const saved = await loadSavedPolicy(hash)
@@ -1172,18 +1200,121 @@ export const x402 = {
         args: [stellarService.deviceHashScVal(deviceHashHex)],
         source,
       })
-      const p = scValToNative(val) as { agent: string; max_amount: bigint; asset: string; expires_at: bigint }
+      const p = parsePolicy(scValToNative(val))
       return {
-        agent: String(p.agent),
-        maxAmountStroops: BigInt(p.max_amount),
-        asset: String(p.asset),
-        expiresAt: BigInt(p.expires_at),
+        agent: p.agent,
+        maxAmountStroops: p.maxAmount,
+        asset: p.asset,
+        expiresAt: p.expiresAt ? BigInt(Math.floor(p.expiresAt.getTime() / 1000)) : 0n,
+        dailyCapStroops: p.periodCap,
+        periodSecs: p.periodSecs,
       }
     } catch (e: any) {
       const msg = e?.message ?? ''
       if (contractErrorName('agentRegistry', e) === 'AgentNotFound' || msg.includes('AgentNotFound')) return null
       throw e
     }
+  },
+
+  /**
+   * payment_escrow.period_remaining: what the card can still pay before its
+   * daily window resets. `remaining` is null when it has no daily limit.
+   */
+  async getDailyRemaining(deviceHashHex: string, agentPublicKey: string, source: string): Promise<{ remaining: bigint | null; resetsAt: Date | null }> {
+    const val = await stellarService.readContract({
+      contractId: contractIdOf('paymentEscrow'),
+      method: 'period_remaining',
+      args: [stellarService.deviceHashScVal(deviceHashHex), new Address(agentPublicKey).toScVal()],
+      source,
+    })
+    const [remaining, , ends] = scValToNative(val) as [bigint, bigint, bigint]
+    return BigInt(remaining) < 0n ? { remaining: null, resetsAt: null } : { remaining: BigInt(remaining), resetsAt: new Date(Number(ends) * 1000) }
+  },
+
+  /**
+   * Replace a card's policy with new limits. agent_registry won't overwrite a
+   * policy, so the current one is revoked first; with none on-chain (a frozen
+   * card) this just registers, which unfreezes it.
+   */
+  async setAgentPolicy(params: { walletSecret: string; deviceHashHex: string; agentPublicKey: string; policy: AgentPolicyInput }): Promise<string> {
+    const pub = Keypair.fromSecret(params.walletSecret).publicKey()
+    if (await this.getAgentPolicy(params.deviceHashHex, pub)) {
+      await stellarService.invokeContractAndWait({
+        ...sdkCall(pub, { kind: 'revokeAgent', deviceHash: params.deviceHashHex }),
+        signerSecret: params.walletSecret,
+      })
+    }
+    await savePolicy(params.deviceHashHex, params.policy)
+    const hash = await stellarService.invokeContractAndWait({
+      ...sdkCall(pub, {
+        kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey, asset: nativeXlmSac(),
+        maxAmount: params.policy.maxAmountStroops, expiresAt: expiryDate(params.policy.expiresAt), ...periodArgs(params.policy),
+      }),
+      signerSecret: params.walletSecret,
+    })
+    await SecureStore.deleteItemAsync(frozenKey(params.deviceHashHex))
+    return hash
+  },
+
+  /** True while the owner has this card frozen on this phone. */
+  async isFrozen(deviceHashHex: string): Promise<boolean> {
+    return !!(await SecureStore.getItemAsync(frozenKey(deviceHashHex)))
+  },
+
+  /**
+   * Freeze (issue #H): revoke the card's agent so the next tap fails on-chain.
+   * The escrow stays; setAgentPolicy unfreezes, unlinkDevice takes it out.
+   */
+  async freezeCard(params: { walletSecret: string; deviceHashHex: string }): Promise<string> {
+    const pub = Keypair.fromSecret(params.walletSecret).publicKey()
+    await SecureStore.setItemAsync(frozenKey(params.deviceHashHex), '1')
+    try {
+      return await stellarService.invokeContractAndWait({
+        ...sdkCall(pub, { kind: 'revokeAgent', deviceHash: params.deviceHashHex }),
+        signerSecret: params.walletSecret,
+      })
+    } catch (e) {
+      // AgentNotFound: already frozen on-chain, so the flag is right. Anything else: not frozen.
+      if (contractErrorName('agentRegistry', e) !== 'AgentNotFound') await SecureStore.deleteItemAsync(frozenKey(params.deviceHashHex))
+      throw e
+    }
+  },
+
+  /**
+   * Tap-to-pay from the card's escrow: the card's agent signs
+   * payment_escrow.authorize on this phone. The contract enforces the policy
+   * (per-payment cap, daily cap, asset, expiry); the nonce always goes up, so
+   * a replayed transaction fails on-chain.
+   */
+  async authorizeFromEscrow(params: {
+    agentIndex: number; deviceHashHex: string; merchant: string; amountStroops: bigint
+  }): Promise<string> {
+    const secret = await SecureStore.getItemAsync(legacySecretKey(params.agentIndex))
+    if (!secret) throw new Error('This card’s agent key isn’t on this phone.')
+    const agentPub = Keypair.fromSecret(secret).publicKey()
+    const nonceKey = `x402.agent.${params.agentIndex}.nonce`
+    const last = await SecureStore.getItemAsync(nonceKey)
+    const nonce = nextAuthorizeNonce(last ? BigInt(last) : null)
+    // Saved before submitting: a crash after this never reuses the nonce.
+    await SecureStore.setItemAsync(nonceKey, nonce.toString())
+    return stellarService.invokeContract({
+      ...sdkCall(agentPub, {
+        kind: 'authorize', deviceHash: params.deviceHashHex, merchant: params.merchant,
+        asset: nativeXlmSac(), amount: params.amountStroops, nonce,
+      }),
+      signerSecret: secret,
+    })
+  },
+
+  /** Merchant collects every tap payment waiting in payment_escrow (in XLM). */
+  async claimPayments(walletSecret: string): Promise<string> {
+    const pub = Keypair.fromSecret(walletSecret).publicKey()
+    return stellarService.invokeContract({ ...sdkCall(pub, { kind: 'claim', token: nativeXlmSac() }), signerSecret: walletSecret })
+  },
+
+  /** The native XLM token contract the policies are bound to on this network. */
+  xlmToken(): string {
+    return nativeXlmSac()
   },
 
   async getPendingBalance(merchantAddress: string, index: number = LEGACY_AGENT_INDEX): Promise<number> {

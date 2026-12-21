@@ -56,6 +56,7 @@ import { Device } from '@/types'
 import { logger } from '@/lib/logger'
 import { Colors } from '@/constants/theme'
 import { checkIncomingPayments, initNotifications, registerPaymentBackgroundTask, startBackgroundPolling } from '@/services/paymentNotifier'
+import { startOwnerRelay } from '@/services/ownerRelay'
 import { startTxMonitor, stopTxMonitor } from '@/services/txMonitor'
 
 SplashScreen.preventAutoHideAsync()
@@ -177,6 +178,8 @@ export default function RootLayout() {
 
   // Received-payment alerts while the app is in the background but still running.
   useEffect(() => startBackgroundPolling(), [])
+  // Taps on this phone's cards at another phone (payment-request relay).
+  useEffect(() => startOwnerRelay(), [])
 
   // Tap and QR payments are queued with a hash; this confirms or fails them once the ledger closes.
   useEffect(() => { startTxMonitor(); return stopTxMonitor }, [])

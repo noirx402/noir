@@ -195,6 +195,30 @@ export class StellarService {
     return this.network === 'testnet' ? 'https://friendbot-testnet.stellar.org' : null
   }
 
+  /**
+   * Contract events from Soroban RPC, oldest first. Pass `cursor` to resume
+   * after the last page, or `startLedger` for the first read. RPC keeps
+   * about a day of events.
+   */
+  async getContractEvents(params: {
+    contractIds: string[]; cursor?: string; startLedger?: number; limit?: number
+  }): Promise<{ events: rpc.Api.EventResponse[]; cursor: string; latestLedger: number }> {
+    const filters = [{ type: 'contract' as const, contractIds: params.contractIds }]
+    const limit = params.limit ?? 100
+    const res = params.cursor
+      ? await this.soroban.getEvents({ filters, cursor: params.cursor, limit })
+      : await this.soroban.getEvents({ filters, startLedger: params.startLedger ?? 1, limit })
+    return { events: res.events, cursor: res.cursor, latestLedger: res.latestLedger }
+  }
+
+  /**
+   * Latest ledger number via getHealth. (getLatestLedger decodes the whole
+   * ledger header and breaks on newer XDR; see frontend/AGENTS.md.)
+   */
+  async latestLedgerNumber(): Promise<number> {
+    return (await this.soroban.getHealth()).latestLedger
+  }
+
   // ── Account Management (Horizon) ──────────────────────────────
 
   createKeypair(): { publicKey: string; secretKey: string } {

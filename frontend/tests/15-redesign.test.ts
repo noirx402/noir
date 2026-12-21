@@ -25,6 +25,7 @@ describe('Link card: default agent policy', () => {
     expect(buildAgentPolicy({ maxAmountXlm: DEFAULT_AGENT_CAP_XLM, expiryDays: 0 })).toEqual({
       maxAmountStroops: 1_000_000_000_000n,
       expiresAt: 0n,
+      dailyCapStroops: 0n,
     })
   })
 })

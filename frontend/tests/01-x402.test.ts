@@ -581,13 +581,16 @@ describe('x402 registerDeviceAndAgentOnChain sequence handling', () => {
     expect(seqAtCall['register_agent']).toBe('2001')
 
     // register_agent must match the on-chain signature:
-    // (wallet, device_hash, agent, max_amount: i128, asset: Address, expires_at: u64)
+    // (wallet, device_hash, agent, max_amount: i128, asset: Address, expires_at: u64,
+    //  period_secs: u64, period_cap: i128)
     const agentCall = (stellarService.invokeContractAndWait as any).mock.calls
       .find(([p]: any) => p.method === 'register_agent')[0]
-    expect(agentCall.args).toHaveLength(6)
+    expect(agentCall.args).toHaveLength(8)
     expect(agentCall.args[3].switch().name).toBe('scvI128')
     expect(agentCall.args[4].switch().name).toBe('scvAddress')
     expect(agentCall.args[5].switch().name).toBe('scvU64')
+    expect(agentCall.args[6].switch().name).toBe('scvU64')
+    expect(agentCall.args[7].switch().name).toBe('scvI128')
   })
 })
 
@@ -659,10 +662,11 @@ describe('x402 agent policy (constrained delegation)', () => {
 
   it('buildAgentPolicy converts XLM cap + expiry days into contract units', async () => {
     const { buildAgentPolicy } = await import('@/domain/x402')
-    expect(buildAgentPolicy({})).toEqual({ maxAmountStroops: 0n, expiresAt: 0n })
+    expect(buildAgentPolicy({})).toEqual({ maxAmountStroops: 0n, expiresAt: 0n, dailyCapStroops: 0n })
     expect(buildAgentPolicy({ maxAmountXlm: 25, expiryDays: 30, nowSec: 1_000 })).toEqual({
       maxAmountStroops: 250_000_000n,
       expiresAt: BigInt(1_000 + 30 * 86_400),
+      dailyCapStroops: 0n,
     })
     expect(buildAgentPolicy({ maxAmountXlm: 0.1234567 }).maxAmountStroops).toBe(1_234_567n)
   })
@@ -749,10 +753,13 @@ describe('x402 agent policy (constrained delegation)', () => {
       asset: new Address(sac).toScVal(),
       expires_at: nativeToScVal(1_800_000_000n, { type: 'u64' }),
       max_amount: nativeToScVal(250_000_000n, { type: 'i128' }),
+      period_cap: nativeToScVal(1_000_000_000n, { type: 'i128' }),
+      period_secs: nativeToScVal(86_400n, { type: 'u64' }),
     })
     ;(stellarService.readContract as any) = vi.fn().mockResolvedValue(val)
     expect(await x402.getAgentPolicy('a'.repeat(64), agent)).toEqual({
       agent, asset: sac, maxAmountStroops: 250_000_000n, expiresAt: 1_800_000_000n,
+      dailyCapStroops: 1_000_000_000n, periodSecs: 86_400,
     })
 
     ;(stellarService.readContract as any) = vi.fn().mockRejectedValue(new Error('HostError: Error(Contract, #2)'))

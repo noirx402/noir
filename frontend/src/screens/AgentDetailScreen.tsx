@@ -8,7 +8,9 @@ import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { useAppStore } from '@/store/useAppStore'
 import { Keypair } from '@stellar/stellar-sdk/axios'
-import { x402 } from '@/domain/x402'
+import { x402, buildAgentPolicy } from '@/domain/x402'
+import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/services/paymentRelay'
+import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
 import { describeContractError } from '@/domain/contractErrors'
 import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
@@ -51,12 +53,17 @@ export function AgentDetailScreen() {
   })
   const [escrowBalance, setEscrowBalance] = useState<bigint | null>(null)
   const [policy, setPolicy] = useState<OnChainAgentPolicy | null>(null)
+  const [dailyLeft, setDailyLeft] = useState<{ remaining: bigint | null; resetsAt: Date | null } | null>(null)
+  const [autoApprove, setAutoApproveState] = useState<bigint | null>(null)
+  const [limitsBusy, setLimitsBusy] = useState<null | 'freeze' | 'save'>(null)
 
   const device = devices.find((d) => d.id === id) ?? null
   const agentTxs = transactions.filter((tx) => tx.deviceId === device?.deviceUidHash)
   // Real on-chain state from agent_registry — not just "we hold a local key".
   const [chainStatus, setChainStatus] = useState<AgentChainStatus | null>(null)
   const authorized = chainStatus === 'active'
+  // Registered card with no agent policy on-chain: frozen by its owner (or not yet synced).
+  const frozen = chainStatus === 'missing' && device?.status === 'active'
   const autoSyncTried = useRef(false)
 
   const loadAgent = async () => {
@@ -94,13 +101,18 @@ export function AgentDetailScreen() {
       else logger.warn('escrow balance read failed:', bal.reason?.message)
       if (pol.status === 'fulfilled') setPolicy(pol.value)
       else logger.warn('agent policy read failed:', pol.reason?.message)
+      const ap = a?.publicKey ?? device.agentPublicKey
+      if (pol.status === 'fulfilled' && pol.value && ap) {
+        x402.getDailyRemaining(device.deviceUidHash, ap, walletPub).then(setDailyLeft, () => setDailyLeft(null))
+      } else setDailyLeft(null)
+      setAutoApproveState(await getAutoApprove(device.deviceUidHash))
 
       const agentPub = a?.publicKey ?? device.agentPublicKey
       if (agentPub) {
         try {
           const status = await x402.getAgentChainStatus(device.deviceUidHash, agentPub, walletPub)
           setChainStatus(status)
-          if (status === 'missing' && !autoSyncTried.current) {
+          if (status === 'missing' && !autoSyncTried.current && !(await x402.isFrozen(device.deviceUidHash))) {
             autoSyncTried.current = true
             void autoRegister(agentPub)
           }
@@ -239,6 +251,73 @@ export function AgentDetailScreen() {
     }
   }, [device, agent, agentIndex, removing, removeDevice, router])
 
+  /** Freeze (issue #H): revoke the agent on-chain so the next tap fails. The tap balance stays. */
+  const handleFreeze = useCallback(async () => {
+    if (!device || limitsBusy) return
+    const ok = await popup.sign({
+      title: `Freeze ${device.label}?`,
+      message: 'Its agent is revoked on Stellar, so the next tap is refused. The tap balance stays on the card. Unfreeze any time.',
+      icon: 'snow-outline',
+      tone: 'danger',
+      confirmLabel: 'Freeze card',
+    })
+    if (!ok) return
+    setLimitsBusy('freeze')
+    try {
+      const { walletService } = await import('@/services/wallet')
+      const keys = await walletService.loadKeys()
+      if (!keys?.stellarSecret) throw new Error('No wallet configured')
+      await x402.freezeCard({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash })
+      autoSyncTried.current = true // don't silently re-register a card the owner froze
+      setChainStatus('missing')
+      setPolicy(null)
+      setToast({ visible: true, type: 'success', title: 'Card frozen', message: 'The next tap will be refused on-chain.' })
+    } catch (e: any) {
+      setToast({ visible: true, type: 'info', title: 'Freeze failed', message: describeContractError('agent_registry', e) })
+    } finally {
+      setLimitsBusy(null)
+    }
+  }, [device, limitsBusy])
+
+  const [dailyChoice, setDailyChoice] = useState<string>('keep')
+  const [autoChoice, setAutoChoice] = useState<string>('keep')
+
+  /** New limits (or unfreeze): revoke the current policy and register the new one. */
+  const handleSaveLimits = useCallback(async () => {
+    if (!device || limitsBusy) return
+    const agentPub = agent?.publicKey ?? device.agentPublicKey
+    if (!agentPub) return
+    const daily = dailyChoice === 'keep' ? Number((policy?.dailyCapStroops ?? 0n) / 100_000n) / 100 : Number(dailyChoice)
+    const perPayment = policy ? Number(policy.maxAmountStroops / 100_000n) / 100 : 100_000
+    const next = buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 })
+    const ok = await popup.sign({
+      title: frozen ? `Unfreeze ${device.label}?` : 'Save new limits?',
+      message: 'Signs on Stellar. Taps are refused for the few seconds the limits are being replaced.',
+      icon: 'shield-checkmark-outline',
+      details: [
+        { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(next.maxAmountStroops)} XLM` },
+        { label: 'Daily limit', value: next.dailyCapStroops ? `${xlmOf(next.dailyCapStroops)} XLM` : 'None', emphasis: true },
+      ],
+      confirmLabel: frozen ? 'Unfreeze' : 'Save limits',
+    })
+    if (!ok) return
+    setLimitsBusy('save')
+    try {
+      const { walletService } = await import('@/services/wallet')
+      const keys = await walletService.loadKeys()
+      if (!keys?.stellarSecret) throw new Error('No wallet configured')
+      await x402.setAgentPolicy({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, agentPublicKey: agentPub, policy: next })
+      if (autoChoice !== 'keep') await setAutoApprove(device.deviceUidHash, BigInt(autoChoice) * STROOPS)
+      setDailyChoice('keep'); setAutoChoice('keep')
+      await loadAgent()
+      setToast({ visible: true, type: 'success', title: frozen ? 'Card unfrozen' : 'Limits saved' })
+    } catch (e: any) {
+      setToast({ visible: true, type: 'info', title: 'Couldn’t save limits', message: describeContractError('agent_registry', e) })
+    } finally {
+      setLimitsBusy(null)
+    }
+  }, [device, agent, policy, dailyChoice, autoChoice, limitsBusy, frozen])
+
   const [withdrawing, setWithdrawing] = useState(false)
   const runWithdraw = useCallback(async (amountStroops: bigint) => {
     if (!device) return
@@ -306,6 +385,10 @@ export function AgentDetailScreen() {
   const limitText = policy === null ? '—'
     : policy.maxAmountStroops === 0n ? 'No limit'
     : `${formatAmount(Number(policy.maxAmountStroops / 100_000n))} XLM per payment`
+  const xlmOf = (v: bigint) => formatAmount(Number(v / 100_000n))
+  const dailyText = policy === null ? '—' : policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} XLM a day`
+  const leftText = !dailyLeft || dailyLeft.remaining === null ? null
+    : `${xlmOf(dailyLeft.remaining)} XLM · resets ${dailyLeft.resetsAt?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? ''}`
   const statusText = chainStatus === null ? 'Checking Stellar…'
     : authorized ? 'Authorized on-chain'
     : chainStatus === 'expired' ? 'Authorization expired'
@@ -364,6 +447,9 @@ export function AgentDetailScreen() {
         <View style={styles.quickRow}>
           <QuickAction icon="add" label="Top up" onPress={openFund} />
           <QuickAction icon="arrow-undo-outline" label={withdrawing ? 'Withdrawing…' : 'Withdraw'} onPress={handleWithdraw} disabled={!canWithdraw} />
+          {authorized
+            ? <QuickAction icon="snow-outline" label={limitsBusy === 'freeze' ? 'Freezing…' : 'Freeze'} onPress={handleFreeze} disabled={!!limitsBusy} />
+            : frozen ? <QuickAction icon="sunny-outline" label={limitsBusy === 'save' ? 'Unfreezing…' : 'Unfreeze'} onPress={handleSaveLimits} disabled={!!limitsBusy} /> : null}
           {agent?.publicKey && <QuickAction icon="open-outline" label="Explorer" onPress={() => explorer(agent.publicKey)} />}
         </View>
 
@@ -379,8 +465,44 @@ export function AgentDetailScreen() {
         <KeyValueRow label="Agent" value={shortAddress(agent?.publicKey ?? device.agentPublicKey) || 'None'} mono />
         <KeyValueRow label="Linked" value={new Date(device.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
         {device.lastTapAt && <KeyValueRow label="Last tap" value={new Date(device.lastTapAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />}
-        <KeyValueRow label="Limit" value={limitText} />
+        <SectionLabel title="Spending limits" />
+        <KeyValueRow label="Per payment" value={limitText} />
+        <KeyValueRow label="Daily limit" value={dailyText} />
+        {leftText && <KeyValueRow label="Left today" value={leftText} />}
+        {relayConfigured() && (
+          <KeyValueRow label="Auto-approve" value={autoApprove === null ? '—' : autoApprove === 0n ? 'Always ask' : `Up to ${xlmOf(autoApprove)} XLM`} />
+        )}
         <KeyValueRow label="Works until" value={policy && policy.expiresAt !== 0n ? describeExpiry(policy.expiresAt) : 'You revoke it'} last />
+        {(authorized || frozen) && (
+          <View style={styles.limits}>
+            <Text style={styles.limitsLabel}>Daily limit</Text>
+            <Segmented
+              value={dailyChoice}
+              onChange={setDailyChoice}
+              options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'None' }, { value: '50', label: '50' }, { value: '200', label: '200' }, { value: '1000', label: '1,000' }]}
+            />
+            {relayConfigured() && (
+              <>
+                <Text style={styles.limitsLabel}>Pay without asking, up to (XLM)</Text>
+                <Segmented
+                  value={autoChoice}
+                  onChange={setAutoChoice}
+                  options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'Ask' }, { value: '5', label: '5' }, { value: '20', label: '20' }, { value: '50', label: '50' }]}
+                />
+              </>
+            )}
+            <Text style={styles.limitsNote}>
+              Taps on another phone reach this one for approval. Under the auto-approve amount they pay at once; above it you confirm here. The daily limit is enforced on Stellar.
+            </Text>
+            <Button
+              label={frozen ? 'Unfreeze with these limits' : 'Save limits'}
+              size="small"
+              onPress={handleSaveLimits}
+              disabled={!!limitsBusy || (!frozen && dailyChoice === 'keep' && autoChoice === 'keep')}
+              loading={limitsBusy === 'save'}
+            />
+          </View>
+        )}
 
         <View style={styles.revoke}>
           <TextAction
@@ -449,4 +571,7 @@ const styles = StyleSheet.create({
   dimmed: { opacity: 0.4 },
   empty: { fontSize: FontSize.sm, color: Colors.mutedWhite, lineHeight: 20, paddingVertical: Spacing.sm },
   revoke: { marginTop: Spacing.xl },
+  limits: { gap: Spacing.sm, paddingTop: Spacing.md },
+  limitsLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite, fontWeight: FontWeight.medium },
+  limitsNote: { fontSize: FontSize.xs, color: Colors.mutedWhite, lineHeight: 18 },
 })

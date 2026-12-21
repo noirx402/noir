@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { View, Text, StyleSheet, ScrollView, Platform } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -30,6 +30,9 @@ import { sendXlm } from '@/lib/sendPayment'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { spendableBalance, toStellarAmount, BASE_FEE_XLM } from '@/lib/stellarAccount'
 import { formatAmount } from '@/lib/txFormat'
+import { parseSunUrl } from '@noirx402/agent-sdk'
+import { relayConfigured, requestPayment, waitForPayment } from '@/services/paymentRelay'
+import { ListRow } from '@/components/ui/List'
 
 type TapMode = 'receive' | 'send' | 'qr'
 
@@ -39,6 +42,15 @@ export function MerchantPosScreen() {
   const [amount, setAmount] = useState('')
   const [paymentState, setPaymentState] = useState<'idle' | 'processing'>('idle')
   const [agentMode, setAgentMode] = useState(false)
+  // Waiting for a card's owner to approve on their own phone (relay).
+  const [awaitingOwner, setAwaitingOwner] = useState(false)
+  const [claimable, setClaimable] = useState(0)
+  const [claiming, setClaiming] = useState(false)
+  const refreshClaimable = useCallback(async () => {
+    if (!user?.stellarPublicKey) return
+    try { setClaimable(await x402.getPendingBalance(user.stellarPublicKey)) } catch { /* offline: keep the last value */ }
+  }, [user?.stellarPublicKey])
+  useEffect(() => { void refreshClaimable() }, [refreshClaimable])
   const [lastError, setLastError] = useState<string | null>(null)
   // Receive = tap the payer's card; Send = tap the recipient's card;
   // QR = show a payment-request QR for the amount.
@@ -116,14 +128,36 @@ export function MerchantPosScreen() {
         if ('error' in result) throw new Error(result.error)
         txHash = result.hash
       } else {
-        // Noir never signs for a card. A tap pays only when the card's own agent
-        // key is on this phone; paying from a card linked on another phone needs
-        // the owner's phone to sign (payment-request relay, issue #C).
-        throw new Error(
-          linkedDevice
-            ? `${linkedDevice.label} has no agent key on this phone, so it can’t pay from here.`
-            : 'This card isn’t linked to this wallet. Only cards linked on this phone can pay here.',
-        )
+        // Noir never signs for a card. A card linked on another phone pays
+        // when its owner's phone signs: this phone sends a request signed
+        // with its own wallet key through the relay, and waits.
+        if (!relayConfigured()) {
+          throw new Error(
+            linkedDevice
+              ? `${linkedDevice.label} has no agent key on this phone, so it can’t pay from here.`
+              : 'This card isn’t linked to this wallet. Only cards linked on this phone can pay here.',
+          )
+        }
+        const { walletService } = await import('@/services/wallet')
+        const keys = await walletService.loadKeys()
+        if (!keys?.stellarSecret) throw new Error('Unlock your wallet to take card payments.')
+        setAwaitingOwner(true)
+        const { id } = await requestPayment({
+          merchantSecret: keys.stellarSecret,
+          deviceHash: scannedHash,
+          amountStroops: BigInt(Math.round(parseFloat(amount) * 10_000_000)),
+          asset: x402.xlmToken(),
+          label: user?.displayName || 'Noir merchant',
+          sun: scanned.ndefUrl ? parseSunUrl(scanned.ndefUrl) ?? undefined : undefined,
+        })
+        const r = await waitForPayment(id)
+        if (r.status !== 'paid' || !r.txHash) {
+          throw new Error(r.status === 'expired'
+            ? 'The card’s owner didn’t answer within a minute. Nothing was paid.'
+            : `Not paid: ${r.reason ?? 'the card’s owner declined.'}`)
+        }
+        txHash = r.txHash
+        void refreshClaimable()
       }
 
       if (txHash) {
@@ -159,8 +193,36 @@ export function MerchantPosScreen() {
       }
       setLastError(err?.message ?? 'Unknown error')
       setPaymentState('idle')
+    } finally {
+      setAwaitingOwner(false)
     }
-  }, [amount, amountCents, user, devices, router])
+  }, [amount, amountCents, user, devices, router, refreshClaimable])
+
+  /** Collect tap payments the card owners' phones authorized into payment_escrow. */
+  const handleClaim = useCallback(async () => {
+    if (claiming || claimable <= 0) return
+    const ok = await popup.sign({
+      title: `Claim ${formatAmount(Math.round(claimable * 100))} XLM?`,
+      message: 'Moves card payments waiting in the payment escrow to your wallet.',
+      icon: 'download-outline',
+      details: [{ label: 'Amount', value: `${formatAmount(Math.round(claimable * 100))} XLM`, emphasis: true }],
+      confirmLabel: 'Claim',
+    })
+    if (!ok) return
+    setClaiming(true)
+    try {
+      const { walletService } = await import('@/services/wallet')
+      const keys = await walletService.loadKeys()
+      if (!keys?.stellarSecret) throw new Error('Unlock your wallet first.')
+      const hash = await x402.claimPayments(keys.stellarSecret)
+      useAppStore.getState().addPendingTxHash(hash)
+      setClaimable(0)
+    } catch (e: any) {
+      setLastError(humanizeStellarError(e))
+    } finally {
+      setClaiming(false)
+    }
+  }, [claiming, claimable])
 
   /** Send mode: tap the recipient's card, sign in a sheet, pay its owner. */
   const handleTapSend = async () => {
@@ -273,11 +335,19 @@ export function MerchantPosScreen() {
             <Text style={styles.hint}>{hint}</Text>
             {lastError ? <ErrorMessage message={lastError} variant="inline" /> : null}
           </View>
+          {claimable > 0 ? (
+            <ListRow
+              icon="download-outline"
+              title={`${formatAmount(Math.round(claimable * 100))} XLM waiting to claim`}
+              subtitle={claiming ? 'Claiming…' : 'Card payments held in the payment escrow'}
+              onPress={handleClaim}
+            />
+          ) : null}
           <NumericKeypad value={amount} onChangeValue={(v) => { setLastError(null); setAmount(v) }} maxDigits={8} />
           <View style={styles.footer}>
             {mode === 'receive' ? (
               <Button
-                label={paymentState === 'processing' ? (agentMode ? 'Agent signing…' : 'Processing…') : 'Ready to tap'}
+                label={paymentState === 'processing' ? (awaitingOwner ? 'Waiting for the card’s owner…' : agentMode ? 'Agent signing…' : 'Processing…') : 'Ready to tap'}
                 onPress={handleTap}
                 disabled={!isActive || paymentState === 'processing'}
                 loading={paymentState === 'processing'}

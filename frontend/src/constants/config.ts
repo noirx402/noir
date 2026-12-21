@@ -105,6 +105,12 @@ export const AppConfig = {
       return CONTRACTS[activeNetwork].paymentEscrowContract
     },
   },
+  /**
+   * Payment-request relay (sdk/noir-api): carries a merchant's signed tap
+   * request to the card owner's phone. Stores and forwards only; it never
+   * holds a key. Empty = cards pay only on the phone that holds their agent.
+   */
+  relayUrl: (process.env.EXPO_PUBLIC_RELAY_URL ?? '').replace(/\/$/, ''),
   nfc: {
     readTimeout: 5000,
     writeTimeout: 10000,

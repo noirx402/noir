@@ -85,6 +85,11 @@ export interface NFCTag {
   maxCapacity: number
   /** Chip model from the NFC hardware layer (lib/nfcHardware.ts). */
   model: TagModel
+  /**
+   * The first URL in the tag's NDEF message, if any. An NTAG 424 DNA set up
+   * for SUN writes a fresh tap proof into it on every tap.
+   */
+  ndefUrl?: string
 }
 
 export interface ChatMessage {

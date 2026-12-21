@@ -9,7 +9,7 @@ import { checkWebhookUrl, isEventType, type WebhookHub } from './webhooks.js'
 import { ownerAuthFrom, RelayError, type PaymentRelay } from './relay.js'
 
 export type NoirApiClient = Pick<NoirAgentClient,
-  'config' | 'getPolicy' | 'getDeviceOwner' | 'getEscrowBalance' | 'getPendingBalance' | 'listDevices' |
+  'config' | 'getPolicy' | 'getDeviceOwner' | 'getEscrowBalance' | 'getPendingBalance' | 'listDevices' | 'getPeriodRemaining' |
   'checkPayment' | 'prepare' | 'submit' | 'getEvents'>
 
 export interface AppOptions {
@@ -72,6 +72,9 @@ function operation(raw: unknown): NoirOperation {
       return {
         kind: 'registerAgent', deviceHash: device(o.deviceHash), agent: account(o.agent, 'agent'),
         asset: account(o.asset, 'asset'), maxAmount: amount(o.maxAmount, 'maxAmount'), expiresAt,
+        // Daily limit: most the agent may pay per window. Omitted = no limit.
+        ...(o.periodCap !== undefined ? { periodCap: amount(o.periodCap, 'periodCap') } : {}),
+        ...(o.periodSecs !== undefined ? { periodSecs: Number(amount(o.periodSecs, 'periodSecs')) } : {}),
       }
     }
     case 'revokeAgent':
@@ -109,6 +112,13 @@ function routes(o: AppOptions): Route[] {
       const policy = await client.getPolicy(device(params[0], 'device hash'))
       if (!policy) throw new HttpError(404, 'agent_not_found', 'No agent policy for this device')
       return policy
+    }),
+
+    r('GET', '/v1/devices/:hash/period', 'read', async ({ params, query }) => {
+      const hash = device(params[0], 'device hash')
+      const agent = query.get('agent') ?? (await client.getPolicy(hash))?.agent
+      if (!agent) throw new HttpError(404, 'agent_not_found', 'No agent policy for this device')
+      return { agent, ...(await client.getPeriodRemaining(hash, account(agent, 'agent'))) }
     }),
 
     r('GET', '/v1/wallets/:address/devices', 'read', async ({ params }) =>

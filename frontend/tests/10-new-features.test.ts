@@ -43,6 +43,11 @@ vi.mock('expo-notifications', () => ({
 vi.mock('expo-camera', () => ({
   CameraView: ({ children }: any) => null,
   useCameraPermissions: vi.fn(() => [{ granted: true }, vi.fn()]),
+  scanFromURLAsync: vi.fn(async () => []),
+}))
+
+vi.mock('expo-image-picker', () => ({
+  launchImageLibraryAsync: vi.fn(async () => ({ canceled: true, assets: null })),
 }))
 
 vi.mock('expo-clipboard', () => ({

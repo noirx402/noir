@@ -1,0 +1,250 @@
+/**
+ * Pay a QR Ph code (opened by the scanner when it sees one). Pesos reach the
+ * merchant's bank or e-wallet through Gaian; the wallet pays Gaian in USDC
+ * (default) or XLM with a Stellar transaction it checks and signs itself.
+ *
+ * Fees are shown separately: Gaian's fee, Noir's service fee (Gaian's
+ * tenant fee, which is how Noir earns from QR payments) and the Stellar
+ * network fee, which goes to the network, not to Noir.
+ */
+import { useEffect, useState } from 'react'
+import { View, Text, StyleSheet, SafeAreaView, Linking } from 'react-native'
+import { useRouter, useLocalSearchParams } from 'expo-router'
+import * as Haptics from 'expo-haptics'
+import { Colors, Spacing, FontSize } from '@/constants/theme'
+import { ScreenHeader } from '@/components/ScreenHeader'
+import { Button } from '@/components/Button'
+import { NumericKeypad } from '@/components/NumericKeypad'
+import { ErrorMessage } from '@/components/ErrorMessage'
+import { SignSheet } from '@/components/popup/Popup'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { SectionLabel, KeyValueRow } from '@/components/ui/List'
+import { Segmented } from '@/components/ui/Segmented'
+import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
+import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
+import { AmountText } from '@/screens/SendScreen'
+import { useAppStore } from '@/store/useAppStore'
+import { walletService } from '@/services/wallet'
+import { parseQrPh } from '@/lib/qrph'
+import { openReceipt } from '@/lib/receipt'
+import { refreshBalances } from '@/lib/tokens'
+import { spendableBalance, BASE_FEE_XLM, toStellarAmount } from '@/lib/stellarAccount'
+import { GaianTxRefused } from '@/domain/gaianTx'
+import {
+  qrPhAvailable, gaianStanding, kycUrl, quoteQrPh, payQrPh, waitForQrPhOrder, usdcRef, KycRequiredError,
+  type QrPhQuote, type GaianStanding,
+} from '@/services/qrphPay'
+
+type Step = 'checking' | 'kyc' | 'amount' | 'quoting' | 'review' | 'error'
+
+async function secret(): Promise<string> {
+  const keys = await walletService.loadKeys()
+  if (!keys?.stellarSecret) throw new Error('Unlock your wallet first.')
+  return keys.stellarSecret
+}
+
+const peso = (n: number | string) => `₱${Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+export function PayQrPhScreen() {
+  const router = useRouter()
+  const { qr } = useLocalSearchParams<{ qr?: string }>()
+  const { balance } = useAppStore()
+  const code = qr ? parseQrPh(qr) : null
+
+  const [step, setStep] = useState<Step>('checking')
+  const [standing, setStanding] = useState<GaianStanding>('NOT_STARTED')
+  const [amount, setAmount] = useState(code?.amount ?? '')
+  const [quote, setQuote] = useState<QrPhQuote | null>(null)
+  const [source, setSource] = useState<'USDC' | 'XLM'>('USDC')
+  const [error, setError] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const [paying, setPaying] = useState(false)
+  const [status, setStatus] = useState('Submitting to Stellar')
+
+  const usdc = usdcRef()
+  const usdcHeld = balance.tokens?.find((t) => t.code === usdc.code && t.issuer === usdc.issuer)
+  const usdcAvailable = Number(usdcHeld?.balance ?? 0) - Number(usdcHeld?.sellingLiabilities ?? 0)
+  const xlmAvailable = spendableBalance(balance.xlm, balance.subentryCount ?? 0)
+
+  const checkStanding = async () => {
+    setStep('checking'); setError(null)
+    try {
+      const s = await gaianStanding(await secret())
+      setStanding(s)
+      setStep(s === 'APPROVED' ? 'amount' : 'kyc')
+    } catch (e: any) {
+      setError(e?.message ?? String(e)); setStep('error')
+    }
+  }
+  useEffect(() => { if (code && qrPhAvailable()) checkStanding() }, [])
+
+  const getQuote = async () => {
+    setStep('quoting'); setError(null)
+    try {
+      setQuote(await quoteQrPh(await secret(), code!.raw, Number(amount)))
+      setStep('review')
+    } catch (e: any) {
+      if (e instanceof KycRequiredError) { setStep('kyc'); return }
+      setError(e?.message ?? String(e)); setStep('amount')
+    }
+  }
+
+  const pay = async () => {
+    if (!quote) return
+    setPaying(true); setStatus('Checking Gaian’s transaction')
+    try {
+      const s = await secret()
+      const r = await payQrPh(s, quote, source)
+      setStatus('Paying the merchant')
+      const done = await waitForQrPhOrder(s, r.orderId, setStatus)
+      await refreshBalances((await walletService.loadKeys())!.stellarPublic).catch(() => {})
+      setConfirm(false)
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+      openReceipt(router, {
+        title: `Paid ${code!.merchantName}`,
+        amountCents: Math.round(quote.fiatAmount * 100),
+        assetCode: 'PHP',
+        direction: 'out',
+        status: done.done && done.status === 10 ? 'confirmed' : done.done ? 'failed' : 'pending',
+        createdAt: new Date().toISOString(),
+        counterpartyLabel: 'QR Ph',
+        counterparty: [code!.merchantName, code!.city].filter(Boolean).join(', '),
+        hash: r.hash,
+        note: `${r.checked.spend} ${r.checked.spendAsset} via Gaian · ${done.statusLabel}`,
+      })
+    } catch (e: any) {
+      setConfirm(false)
+      setError(e instanceof GaianTxRefused ? `${e.message}. Nothing was signed.` : e?.message ?? String(e))
+      setStep('review')
+    } finally {
+      setPaying(false)
+    }
+  }
+
+  if (!code) {
+    return <ErrorState icon="qr-code-outline" tone="warning" title="Not a QR Ph code" message="This code isn’t a QR Ph payment, or it’s damaged. Ask the shop to show it again." primary={{ label: 'Close', onPress: () => router.back() }} />
+  }
+  if (!qrPhAvailable()) {
+    return <ErrorState icon="cloud-offline-outline" tone="warning" title="QR Ph isn’t set up" message="This build has no payment gateway configured, so it can’t pay QR Ph codes." primary={{ label: 'Close', onPress: () => router.back() }} />
+  }
+
+  const header = <ScreenHeader title="Pay QR Ph" onBackPress={() => router.back()} />
+  const merchantRows = (
+    <View>
+      <KeyValueRow label="Merchant" value={code.merchantName} />
+      {code.city ? <KeyValueRow label="City" value={code.city} /> : null}
+      <KeyValueRow label="Network" value={code.scheme === 'com.p2pqrpay' ? 'QR Ph (InstaPay)' : 'QR Ph'} last />
+    </View>
+  )
+
+  if (step === 'checking' || step === 'quoting') {
+    return (
+      <SafeAreaView style={styles.container}>{header}
+        <View style={styles.center}><VerifyingPulse size={140} label={step === 'checking' ? 'Checking your Gaian account' : 'Getting the price'} /></View>
+      </SafeAreaView>
+    )
+  }
+  if (step === 'error') {
+    return <ErrorState icon="cloud-offline-outline" title="Couldn’t reach Gaian" message="Check your connection and try again." details={error ?? undefined} primary={{ label: 'Try again', onPress: checkStanding }} secondary={{ label: 'Close', onPress: () => router.back() }} />
+  }
+  if (step === 'kyc') {
+    const pending = standing === 'PENDING'
+    return (
+      <ErrorState
+        icon="id-card-outline" tone="warning"
+        title={pending ? 'Your check is in review' : standing === 'REJECTED' ? 'Gaian couldn’t verify you' : 'Verify once to pay QR Ph'}
+        message={pending
+          ? 'Gaian is reviewing your identity check. Try again in a few minutes.'
+          : 'Paying pesos goes through Gaian, a licensed payment partner, which checks your identity once. You do it on Gaian’s own page; Noir never sees your documents.'}
+        primary={pending ? { label: 'Check again', onPress: checkStanding } : { label: 'Verify with Gaian', onPress: async () => { try { await Linking.openURL(await kycUrl(await secret())) } catch (e: any) { setError(e?.message) } } }}
+        secondary={{ label: pending ? 'Close' : 'I’ve finished', onPress: pending ? () => router.back() : checkStanding }}
+        details={error ?? undefined}
+      />
+    )
+  }
+
+  if (step === 'review' && quote) {
+    const need = Number(quote.settlementAmount)
+    const short = source === 'USDC' ? usdcAvailable < need : false
+    const fees = Number(quote.protocolFeeUsd ?? 0) + Number(quote.tenantFeeUsd ?? 0)
+    return (
+      <SafeAreaView style={styles.container}>{header}
+        <View style={styles.pad}>
+          <View style={styles.hero}>
+            <Text style={styles.heroLabel}>You’re paying</Text>
+            <AmountText value={Number(quote.fiatAmount).toFixed(2)} asset="PHP" size={44} />
+            <Text style={styles.heroSub}>≈ {need} {quote.settlementCurrency}</Text>
+          </View>
+          {merchantRows}
+          <SectionLabel title="Pay with" />
+          <Segmented value={source} options={[{ value: 'USDC', label: `USDC · ${usdcAvailable.toFixed(2)}` }, { value: 'XLM', label: `XLM · ${xlmAvailable.toFixed(2)}` }]} onChange={setSource} />
+          <SectionLabel title="Fees" />
+          <KeyValueRow label="Gaian fee" value={`$${Number(quote.protocolFeeUsd ?? 0).toFixed(2)}`} />
+          <KeyValueRow label="Noir service fee" value={`$${Number(quote.tenantFeeUsd ?? 0).toFixed(2)}`} />
+          <KeyValueRow label="Stellar network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} last />
+          {source === 'USDC' && short ? <Text style={styles.warn}>You have {usdcAvailable.toFixed(2)} USDC. Swap some XLM to USDC, or pay with XLM.</Text> : null}
+          {error ? <ErrorMessage message={error} variant="inline" /> : null}
+        </View>
+        <View style={styles.flex} />
+        <View style={styles.footer}>
+          {source === 'USDC' && short
+            ? <Button label="Swap to USDC" variant="secondary" onPress={() => router.push({ pathname: '/swap', params: { from: 'native' } })} fullWidth />
+            : <Button label={`Pay ${peso(quote.fiatAmount)}`} icon="finger-print-outline" onPress={() => setConfirm(true)} fullWidth />}
+        </View>
+        <SignSheet
+          visible={confirm}
+          title={`Pay ${peso(quote.fiatAmount)} to ${code.merchantName}?`}
+          message="Noir checks Gaian’s transaction before you sign: it can only pay this order."
+          details={[
+            { label: 'Merchant gets', value: peso(quote.fiatAmount) },
+            { label: 'You send', value: source === 'USDC' ? `${need} USDC` : `up to the quoted XLM for ${need} USDC` },
+            { label: 'Rate', value: `1 USDC = ₱${Number(quote.exchangeRate).toFixed(2)}` },
+            { label: 'Fees (Gaian + Noir)', value: `$${fees.toFixed(2)}` },
+            { label: 'Network fee', value: `${toStellarAmount(BASE_FEE_XLM)} XLM` },
+          ]}
+          signLabel="Sign & pay"
+          onSign={pay}
+          onClose={() => setConfirm(false)}
+          loading={paying}
+        />
+        <ProcessingOverlay
+          visible={paying}
+          title={`Paying ${peso(quote.fiatAmount)}`}
+          subtitle={code.merchantName}
+          steps={[{ label: 'Transaction checked and signed', state: 'done' }, { label: status, state: 'active' }, { label: 'Receipt', state: 'pending' }]}
+        />
+      </SafeAreaView>
+    )
+  }
+
+  // Amount: fixed by a dynamic code, typed for a static one.
+  const fixed = !!code.amount
+  const amountNum = Number(amount) || 0
+  return (
+    <SafeAreaView style={styles.container}>{header}
+      <View style={styles.amountArea}>
+        <Text style={styles.heroLabel}>{code.merchantName}{code.city ? ` · ${code.city}` : ''}</Text>
+        <AmountText value={amount} asset="PHP" />
+        <Text style={styles.heroSub}>{fixed ? 'Amount set by the shop' : 'Enter the amount in pesos'}</Text>
+        {error ? <ErrorMessage message={error} variant="inline" /> : null}
+      </View>
+      {!fixed && <NumericKeypad value={amount} onChangeValue={(v) => { setError(null); if (/^\d{0,6}(\.\d{0,2})?$/.test(v)) setAmount(v) }} allowDecimal />}
+      <View style={styles.footer}>
+        <Button label="Continue" onPress={getQuote} disabled={amountNum < 1} fullWidth />
+      </View>
+    </SafeAreaView>
+  )
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.surfaceBg },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  pad: { paddingHorizontal: 20 },
+  flex: { flex: 1 },
+  hero: { alignItems: 'center', gap: 6, paddingTop: Spacing.lg, paddingBottom: Spacing.lg },
+  heroLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center' },
+  heroSub: { fontSize: FontSize.sm, color: Colors.mutedWhite },
+  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 20 },
+  warn: { fontSize: FontSize.sm, color: Colors.warning, marginTop: Spacing.sm },
+  footer: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+})

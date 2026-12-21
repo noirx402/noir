@@ -113,7 +113,15 @@
       "./plugins/withDisableReleaseLint",
       "./plugins/withSceneLifecycle",
       "expo-background-task",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Noir reads a payment QR code from a photo you choose. Nothing else is read or uploaded.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }

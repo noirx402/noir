@@ -221,6 +221,7 @@ export class StellarService {
   }
 
   get networkName() { return this.network }
+  get passphrase() { return this.networkPassphrase }
 
   setNetwork(network: 'testnet' | 'mainnet'): void {
     if (network === this.network) return
@@ -478,6 +479,17 @@ export class StellarService {
       return { hash: result.hash }
     } catch (err: any) {
       return { error: horizonErrorText(err) }
+    }
+  }
+
+  /** Submit a transaction already signed on this phone (classic, via Horizon). Throws a plain-language error. */
+  async submitSignedXdr(xdrB64: string): Promise<string> {
+    try {
+      const tx = TransactionBuilder.fromXDR(xdrB64, this.networkPassphrase)
+      const result = await withTimeout(this.horizon.submitTransaction(tx as any), '[submitSignedXdr]', 20000)
+      return result.hash
+    } catch (err: any) {
+      throw new Error(horizonErrorText(err))
     }
   }
 

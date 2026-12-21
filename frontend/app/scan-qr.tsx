@@ -1,14 +1,56 @@
 import { useState } from 'react'
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'
 import { CameraView, useCameraPermissions } from 'expo-camera'
-import { useRouter } from 'expo-router'
+import { useRouter, useLocalSearchParams } from 'expo-router'
+import * as ImagePicker from 'expo-image-picker'
+import { scanFromURLAsync } from 'expo-camera'
+import { parseQrPh } from '@/lib/qrph'
 import { Ionicons } from '@expo/vector-icons'
 import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
 
 export default function ScanQrRoute() {
   const router = useRouter()
   const [permission, requestPermission] = useCameraPermissions()
+  const { mode } = useLocalSearchParams<{ mode?: string }>()
   const [scanned, setScanned] = useState(false)
+  const [photoError, setPhotoError] = useState<string | null>(null)
+
+  /**
+   * One place for every scanned text. A QR Ph code is a peso payment: open
+   * Pay QR Ph. Anything else goes back to Send as before (or, from the home
+   * scan button, opens Send with it).
+   */
+  const handleData = (data: string) => {
+    if (scanned) return
+    setScanned(true)
+    const text = data.trim()
+    if (parseQrPh(text)) {
+      router.replace({ pathname: '/pay-qrph', params: { qr: text } })
+      return
+    }
+    if (mode === 'pay') {
+      router.replace({ pathname: '/send', params: { scannedAddress: text } })
+      return
+    }
+    router.back()
+    setTimeout(() => {
+      router.setParams({ scannedAddress: text })
+    }, 100)
+  }
+
+  /** Read a QR from a picture (a screenshot of a shop's QR, or the Simulator, which has no camera). */
+  const fromPhotos = async () => {
+    setPhotoError(null)
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 })
+    if (picked.canceled || !picked.assets?.[0]?.uri) return
+    try {
+      const found = await scanFromURLAsync(picked.assets[0].uri, ['qr'])
+      if (!found.length) { setPhotoError('No QR code found in that picture.'); return }
+      handleData(found[0].data)
+    } catch {
+      setPhotoError('Couldn’t read that picture.')
+    }
+  }
 
   if (!permission) return null
   if (!permission.granted) {
@@ -23,6 +65,10 @@ export default function ScanQrRoute() {
           <TouchableOpacity style={styles.button} onPress={requestPermission}>
             <Text style={styles.buttonLabel}>Grant Permission</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={styles.cancelBtn} onPress={fromPhotos} accessibilityRole="button">
+            <Text style={styles.photosLabel}>Choose from Photos</Text>
+          </TouchableOpacity>
+          {photoError ? <Text style={styles.photoError}>{photoError}</Text> : null}
           <TouchableOpacity style={styles.cancelBtn} onPress={() => router.back()}>
             <Text style={styles.cancelLabel}>Cancel</Text>
           </TouchableOpacity>
@@ -31,15 +77,7 @@ export default function ScanQrRoute() {
     )
   }
 
-  const handleBarcodeScanned = ({ data }: { data: string }) => {
-    if (scanned) return
-    setScanned(true)
-    const address = data.trim()
-    router.back()
-    setTimeout(() => {
-      router.setParams({ scannedAddress: address })
-    }, 100)
-  }
+  const handleBarcodeScanned = ({ data }: { data: string }) => handleData(data)
 
   return (
     <View style={styles.container}>
@@ -61,7 +99,14 @@ export default function ScanQrRoute() {
         </View>
         <View style={styles.scanArea}>
           <View style={styles.scanFrame} />
-          <Text style={styles.hint}>Point the camera at a Stellar address or payment-request QR</Text>
+          <Text style={styles.hint}>Point the camera at a QR Ph code, a Stellar address or a payment request</Text>
+        </View>
+        <View style={styles.bottom}>
+          <TouchableOpacity style={styles.photosBtn} onPress={fromPhotos} accessibilityRole="button" accessibilityLabel="Choose a QR code from Photos">
+            <Ionicons name="images-outline" size={20} color={Colors.white} />
+            <Text style={styles.photosText}>Choose from Photos</Text>
+          </TouchableOpacity>
+          {photoError ? <Text style={styles.photoError}>{photoError}</Text> : null}
         </View>
       </View>
     </View>
@@ -82,5 +127,10 @@ const styles = StyleSheet.create({
   headerTitle: { fontFamily: Fonts.display, fontSize: 17, color: Colors.cream },
   scanArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   scanFrame: { width: 250, height: 250, borderWidth: 2, borderColor: Colors.gold, borderRadius: BorderRadius.lg },
+  bottom: { alignItems: 'center', gap: Spacing.sm, paddingBottom: Spacing.xxl },
+  photosBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 999, backgroundColor: Colors.midGrey },
+  photosText: { fontSize: FontSize.sm, color: Colors.white },
+  photosLabel: { fontSize: FontSize.md, color: Colors.gold },
+  photoError: { fontSize: FontSize.sm, color: Colors.warning, textAlign: 'center' },
   hint: { fontSize: FontSize.sm, color: Colors.mutedWhite, marginTop: Spacing.lg, textAlign: 'center', paddingHorizontal: Spacing.xl },
 })

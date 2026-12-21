@@ -217,6 +217,9 @@ export function DashboardScreen() {
             </View>
           </PressableScale>
           <View style={[styles.topSide, styles.topRight]}>
+            <PressableScale onPress={() => router.push({ pathname: '/scan-qr', params: { mode: 'pay' } })} hitSlop={10} accessibilityRole="button" accessibilityLabel="Scan a QR code to pay">
+              <Ionicons name="scan-outline" size={22} color={Colors.white} />
+            </PressableScale>
             <PressableScale onPress={() => router.push('/settings/notifications')} hitSlop={10} accessibilityRole="button" accessibilityLabel="Notifications">
               <Ionicons name="notifications-outline" size={22} color={Colors.white} />
             </PressableScale>
@@ -438,7 +441,7 @@ const styles = StyleSheet.create({
 
   topBar: { flexDirection: 'row', alignItems: 'center', paddingTop: Spacing.md },
   topSide: { flex: 1 },
-  topRight: { alignItems: 'flex-end' },
+  topRight: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 18 },
   account: { alignItems: 'center', maxWidth: 180 },
   accountRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   avatar: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#5a4a2c', alignItems: 'center', justifyContent: 'center' },

@@ -3096,6 +3096,18 @@ expo-haptics@~57.0.3:
   resolved "https://registry.npmjs.org/expo-haptics/-/expo-haptics-57.0.3.tgz"
   integrity sha512-qucUXtwtJdtECKSQK5D6TQBc/0SxKj7s5wQ4mrfSxhZsHrS9a4rcxINl/gbruMaY9spTXStco32ST4pV0vXmxw==
 
+expo-image-loader@~57.0.1:
+  version "57.0.1"
+  resolved "https://registry.yarnpkg.com/expo-image-loader/-/expo-image-loader-57.0.1.tgz#b031dc3e62ac09004f3e436d7081487236791f53"
+  integrity sha512-uhrZKLT/cTl2mXyR28kPpVkS5O+PK9N1QA/07IFM4f5T4g0lTW1JHT3NEWwEEsGFldPmVX4j7LwUVVZxE+woug==
+
+expo-image-picker@~57.0.22:
+  version "57.0.22"
+  resolved "https://registry.yarnpkg.com/expo-image-picker/-/expo-image-picker-57.0.22.tgz#8c4ce7b48e8938f3d72802db5fc912adc865cd01"
+  integrity sha512-MSc6fK3V+1JXyricu/bbd5yfydiV8KApP1Zn2XUI+OqbPp28l9DNkqcrNkmD78ZmFBSQcCU0nPh8hqpcVOUgRQ==
+  dependencies:
+    expo-image-loader "~57.0.1"
+
 expo-json-utils@~57.0.2:
   version "57.0.2"
   resolved "https://registry.npmjs.org/expo-json-utils/-/expo-json-utils-57.0.2.tgz"

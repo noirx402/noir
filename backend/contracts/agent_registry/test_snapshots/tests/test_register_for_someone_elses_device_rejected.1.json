@@ -50,7 +50,7 @@
               "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
-                "bytes": "e8f902456f8b38225e5af21e758b3fb9a3dfad17ff5f91f0801d6be75e7ae996"
+                "bytes": "e00a6e689d40f5a9127ea35c4c528bf83ae00abb26558141d78996985aee4529"
               },
               "durability": "persistent",
               "val": {

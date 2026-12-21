@@ -31,6 +31,13 @@ pub struct AgentPolicy {
     /// Absolute ledger timestamp after which the authorization is invalid.
     /// `0` means "never expires".
     pub expires_at: u64,
+    /// Length of the spending window in seconds (e.g. `86400` for a day).
+    /// Only used when `period_cap` is non-zero.
+    pub period_secs: u64,
+    /// Most the agent may spend in total within one window. `0` means "no
+    /// period cap" (the per-payment `max_amount` still applies).
+    /// `PaymentEscrow.authorize` tracks the running total and enforces it.
+    pub period_cap: i128,
 }
 
 #[contracterror]
@@ -82,6 +89,9 @@ impl AgentRegistry {
     /// - `asset` is the only token the agent may spend.
     /// - `expires_at` is an absolute ledger timestamp (`0` = never expires); a
     ///   non-zero value in the past is rejected as an invalid policy.
+    /// - `period_cap` caps the total spent per `period_secs` window (`0` = no
+    ///   period cap). A non-zero cap needs a non-zero window, and a per-payment
+    ///   cap above the period cap is rejected because it could never be spent.
     ///
     /// `wallet` must own `device_hash` in device_registry. A policy left
     /// behind by a previous owner of the tag is replaced.
@@ -93,10 +103,15 @@ impl AgentRegistry {
         max_amount: i128,
         asset: Address,
         expires_at: u64,
+        period_secs: u64,
+        period_cap: i128,
     ) {
         wallet.require_auth();
 
-        if max_amount < 0 {
+        if max_amount < 0 || period_cap < 0 {
+            panic_with_error!(&env, Error::InvalidPolicy);
+        }
+        if period_cap > 0 && (period_secs == 0 || (max_amount > 0 && max_amount > period_cap)) {
             panic_with_error!(&env, Error::InvalidPolicy);
         }
         if expires_at != 0 && expires_at <= env.ledger().timestamp() {
@@ -120,6 +135,8 @@ impl AgentRegistry {
             max_amount,
             asset,
             expires_at,
+            period_secs: if period_cap > 0 { period_secs } else { 0 },
+            period_cap,
         };
         env.storage().persistent().set(&map_key, &policy);
 

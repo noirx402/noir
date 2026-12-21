@@ -38,7 +38,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "bytes": "c22251ca857832f5ab2bceaf0190e5c446dc649b7c27578c47c568a1a29b174a"
+                  "bytes": "90581ac0da05f22b70439a190d0cb72158fe987614c0b540da53ceb57b05ae5d"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
@@ -63,7 +63,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "bytes": "0e1b6ada122a0a94152ef9a410c2435088e566363eff44ff45f4cd70b57d5979"
+                  "bytes": "4fcdf74db0d830a16243454ad813662f130dd36745a48ebafc6ae1d7dba76e39"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
@@ -88,7 +88,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "bytes": "c22251ca857832f5ab2bceaf0190e5c446dc649b7c27578c47c568a1a29b174a"
+                  "bytes": "90581ac0da05f22b70439a190d0cb72158fe987614c0b540da53ceb57b05ae5d"
                 }
               ]
             }
@@ -148,7 +148,7 @@
                     "symbol": "Device"
                   },
                   {
-                    "bytes": "0e1b6ada122a0a94152ef9a410c2435088e566363eff44ff45f4cd70b57d5979"
+                    "bytes": "4fcdf74db0d830a16243454ad813662f130dd36745a48ebafc6ae1d7dba76e39"
                   }
                 ]
               },
@@ -217,7 +217,7 @@
               },
               "durability": "persistent",
               "val": {
-                "bytes": "0e1b6ada122a0a94152ef9a410c2435088e566363eff44ff45f4cd70b57d5979"
+                "bytes": "4fcdf74db0d830a16243454ad813662f130dd36745a48ebafc6ae1d7dba76e39"
               }
             }
           },

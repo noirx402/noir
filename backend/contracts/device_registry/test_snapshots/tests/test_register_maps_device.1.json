@@ -38,7 +38,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "bytes": "12887db112b6e59edfa6049c65ddde6fbc33132723a2473a8e95361bed89fdba"
+                  "bytes": "48adc77bf347fec6268e7dfb701bbbdaf56a5ad53528f4c5f0d49533810ed17b"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
@@ -104,7 +104,7 @@
                     "symbol": "Device"
                   },
                   {
-                    "bytes": "12887db112b6e59edfa6049c65ddde6fbc33132723a2473a8e95361bed89fdba"
+                    "bytes": "48adc77bf347fec6268e7dfb701bbbdaf56a5ad53528f4c5f0d49533810ed17b"
                   }
                 ]
               },
@@ -173,7 +173,7 @@
               },
               "durability": "persistent",
               "val": {
-                "bytes": "12887db112b6e59edfa6049c65ddde6fbc33132723a2473a8e95361bed89fdba"
+                "bytes": "48adc77bf347fec6268e7dfb701bbbdaf56a5ad53528f4c5f0d49533810ed17b"
               }
             }
           },

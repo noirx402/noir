@@ -43,7 +43,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                 },
                 {
-                  "bytes": "7879ed9568d4f8973d2b39906d74c608989a3d965591945810dfb8b374919354"
+                  "bytes": "e465e0f17bedb3ee026625ee054ce0418f121fa53a06874e354edc5a87ad71fb"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
@@ -56,6 +56,12 @@
                 },
                 {
                   "u64": "0"
+                },
+                {
+                  "u64": "0"
+                },
+                {
+                  "i128": "0"
                 }
               ]
             }
@@ -84,7 +90,7 @@
               "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
-                "bytes": "7879ed9568d4f8973d2b39906d74c608989a3d965591945810dfb8b374919354"
+                "bytes": "e465e0f17bedb3ee026625ee054ce0418f121fa53a06874e354edc5a87ad71fb"
               },
               "durability": "persistent",
               "val": {
@@ -156,7 +162,7 @@
                     "symbol": "AgentMap"
                   },
                   {
-                    "bytes": "7879ed9568d4f8973d2b39906d74c608989a3d965591945810dfb8b374919354"
+                    "bytes": "e465e0f17bedb3ee026625ee054ce0418f121fa53a06874e354edc5a87ad71fb"
                   }
                 ]
               },
@@ -201,6 +207,22 @@
                     },
                     "val": {
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "period_cap"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "period_secs"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   }
                 ]

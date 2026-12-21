@@ -46,6 +46,10 @@ mod tests {
     }
 
     fn setup(env: &Env, max_amount: i128, expires_at: u64) -> Fixture<'_> {
+        setup_with_period(env, max_amount, expires_at, 0, 0)
+    }
+
+    fn setup_with_period(env: &Env, max_amount: i128, expires_at: u64, period_secs: u64, period_cap: i128) -> Fixture<'_> {
         let admin = random_address(env);
         let wallet = random_address(env);
         let agent = random_address(env);
@@ -61,7 +65,7 @@ mod tests {
 
         // Authorize the agent under a constrained policy bound to the token.
         agent_registry::Client::new(env, &agent_registry_id)
-            .register_agent(&wallet, &device_hash, &agent, &max_amount, &token_id, &expires_at);
+            .register_agent(&wallet, &device_hash, &agent, &max_amount, &token_id, &expires_at, &period_secs, &period_cap);
 
         let escrow_id = env.register(PaymentEscrow, ());
         let escrow = PaymentEscrowClient::new(env, &escrow_id);
@@ -413,7 +417,7 @@ mod tests {
         let attacker = random_address(&env);
         assert!(reg.try_revoke_agent(&attacker, &f.device_hash).is_err());
         assert!(reg
-            .try_register_agent(&attacker, &f.device_hash, &attacker, &0, &f.token_id, &0)
+            .try_register_agent(&attacker, &f.device_hash, &attacker, &0, &f.token_id, &0, &0, &0)
             .is_err());
         assert!(f
             .escrow
@@ -508,5 +512,86 @@ mod tests {
         assert_eq!(f.escrow.pending_balance(&merchant), 200);
         f.escrow.claim(&f.token_id, &merchant);
         assert_eq!(f.sac.balance(&merchant), 200);
+    }
+
+    // ── Period (daily) cap ────────────────────────────────────────────
+
+    /// Payments within the window add up; the one that would pass the cap fails.
+    #[test]
+    fn test_period_cap_blocks_the_payment_over_it() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup_with_period(&env, 400, 0, 86_400, 1_000);
+        let merchant = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &5_000);
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &400, &1);
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &400, &2);
+        assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 200);
+        let r = f.escrow.try_authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &300, &3);
+        assert!(r.is_err(), "300 more would pass the 1000 cap");
+        // Exactly the rest is still allowed.
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &200, &4);
+        assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 0);
+        assert_eq!(f.escrow.balance_of(&f.device_hash), 4_000);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #12)")]
+    fn test_period_cap_error_code() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup_with_period(&env, 0, 0, 86_400, 100);
+        let merchant = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &500);
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &60, &1);
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &60, &2);
+    }
+
+    /// Once period_secs have passed the window restarts and the full cap is back.
+    #[test]
+    fn test_period_cap_resets_after_the_window() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+        let f = setup_with_period(&env, 0, 0, 86_400, 100);
+        let merchant = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &500);
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &100, &1);
+        assert!(f.escrow.try_authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &1, &2).is_err());
+
+        env.ledger().set_timestamp(1_000 + 86_399);
+        assert!(f.escrow.try_authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &1, &3).is_err());
+
+        env.ledger().set_timestamp(1_000 + 86_400);
+        assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 100);
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &100, &4);
+        assert_eq!(f.escrow.pending_balance(&merchant), 200);
+    }
+
+    /// period_cap = 0 keeps the old behaviour: only the per-payment cap applies.
+    #[test]
+    fn test_zero_period_cap_means_no_period_limit() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 100, 0);
+        let merchant = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &1_000);
+        for n in 1..=10u64 {
+            f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &100, &n);
+        }
+        assert_eq!(f.escrow.balance_of(&f.device_hash), 0);
+        assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, -1);
+    }
+
+    /// A payment the escrow refuses (too large) does not count against the window.
+    #[test]
+    fn test_refused_payment_does_not_use_the_period_cap() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup_with_period(&env, 50, 0, 3_600, 100);
+        let merchant = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &500);
+        assert!(f.escrow.try_authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &80, &1).is_err());
+        assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 100);
     }
 }

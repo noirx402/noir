@@ -26,6 +26,18 @@ pub enum DataKey {
     PendingIndex(Address),
     PendingPayment((Address, u32)),
     AuthNonce((BytesN<32>, Address)),
+    /// Spending in the current policy window per (device, agent).
+    PeriodSpend((BytesN<32>, Address)),
+}
+
+/// What an agent has spent in its current policy window.
+#[contracttype]
+#[derive(Clone)]
+pub struct PeriodSpend {
+    /// Ledger timestamp the current window started at.
+    pub window_start: u64,
+    /// Total authorized in this window.
+    pub spent: i128,
 }
 
 #[contracttype]
@@ -58,6 +70,9 @@ pub enum Error {
     InvalidRecipient = 10,
     /// Deposit or withdrawal amount is zero or negative.
     InvalidAmount = 11,
+    /// The payment would take the agent past its policy's period cap
+    /// (`AgentPolicy.period_cap` per `period_secs`).
+    PeriodCapExceeded = 12,
 }
 
 #[contract]
@@ -203,10 +218,32 @@ impl PaymentEscrow {
         // The policy must have been granted by the device's current owner. A
         // policy left over from a previous owner of the tag cannot spend the
         // new owner's escrow.
-        if reg.get_policy(&device_hash).owner != owner {
+        let policy = reg.get_policy(&device_hash);
+        if policy.owner != owner {
             panic_with_error!(&env, Error::AgentNotAuthorized);
         }
         Self::require_escrow_token(&env, &device_hash, &asset);
+
+        // Period cap: a fixed window that restarts once `period_secs` have
+        // passed since it began. Bounds what a stolen agent key can take in
+        // many small payments.
+        if policy.period_cap > 0 {
+            let now = env.ledger().timestamp();
+            let spend_key = DataKey::PeriodSpend((device_hash.clone(), agent.clone()));
+            let mut spend = env
+                .storage()
+                .persistent()
+                .get::<_, PeriodSpend>(&spend_key)
+                .unwrap_or(PeriodSpend { window_start: now, spent: 0 });
+            if now >= spend.window_start.saturating_add(policy.period_secs) {
+                spend = PeriodSpend { window_start: now, spent: 0 };
+            }
+            if spend.spent + amount > policy.period_cap {
+                panic_with_error!(&env, Error::PeriodCapExceeded);
+            }
+            spend.spent += amount;
+            env.storage().persistent().set(&spend_key, &spend);
+        }
 
         let balance_key = DataKey::EscrowBalance(device_hash.clone());
         let balance = env
@@ -415,6 +452,34 @@ impl PaymentEscrow {
         SweepEvent { device_hash, balance }.publish(&env);
 
         balance
+    }
+
+    /// What `agent` can still spend for `device_hash` in the current window,
+    /// with the window's start: `(remaining, window_start, window_ends)`.
+    /// `remaining` is `-1` when the policy has no period cap.
+    pub fn period_remaining(env: Env, device_hash: BytesN<32>, agent: Address) -> (i128, u64, u64) {
+        let agent_registry_id: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::AgentRegistry)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::AgentNotAuthorized));
+        let policy = agent_registry::Client::new(&env, &agent_registry_id).get_policy(&device_hash);
+        if policy.period_cap == 0 {
+            return (-1, 0, 0);
+        }
+        let now = env.ledger().timestamp();
+        match env
+            .storage()
+            .persistent()
+            .get::<_, PeriodSpend>(&DataKey::PeriodSpend((device_hash, agent)))
+        {
+            Some(s) if now < s.window_start.saturating_add(policy.period_secs) => (
+                policy.period_cap - s.spent,
+                s.window_start,
+                s.window_start + policy.period_secs,
+            ),
+            _ => (policy.period_cap, now, now + policy.period_secs),
+        }
     }
 
     /// Token the device's escrow is held in, if it was ever funded.

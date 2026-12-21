@@ -43,7 +43,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                 },
                 {
-                  "bytes": "bb2891d95a786efd0d16ca61e3729c1a0b7995434ade994a0202f8b1afbcf3e4"
+                  "bytes": "5f69f1613372ba2b3665e5e0e43dfe2ec826874eafb49c9c336387cd2b5c4344"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
@@ -56,6 +56,12 @@
                 },
                 {
                   "u64": "0"
+                },
+                {
+                  "u64": "0"
+                },
+                {
+                  "i128": "0"
                 }
               ]
             }
@@ -77,7 +83,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                 },
                 {
-                  "bytes": "bb2891d95a786efd0d16ca61e3729c1a0b7995434ade994a0202f8b1afbcf3e4"
+                  "bytes": "5f69f1613372ba2b3665e5e0e43dfe2ec826874eafb49c9c336387cd2b5c4344"
                 }
               ]
             }
@@ -106,7 +112,7 @@
               "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
-                "bytes": "bb2891d95a786efd0d16ca61e3729c1a0b7995434ade994a0202f8b1afbcf3e4"
+                "bytes": "5f69f1613372ba2b3665e5e0e43dfe2ec826874eafb49c9c336387cd2b5c4344"
               },
               "durability": "persistent",
               "val": {

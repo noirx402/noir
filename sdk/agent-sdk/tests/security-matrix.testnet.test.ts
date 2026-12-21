@@ -251,6 +251,24 @@ describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
       await refusal(register(stranger, d1, stranger)))
   })
 
+  it('N13: daily limit — a payment past the period cap is refused, and the refusal uses none of it', async () => {
+    const d = device()
+    const a = await friendbot(Keypair.random())
+    await register(owner, d, a)
+    pass('N13 setup', 'agent_registry.register_agent (5 XLM per payment, 6 XLM a day)', await exec(owner, {
+      kind: 'registerAgent', deviceHash: d, agent: a.publicKey(), asset: NATIVE, maxAmount: 5n * XLM,
+      periodSecs: 86_400, periodCap: 6n * XLM,
+    }))
+    await exec(owner, { kind: 'fundEscrow', deviceHash: d, token: NATIVE, amount: 10n * XLM })
+    pass('P7', 'payment_escrow.authorize 4 XLM within the daily limit', await authorize(a, { device: d, amount: 4n * XLM }))
+    refused('N13', 'authorize 3 XLM more (4 + 3 > 6 XLM a day)', 'PeriodCapExceeded', await refusal(authorize(a, { device: d, amount: 3n * XLM })))
+    expect((await noir.getPeriodRemaining(d, a.publicKey())).remaining).toBe(2n * XLM)
+    pass('P8', 'payment_escrow.authorize the 2 XLM still left today', await authorize(a, { device: d, amount: 2n * XLM }))
+    // Clean up: merchant settles, the rest goes back to the owner.
+    await noir.claim({ merchant: keypairSigner(merchant.secret()), token: NATIVE })
+    await exec(owner, { kind: 'defundEscrow', deviceHash: d, token: NATIVE, amount: 4n * XLM })
+  }, 120_000)
+
   it('every case matched its expected outcome', () => {
     expect(matrixRunStatus(rows, { ...runState, completed: true })).toBe('PASS')
     runState.completed = true

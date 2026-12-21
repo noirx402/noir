@@ -4,7 +4,9 @@ import {
   TESTNET, cursorLedger, decodeEvent, eventToJSON, refusalReason, normalizeDeviceHash, parseContractError,
   signWebhookBody, verifyWebhookSignature, startWebhookRelay, SIGNATURE_HEADER, keypairSigner,
   toCall, toHex, fromHex, toStroops, fromStroops, walletSigner, noirExtension, noirExtensionSigner,
-  parseDeviceInfo, NoirAgentClient,
+  parseDeviceInfo, NoirAgentClient, parsePolicy,
+  createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, nextAuthorizeNonce, REQUEST_TTL_SEC,
+  verifySun, parseSunUrl,
   type NoirAgentPolicy, type NoirEvent,
 } from '../src/index.js'
 
@@ -60,7 +62,7 @@ describe('decodeEvent', () => {
 })
 
 describe('refusalReason mirrors check_payment', () => {
-  const policy: NoirAgentPolicy = { agent, asset, maxAmount: 100n, expiresAt: new Date('2030-01-01') }
+  const policy: NoirAgentPolicy = { agent, asset, maxAmount: 100n, expiresAt: new Date('2030-01-01'), periodSecs: 0, periodCap: 0n }
   const ok = { agent, asset, amount: 10n }
   const now = new Date('2026-10-09')
   it('names each rule', () => {
@@ -165,6 +167,14 @@ describe('toCall', () => {
     expect(native(reg.args[5])).toBe(BigInt(at.getTime() / 1000))
     const forever = toCall(owner, { kind: 'registerAgent', deviceHash: HASH, agent, asset, maxAmount: 0n })
     expect(native(forever.args[5])).toBe(0n)
+    // No period cap unless asked for: both period args are 0.
+    expect([native(forever.args[6]), native(forever.args[7])]).toEqual([0n, 0n])
+  })
+
+  it('encodes a daily period cap after the expiry', () => {
+    const reg = toCall(owner, { kind: 'registerAgent', deviceHash: HASH, agent, asset, maxAmount: 10n, periodSecs: 86_400, periodCap: 500n })
+    expect(reg.args).toHaveLength(8)
+    expect([native(reg.args[6]), native(reg.args[7])]).toEqual([86_400n, 500n])
   })
 
   it('covers the device lifecycle: register, sweep, revoke', () => {
@@ -281,5 +291,114 @@ describe('device registry reads', () => {
     expect(yes.calls).toEqual(['is_authorized'])
     const no = stubbed({ retval: xdr.ScVal.scvBool(false) })
     expect(await no.client.isDeviceAuthorized(HASH, agent)).toBe(false)
+  })
+})
+
+describe('parsePolicy', () => {
+  it('reads the period fields, defaulting to none for an old policy', () => {
+    const p = parsePolicy({ agent, asset, max_amount: 5n, expires_at: 0n, period_secs: 86_400n, period_cap: 50n })
+    expect([p.periodSecs, p.periodCap, p.expiresAt]).toEqual([86_400, 50n, null])
+    const old = parsePolicy({ agent, asset, max_amount: 5n, expires_at: 0n })
+    expect([old.periodSecs, old.periodCap]).toEqual([0, 0n])
+  })
+})
+
+describe('payment requests (issues #C, #E, #F, #G)', () => {
+  const merchantKp = Keypair.random()
+  const net = TESTNET.networkPassphrase
+  const NOW = Date.parse('2026-12-21T00:00:00Z')
+  const make = (over: Partial<Parameters<typeof createPaymentRequest>[0]> = {}) =>
+    createPaymentRequest({ network: net, deviceHash: HASH, merchant: merchantKp.publicKey(), asset, amount: 15_000_000n, label: 'Kape Shop', now: NOW, ...over })
+  const at = (sec: number) => NOW + sec * 1000
+
+  it('signs and verifies a fresh request', () => {
+    const signed = signPaymentRequest(make(), merchantKp.secret())
+    expect(signed.request.expiresAt - signed.request.createdAt).toBe(REQUEST_TTL_SEC)
+    expect(verifyPaymentRequest(signed, { networkPassphrase: net, now: at(5) })).toEqual({ ok: true })
+  })
+
+  it('only the merchant being paid can sign', () => {
+    expect(() => signPaymentRequest(make(), Keypair.random().secret())).toThrow(/merchant/)
+  })
+
+  it('rejects any field changed after signing', () => {
+    const signed = signPaymentRequest(make(), merchantKp.secret())
+    const tampered = { ...signed, request: { ...signed.request, amount: '999999999' } }
+    expect(verifyPaymentRequest(tampered, { networkPassphrase: net, now: at(5) })).toEqual({ ok: false, reason: 'bad_signature' })
+    const redirected = { ...signed, request: { ...signed.request, merchant: Keypair.random().publicKey() } }
+    expect(verifyPaymentRequest(redirected, { networkPassphrase: net, now: at(5) })).toEqual({ ok: false, reason: 'bad_signature' })
+  })
+
+  it('rejects a missing signature, another network, and junk', () => {
+    const signed = signPaymentRequest(make(), merchantKp.secret())
+    expect(verifyPaymentRequest({ ...signed, signature: '' }, { networkPassphrase: net, now: at(5) }).ok).toBe(false)
+    expect(verifyPaymentRequest(signed, { networkPassphrase: 'Public Global Stellar Network ; September 2015', now: at(5) }))
+      .toEqual({ ok: false, reason: 'wrong_network' })
+    expect(verifyPaymentRequest({ request: { v: 2 }, signature: 'x' } as never, { networkPassphrase: net })).toEqual({ ok: false, reason: 'invalid' })
+  })
+
+  it('expires after a minute and refuses a nonce it has already signed', () => {
+    const signed = signPaymentRequest(make(), merchantKp.secret())
+    expect(verifyPaymentRequest(signed, { networkPassphrase: net, now: at(61) })).toEqual({ ok: false, reason: 'expired' })
+    const seen = new Set([signed.request.nonce])
+    expect(verifyPaymentRequest(signed, { networkPassphrase: net, now: at(1), seenNonce: (n) => seen.has(n) }))
+      .toEqual({ ok: false, reason: 'replayed' })
+    expect(make().nonce).not.toBe(make().nonce)
+  })
+
+  it('refuses a request dated in the future or valid for too long', () => {
+    const future = signPaymentRequest(make({ now: at(120) }), merchantKp.secret())
+    expect(verifyPaymentRequest(future, { networkPassphrase: net, now: NOW })).toEqual({ ok: false, reason: 'not_yet_valid' })
+    const r = make()
+    const long = signPaymentRequest({ ...r, expiresAt: r.createdAt + 3600 }, merchantKp.secret())
+    expect(verifyPaymentRequest(long, { networkPassphrase: net, now: at(1) })).toEqual({ ok: false, reason: 'too_long' })
+  })
+
+  const policy: NoirAgentPolicy = { agent, asset, maxAmount: 50_000_000n, expiresAt: null, periodSecs: 86_400, periodCap: 100_000_000n }
+  const decide = (over: Partial<Parameters<typeof decidePaymentRequest>[0]> = {}) => decidePaymentRequest({
+    request: make(), agent, policy, periodRemaining: 100_000_000n, escrowBalance: 200_000_000n, autoApproveCap: 20_000_000n, ...over,
+  })
+
+  it('auto-approves at or under the card setting, asks above it', () => {
+    expect(decide()).toEqual({ action: 'auto' })
+    expect(decide({ autoApproveCap: 15_000_000n })).toEqual({ action: 'auto' })
+    expect(decide({ autoApproveCap: 0n })).toEqual({ action: 'confirm' })
+  })
+
+  it('refuses what the contract would refuse', () => {
+    expect(decide({ policy: null })).toEqual({ action: 'refuse', reason: 'no_agent' })
+    expect(decide({ agent: merchant })).toEqual({ action: 'refuse', reason: 'wrong_agent' })
+    expect(decide({ request: make({ amount: 60_000_000n }) })).toEqual({ action: 'refuse', reason: 'over_limit' })
+    expect(decide({ periodRemaining: 10_000_000n })).toEqual({ action: 'refuse', reason: 'over_period_cap' })
+    expect(decide({ escrowBalance: 1n })).toEqual({ action: 'refuse', reason: 'insufficient_escrow' })
+    expect(decide({ policy: { ...policy, expiresAt: new Date('2020-01-01') } })).toEqual({ action: 'refuse', reason: 'expired' })
+    expect(decide({ periodRemaining: null, request: make({ amount: 50_000_000n }), autoApproveCap: 0n })).toEqual({ action: 'confirm' })
+  })
+
+  it('keeps authorize nonces increasing', () => {
+    expect(nextAuthorizeNonce(null, 1000)).toBe(1000n)
+    expect(nextAuthorizeNonce(5000n, 1000)).toBe(5001n)
+    expect(nextAuthorizeNonce(999n, 1000)).toBe(1000n)
+  })
+})
+
+describe('NTAG 424 DNA SUN (AN12196 example, all-zero keys)', () => {
+  const keys = { metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16) }
+  const sun = { picc: 'ef963ff7828658a599f3041510671e88', cmac: '94eed9ee65337086' }
+
+  it('decrypts the UID and counter and checks the MAC', () => {
+    expect(verifySun(sun, keys)).toEqual({ ok: true, uid: '04de5f1eacc040', counter: 61 })
+  })
+  it('refuses a changed MAC, wrong keys, another card and a replayed counter', () => {
+    expect(verifySun({ ...sun, cmac: '94eed9ee65337087' }, keys)).toEqual({ ok: false, reason: 'bad_mac' })
+    expect(verifySun(sun, { ...keys, fileReadKey: '01'.repeat(16) })).toEqual({ ok: false, reason: 'bad_mac' })
+    expect(verifySun(sun, { ...keys, metaReadKey: '01'.repeat(16) }).ok).toBe(false)
+    expect(verifySun(sun, keys, { expectedUid: '04:11:22:33:44:55:66' })).toEqual({ ok: false, reason: 'uid_mismatch' })
+    expect(verifySun(sun, keys, { expectedUid: '04:DE:5F:1E:AC:C0:40', lastCounter: 61 })).toEqual({ ok: false, reason: 'replayed' })
+    expect(verifySun(sun, keys, { lastCounter: 60 }).ok).toBe(true)
+  })
+  it('reads the proof from the card URL', () => {
+    expect(parseSunUrl('https://noir.example/t?picc_data=EF963FF7828658A599F3041510671E88&cmac=94EED9EE65337086')).toEqual(sun)
+    expect(parseSunUrl('https://noir.example/t?uid=04DE')).toBeNull()
   })
 })

@@ -17,6 +17,18 @@ export interface NoirAgentPolicy {
   asset: string
   /** When the authorization lapses, or null if it never does. */
   expiresAt: Date | null
+  /** Length of the spending window in seconds (e.g. 86400 for a day). 0 when there is no period cap. */
+  periodSecs: number
+  /** Most the agent may spend in total per window. `0n` = no period cap. */
+  periodCap: bigint
+}
+
+/** What an agent may still spend in its current policy window. */
+export interface NoirPeriodRemaining {
+  /** Left in this window, or null when the policy has no period cap. */
+  remaining: bigint | null
+  /** When the window resets, or null when there is no period cap. */
+  resetsAt: Date | null
 }
 
 /** A device's record in device_registry. */
@@ -32,7 +44,7 @@ export interface NoirDeviceInfo {
 }
 
 export type PaymentRefusal =
-  | 'no_agent' | 'wrong_agent' | 'wrong_asset' | 'invalid_amount' | 'over_limit' | 'expired' | 'insufficient_escrow'
+  | 'no_agent' | 'wrong_agent' | 'wrong_asset' | 'invalid_amount' | 'over_limit' | 'over_period_cap' | 'expired' | 'insufficient_escrow'
 
 export type PaymentCheck = { ok: true } | { ok: false; reason: PaymentRefusal }
 
@@ -72,7 +84,13 @@ export type NoirOperation =
   | { kind: 'revokeDevice'; deviceHash: string }
   | { kind: 'authorize'; deviceHash: string; merchant: string; asset: string; amount: bigint; nonce: bigint }
   | { kind: 'claim'; token: string }
-  | { kind: 'registerAgent'; deviceHash: string; agent: string; asset: string; maxAmount: bigint; expiresAt?: Date | null }
+  | {
+    kind: 'registerAgent'; deviceHash: string; agent: string; asset: string; maxAmount: bigint; expiresAt?: Date | null
+    /** Spending window in seconds; needed when `periodCap` is set. Default 0. */
+    periodSecs?: number
+    /** Total the agent may spend per window. Default `0n` (no period cap). */
+    periodCap?: bigint
+  }
   | { kind: 'revokeAgent'; deviceHash: string }
   | { kind: 'fundEscrow'; deviceHash: string; token: string; amount: bigint }
   | { kind: 'defundEscrow'; deviceHash: string; token: string; amount: bigint }
@@ -111,7 +129,10 @@ export function toCall(source: string, op: NoirOperation): { contract: keyof Noi
         return [a(op.token), a(source)]
       case 'registerAgent': {
         const exp = op.expiresAt ? BigInt(Math.floor(op.expiresAt.getTime() / 1000)) : 0n
-        return [a(source), deviceHashScVal(op.deviceHash), a(op.agent), i128(op.maxAmount), a(op.asset), nativeToScVal(exp, { type: 'u64' })]
+        return [
+          a(source), deviceHashScVal(op.deviceHash), a(op.agent), i128(op.maxAmount), a(op.asset), nativeToScVal(exp, { type: 'u64' }),
+          nativeToScVal(BigInt(op.periodSecs ?? 0), { type: 'u64' }), i128(op.periodCap ?? 0n),
+        ]
       }
       case 'revokeAgent':
         return [a(source), deviceHashScVal(op.deviceHash)]
@@ -151,14 +172,18 @@ export class NoirAgentClient {
   async getPolicy(deviceHash: string): Promise<NoirAgentPolicy | null> {
     const val = await this.read('agentRegistry', 'get_policy', [deviceHashScVal(deviceHash)], ['AgentNotFound'])
     if (!val) return null
-    const p = scValToNative(val) as { agent: string; max_amount: bigint; asset: string; expires_at: bigint }
-    const exp = BigInt(p.expires_at)
-    return {
-      agent: String(p.agent),
-      maxAmount: BigInt(p.max_amount),
-      asset: String(p.asset),
-      expiresAt: exp === 0n ? null : new Date(Number(exp) * 1000),
-    }
+    return parsePolicy(scValToNative(val))
+  }
+
+  /**
+   * payment_escrow.period_remaining: what `agent` can still spend for the
+   * device before its policy window resets.
+   */
+  async getPeriodRemaining(deviceHash: string, agent: string): Promise<NoirPeriodRemaining> {
+    const val = await this.read('paymentEscrow', 'period_remaining', [deviceHashScVal(deviceHash), new Address(agent).toScVal()], ['AgentNotFound'])
+    if (!val) return { remaining: null, resetsAt: null }
+    const [remaining, , ends] = scValToNative(val) as [bigint, bigint, bigint]
+    return BigInt(remaining) < 0n ? { remaining: null, resetsAt: null } : { remaining: BigInt(remaining), resetsAt: new Date(Number(ends) * 1000) }
   }
 
   /** The device's full record (owner, agent, active, registration time), or null when not registered. */
@@ -231,6 +256,8 @@ export class NoirAgentClient {
       const policy = await this.getPolicy(p.deviceHash)
       return { ok: false, reason: refusalReason(policy, p) }
     }
+    const period = await this.getPeriodRemaining(p.deviceHash, p.agent)
+    if (period.remaining !== null && p.amount > period.remaining) return { ok: false, reason: 'over_period_cap' }
     if (p.requireEscrow !== false && (await this.getEscrowBalance(p.deviceHash)) < p.amount) {
       return { ok: false, reason: 'insufficient_escrow' }
     }
@@ -442,6 +469,20 @@ export function parseDeviceInfo(val: xdr.ScVal): NoirDeviceInfo {
     agent: String(d.agent),
     active: Number(d.status) === 0,
     createdAt: Number.isFinite(created) && created > 0 ? new Date(created * 1000) : null,
+  }
+}
+
+/** An AgentPolicy as scValToNative returns it, in SDK types. */
+export function parsePolicy(raw: unknown): NoirAgentPolicy {
+  const p = raw as { agent: string; max_amount: bigint; asset: string; expires_at: bigint; period_secs?: bigint; period_cap?: bigint }
+  const exp = BigInt(p.expires_at)
+  return {
+    agent: String(p.agent),
+    maxAmount: BigInt(p.max_amount),
+    asset: String(p.asset),
+    expiresAt: exp === 0n ? null : new Date(Number(exp) * 1000),
+    periodSecs: Number(p.period_secs ?? 0n),
+    periodCap: BigInt(p.period_cap ?? 0n),
   }
 }
 

@@ -4,6 +4,8 @@ import type { PendingApproval } from '../shared/protocol'
 import { busy, h, send, short, topBar } from '../shared/ui'
 
 const root = document.getElementById('app')!
+// The approval window is its own window: fill it rather than keep the popup's fixed width.
+document.body.classList.add('window')
 const id = new URLSearchParams(location.search).get('id') ?? ''
 
 const TITLES: Record<PendingApproval['kind'], string> = {

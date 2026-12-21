@@ -12,6 +12,10 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--silver); font: 14px/1.5 var(--body); }
+/* Sizes: the toolbar popup is a fixed 360×600, like other wallets. Anywhere
+   else (an expanded tab, the approval and scanner windows) the layout fills
+   the space: one centered column, and on wide screens a sidebar for the tabs.
+   popup.ts adds .window whenever the page is not the toolbar popup. */
 body { width: 360px; min-height: 560px; }
 body.window { width: auto; min-height: 100vh; }
 h1, h2, h3 { margin: 0; font-family: var(--display); font-weight: 600; color: var(--cream); }
@@ -22,7 +26,7 @@ button { font: inherit; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
 
 .app { display: flex; flex-direction: column; min-height: 560px; }
-body.window .app { min-height: 100vh; max-width: 420px; margin: 0 auto; }
+body.window .app { height: 100vh; max-width: 480px; margin: 0 auto; }
 .top { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .top img { width: 22px; height: 22px; }
 .top .word { font-family: var(--display); font-weight: 600; letter-spacing: .3em; color: var(--cream); font-size: 14px; }
@@ -84,8 +88,29 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--g
 
 /* ── Tabbed app (Wallet · Cards · Agents · Activity · Settings) ── */
 .app { height: 600px; min-height: 0; }
-body.window .app { height: auto; }
-.scroll { overflow-y: auto; min-height: 0; }
+/* Every screen's body scrolls between a fixed header and footer. */
+.app > .main, .scroll { overflow-y: auto; min-height: 0; }
+.icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--border);
+  background: transparent; color: var(--silver); cursor: pointer; font-size: 15px; line-height: 1; }
+.icon-btn:hover { border-color: var(--gold); color: var(--gold); }
+
+/* Expanded view: a bordered column on tablet widths… */
+@media (min-width: 520px) {
+  body.window .app { border-inline: 1px solid var(--line); }
+}
+/* …and a sidebar layout on desktop widths. */
+@media (min-width: 900px) {
+  body.window .app.tabbed { max-width: 1120px; display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  body.window .app.tabbed > .top { grid-column: 1 / -1; padding: 16px 24px; }
+  body.window .app.tabbed > .tabs { grid-row: 2; grid-column: 1; display: flex; flex-direction: column; gap: 2px;
+    padding: 16px 12px 16px 0; border-top: 0; border-right: 1px solid var(--line); }
+  body.window .app.tabbed > .tabs button { min-height: 44px; padding: 0 20px; text-align: left; font-size: 14px; letter-spacing: .01em;
+    border-top: 0; border-left: 2px solid transparent; border-radius: 0 12px 12px 0; }
+  body.window .app.tabbed > .tabs button.on { border-left-color: var(--gold); background: rgba(198,161,91,.08); }
+  body.window .app.tabbed > .main { grid-row: 2; grid-column: 2; padding: 32px; }
+  body.window .app.tabbed > .main > :not(.pill) { width: 100%; max-width: 640px; align-self: center; }
+  body.window .app:not(.tabbed) { max-width: 560px; }
+}
 .tabs { display: grid; grid-template-columns: repeat(6, 1fr); border-top: 1px solid var(--line); background: var(--bg); }
 .tabs button { min-height: 48px; border: 0; background: none; color: var(--muted); font: 600 10.5px/1 var(--display); letter-spacing: .02em; cursor: pointer; border-top: 2px solid transparent; }
 .tabs button:hover { color: var(--cream); }

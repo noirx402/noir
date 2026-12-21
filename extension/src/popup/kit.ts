@@ -25,6 +25,20 @@ export async function refresh(): Promise<State> {
 
 export const root = document.getElementById('app')!
 
+/**
+ * True in the toolbar popup. Anywhere else (an expanded tab, a scanner
+ * window) the page gets the .window class and a layout that fills the space.
+ */
+export const inPopup = (() => {
+  try { return chrome.extension.getViews({ type: 'popup' }).includes(window) } catch { return false }
+})()
+
+/** Opens the full app in a tab on the given section and closes the popup, like a wallet's "Expand view". */
+export async function expand(tab: Tab) {
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html#tab-${tab}`) })
+  window.close()
+}
+
 // Scanners and watchers a screen started; stopped as soon as another screen mounts.
 const cleanups: (() => void)[] = []
 export const onLeave = (fn: () => void) => { cleanups.push(fn) }
@@ -57,7 +71,10 @@ export function screen(opts: { tab: Tab; right?: Kid[]; body: Kid[] }) {
       type: 'button', class: t === opts.tab ? 'on' : '', 'aria-current': t === opts.tab ? 'page' : undefined,
       onclick: () => nav.tab(t),
     }, label)))
-  mount(h('div', { class: 'app tabbed' }, topBar(...(opts.right ?? [])), h('main', { class: 'main scroll' }, ...opts.body), tabs))
+  const expandBtn = inPopup
+    ? h('button', { type: 'button', class: 'icon-btn', title: 'Expand view', 'aria-label': 'Open Noir in a tab', onclick: () => void expand(opts.tab) }, '⤢')
+    : null
+  mount(h('div', { class: 'app tabbed' }, topBar(...(opts.right ?? []), expandBtn), h('main', { class: 'main scroll' }, ...opts.body), tabs))
 }
 
 /** A step outside the tab bar (forms, confirmations, results). */

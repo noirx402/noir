@@ -1,6 +1,6 @@
 import { activity } from './activity'
 import { agents, cards } from './cards'
-import { nav, refresh, type Tab } from './kit'
+import { inPopup, nav, refresh, type Tab } from './kit'
 import { onboarding, onEntered, unlockScreen } from './onboarding'
 import { pay } from './pay'
 import { scanQr, type ScanTarget } from './qrscan'
@@ -9,8 +9,12 @@ import { home, sendForm } from './wallet'
 
 const TABS: Record<Tab, () => unknown> = { wallet: home, pay: () => pay(), cards, agents, activity, settings }
 
+// popup.html#tab-pay: the expanded view opens on the section the popup was on.
+const hashTab = /^#tab-(\w+)$/.exec(location.hash)?.[1] as Tab | undefined
+
 // Remembered per viewer so the popup reopens where it was left.
 const lastTab = (): Tab => {
+  if (hashTab && hashTab in TABS) return hashTab
   try { const t = sessionStorage.getItem('tab') as Tab | null; return t && t in TABS ? t : 'wallet' } catch { return 'wallet' }
 }
 
@@ -38,5 +42,5 @@ async function scanEntry() {
 
 onEntered(() => (scanTarget ? scanEntry() : nav.tab('wallet')))
 
-if (location.hash === '#onboarding' || scanTarget) document.body.classList.add('window')
+if (!inPopup) document.body.classList.add('window')
 void (scanTarget ? scanEntry() : nav.tab(lastTab()))

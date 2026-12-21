@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Noir",
   "short_name": "Noir",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Stellar wallet by Noir. Connect to Stellar dApps, sign transactions, and see your Noir tap-to-pay cards.",
   "minimum_chrome_version": "116",
   "icons": {

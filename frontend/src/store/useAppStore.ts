@@ -9,7 +9,6 @@ import {
   Device,
   Transaction,
   Balance,
-  MerchantSettings,
   StellarNetwork,
   SecuritySettings,
 } from '@/types'
@@ -39,7 +38,6 @@ interface AppState {
   transactions: Transaction[]
   pendingTxHashes: string[]
   balance: Balance
-  merchantSettings: MerchantSettings | null
   isOnboarded: boolean
   isWalletCreated: boolean
   isScanning: boolean
@@ -64,7 +62,6 @@ interface AppState {
   setBalance: (balance: Balance) => void
   updateBalance: (updates: Partial<Balance>) => void
   setBalanceStale: (val: boolean) => void
-  setMerchantSettings: (settings: MerchantSettings | null) => void
   setIsOnboarded: (val: boolean) => void
   setIsWalletCreated: (val: boolean) => void
   setIsScanning: (val: boolean) => void
@@ -85,7 +82,6 @@ const initialState = {
   transactions: [] as Transaction[],
   pendingTxHashes: [] as string[],
   balance: { xlm: 0 } as Balance,
-  merchantSettings: null as MerchantSettings | null,
   isOnboarded: false,
   isWalletCreated: false,
   isScanning: false,
@@ -134,7 +130,6 @@ export const useAppStore = create<AppState>()(
       updateBalance: (updates) =>
         set((s) => ({ balance: { ...s.balance, ...updates } })),
       setBalanceStale: (balanceStale) => set({ balanceStale }),
-      setMerchantSettings: (merchantSettings) => set({ merchantSettings }),
       setIsOnboarded: (isOnboarded) => set({ isOnboarded }),
       setIsWalletCreated: (isWalletCreated) => set({ isWalletCreated }),
       setIsScanning: (isScanning) => set({ isScanning }),

@@ -1,16 +1,21 @@
-import { Config, apiKey } from '@/constants/config'
-import { Device, Transaction, MerchantSettings, Balance, Notification } from '@/types'
+import { Config } from '@/constants/config'
+import { Notification } from '@/types'
 
+/**
+ * Client for Noir's hosted gateway (sdk/noir-api). The gateway holds no user
+ * keys and never signs, submits or receives a user payment: everything that
+ * moves funds is signed on this device and sent to Stellar directly. Only
+ * notifications go through here.
+ */
 class ApiService {
   private baseUrl: string
-  private token: string | null = null
 
   constructor() {
     this.baseUrl = Config.apiBaseUrl
   }
 
-  setToken(token: string | null) {
-    this.token = token
+  get configured(): boolean {
+    return !!this.baseUrl
   }
 
   async request<T>(
@@ -22,14 +27,7 @@ class ApiService {
       ...(options.headers as Record<string, string>),
     }
 
-    if (apiKey) {
-      headers['x-api-key'] = apiKey
-    }
-
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`
-    }
-
+    if (!this.baseUrl) throw Object.assign(new Error('No Noir gateway configured'), { status: 0 })
     const res = await fetch(`${this.baseUrl}${path}`, {
       ...options,
       headers,
@@ -37,104 +35,11 @@ class ApiService {
 
     if (!res.ok) {
       const error = await res.text()
-      throw new Error(error || `HTTP ${res.status}`)
+      // Callers can tell "this server has no such route/record" (404) from a failure.
+      throw Object.assign(new Error(error || `HTTP ${res.status}`), { status: res.status })
     }
 
     return res.json()
-  }
-
-  // Auth
-  async signup(email: string, phoneNumber: string, stellarPublicKey: string) {
-    return this.request<{ user: any; token: string }>('/auth/signup', {
-      method: 'POST',
-      body: JSON.stringify({ email, phoneNumber, stellarPublicKey }),
-    })
-  }
-
-  async login(email: string, password: string) {
-    return this.request<{ user: any; token: string }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })
-  }
-
-  // Devices
-
-  async getDevices() {
-    return this.request<{ devices: Device[] }>('/devices')
-  }
-
-  async updateDeviceStatus(deviceId: string, status: Device['status']) {
-    return this.request<{ device: Device }>(`/devices/${deviceId}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    })
-  }
-
-  // Payments
-
-  /**
-   * Non-custodial fee-bump payment: send the user-signed inner transaction XDR
-   * to the backend, which fee-bumps it with a channel account and submits it.
-   * Field names match the backend `PaymentRequest` (snake_case).
-   */
-  async payViaBackend(params: {
-    deviceSerial: string
-    destinationWallet: string
-    amountStroops: number
-    signedXdr: string
-    idempotencyKey: string
-    memo?: string
-  }) {
-    return this.request<{
-      status: string
-      transaction_id: string
-      device_hash: string
-      submitted_at: string
-      stellar_tx_hash?: string
-      error?: string
-    }>('/payment', {
-      method: 'POST',
-      body: JSON.stringify({
-        device_serial: params.deviceSerial,
-        destination_wallet: params.destinationWallet,
-        amount_stroops: params.amountStroops,
-        memo: params.memo,
-        idempotency_key: params.idempotencyKey,
-        signed_xdr: params.signedXdr,
-      }),
-    })
-  }
-
-  /** Poll a payment's status by transaction id. */
-  async getPaymentStatus(transactionId: string) {
-    return this.request<{
-      status: string
-      transaction_id: string
-      stellar_tx_hash?: string
-      error_message?: string
-    }>(`/payment/${transactionId}`)
-  }
-
-  async getTransactions() {
-    return this.request<{ transactions: Transaction[] }>('/transactions')
-  }
-
-  // Balances
-  async getBalance() {
-    return this.request<{ balance: Balance }>('/balance')
-  }
-
-  // Merchant
-  async getMerchantSettings() {
-    return this.request<{ settings: MerchantSettings }>('/merchant/settings')
-  }
-
-  async updateMerchantSettings(settings: Partial<MerchantSettings>) {
-    return this.request<{ settings: MerchantSettings }>('/merchant/settings', {
-      method: 'PUT',
-      body: JSON.stringify(settings),
-    })
   }
 
   // Notifications

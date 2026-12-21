@@ -34,9 +34,20 @@ describe('Non-custodial guard', () => {
     expect(hits.map((f) => path.relative(ROOT, f))).toEqual([])
   })
 
+  it('no app code points at the retired Cloud Run backend or ships an API key', () => {
+    const hits = files.filter((f) => /run\.app|EXPO_PUBLIC_API_KEY|x-api-key/i.test(readFileSync(f, 'utf8')))
+    expect(hits.map((f) => path.relative(ROOT, f))).toEqual([])
+  })
+
+  it('a relayed tap never pays on a card ID alone (auto-approve needs a fresh NTAG 424 proof)', () => {
+    const src = readFileSync(path.join(ROOT, 'src/services/paymentRelay.ts'), 'utf8')
+    expect(src).toMatch(/freshTap: !!sun/)
+    expect(src).toMatch(/decision\.action === 'confirm' \|\| !sun/)
+  })
+
   it('the API client has no server-signing or exchange methods', async () => {
     const { apiService } = await import('@/services/api')
-    for (const m of ['provisionCard', 'tapPay', 'revokeCard', 'registerPaymentDevice', 'registerDevice', 'initiatePayment', 'batchPayments', 'pdaxQuote', 'pdaxCashIn', 'pdaxCashOut', 'pdaxBalance']) {
+    for (const m of ['provisionCard', 'tapPay', 'revokeCard', 'registerPaymentDevice', 'registerDevice', 'initiatePayment', 'batchPayments', 'pdaxQuote', 'pdaxCashIn', 'pdaxCashOut', 'pdaxBalance', 'payViaBackend', 'login', 'signup', 'getBalance', 'getMerchantSettings', 'updateMerchantSettings']) {
       expect((apiService as any)[m], m).toBeUndefined()
     }
   })

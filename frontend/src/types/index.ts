@@ -86,13 +86,6 @@ export interface TokenBalance {
   authorized?: boolean
 }
 
-export interface MerchantSettings {
-  autoConvertToFiat: boolean
-  autoConvertThresholdCents: number
-  dailyBankSweep: boolean
-  payoutPreference: 'crypto_xlm'
-}
-
 export interface NFCTag {
   uid: string
   type: string

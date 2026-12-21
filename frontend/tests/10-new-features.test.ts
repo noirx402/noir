@@ -421,6 +421,7 @@ describe('12 — Account deletion', () => {
       ok: true,
       json: () => Promise.resolve({}),
     })
+    vi.resetModules(); vi.stubEnv('EXPO_PUBLIC_RELAY_URL', 'https://gateway.test')
     const { apiService } = await import('@/services/api')
     const result = await apiService.request('/auth/account', { method: 'DELETE' })
     expect(result).toBeDefined()
@@ -505,6 +506,7 @@ describe('16 — Register push token API', () => {
       ok: true,
       json: () => Promise.resolve({ ok: true }),
     })
+    vi.resetModules(); vi.stubEnv('EXPO_PUBLIC_RELAY_URL', 'https://gateway.test')
     const { apiService } = await import('@/services/api')
     const result = await apiService.registerPushToken('expo-token-123')
     expect(result.ok).toBe(true)

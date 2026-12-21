@@ -154,10 +154,12 @@ export function SecurityScreen() {
           // the user is told when the server copy was not confirmed deleted,
           // rather than being shown an unqualified success.
           let serverDeleted = true
-          try {
+          if (apiService.configured) try {
             await apiService.request('/auth/account', { method: 'DELETE' })
-          } catch {
-            serverDeleted = false
+          } catch (e: any) {
+            // 404: the server keeps no account for this wallet (Noir's hosted
+            // gateway stores none), so there is nothing left to delete.
+            serverDeleted = e?.status === 404
           }
           if (!serverDeleted) {
             appToast.error(

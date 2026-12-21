@@ -37,9 +37,11 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
 
-      # The bundle aliases the repo's SDK source, so no SDK build is needed.
+      # The bundle aliases the repo's SDK source, so no SDK build is needed,
+      # but that source imports the SDK's own dependencies (@noble/ciphers).
       # The Playwright e2e needs a headed Chrome with the extension loaded; run it locally (npm run release).
       - run: npm ci
+      - run: npm ci --prefix ../sdk/agent-sdk --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
       - run: npm run zip

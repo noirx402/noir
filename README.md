@@ -15,12 +15,12 @@ Tap any NFC tag, RFID sticker, or wearable to pay — no app opens, no confirmat
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](frontend/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Docs](docs/README.md) · [View Pitch Deck](ppt/Noir-Wallet-Pitch.pptx) · [Architecture](docs/architecture.md) · [Stellar Dev Guide](docs/stellar-development-guide.md) · [Deployment Evidence](docs/Evidence/README.md) · [PR #10 — Week 1](https://github.com/noirx402/noir/pull/10) · [Run Locally](#getting-started)
+[Docs](docs/README.md) · [View Pitch Deck](ppt/Noir-Wallet-Pitch.pptx) · [Architecture](docs/architecture.md) · [Custody model](docs/custody.md) · [Stellar Dev Guide](docs/stellar-development-guide.md) · [Deployment Evidence](docs/Evidence/README.md) · [PR #10 — Week 1](https://github.com/noirx402/noir/pull/10) · [Run Locally](#getting-started)
 
 </div>
 
 > [!IMPORTANT]
-> Noir Wallet is **alpha software on Stellar Testnet**. The x402 tap-to-pay flow, escrow settlement, and constrained agent authorization are implemented and deployed. Mainnet contracts are deployed but **production settlement and PDAX fiat bridge integration are not yet live**. Treat testnet deployments as ephemeral — each redeploy is a clean slate with new contract IDs.
+> Noir Wallet is **alpha software on Stellar Testnet**. The x402 tap-to-pay flow, escrow settlement, and constrained agent authorization are implemented and deployed. Mainnet contracts are deployed but **production settlement is not yet live**. Noir is non-custodial and does not exchange pesos and crypto; see [docs/custody.md](docs/custody.md). Treat testnet deployments as ephemeral — each redeploy is a clean slate with new contract IDs.
 
 ## Screenshots
 
@@ -61,7 +61,7 @@ A world where:
 - Your wallet is your identity — linked to an RFID sticker, NFC card, or wearable
 - Payments happen without friction — no app, no confirmation, no delay
 - Settlement is instant — powered by Stellar consensus
-- Merchants settle in their preferred currency — via the PDAX fiat bridge
+- Users keep their own keys — Noir never holds funds or signs for anyone
 
 ## Key Features
 
@@ -70,7 +70,7 @@ A world where:
 - **Stellar-Powered**: Fast, low-cost settlement via the Stellar network
 - **Soroban Smart Contracts**: `device_registry` for hardware-to-wallet mapping
 - **Wallet-Authorized Registration**: Device owners sign their own registration via `wallet.require_auth()`
-- **PDAX Fiat Bridge**: Optional PHP cash-out via PDAX integration
+- **Non-custodial**: Keys are created and held on the user's device; Noir's server never signs a payment ([custody model](docs/custody.md))
 - **Custom Agents**: Per-device agent wallets with independent balances
 - **NFC Provisioning**: Link new devices directly from the app
 - **Payment Notifications**: Get notified when your wallet or a card receives money, even with the app closed
@@ -112,10 +112,9 @@ Mobile App / POS Terminal
                   v
            Stellar Network
                   |
-           ┌──────┴──────┐
-           v             v
-     Merchant claim   PDAX Fiat Bridge
-     (batch settle)   (PHP Cash-out)
+                  v
+           Merchant claim
+           (batch settle)
 ```
 
 ### Smart Contracts
@@ -223,7 +222,7 @@ noir/
 ├── models/                  # ML / design models
 ├── old/                     # Archived code (backward compat)
 ├── unused/                  # Parked, not-in-use components
-│   └── pdax-backend/        # PDAX fiat-bridge API server (parked — not wired into the app)
+│   └── pdax-backend/        # Former PDAX fiat-bridge server, kept for reference only; Noir does not exchange pesos and crypto
 └── contextimages/           # Design inspiration and moodboards
 ```
 
@@ -304,10 +303,7 @@ Copy `.env.example` to `.env` and configure:
 | `EXPO_PUBLIC_DEVICE_REGISTRY_CONTRACT` | Soroban device registry contract ID | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` |
 | `EXPO_PUBLIC_AGENT_REGISTRY_CONTRACT` | Soroban agent registry contract ID | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` |
 | `EXPO_PUBLIC_PAYMENT_ESCROW_CONTRACT` | Soroban payment escrow contract ID | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` |
-| `EXPO_PUBLIC_STELLAR_MASTER_KEY_ID` | Stellar master key ID | (configure per deployment) |
-| `EXPO_PUBLIC_CHANNEL_SECRET_KEY` | Fee channel secret | (configure per deployment) |
 | `EXPO_PUBLIC_ISSUER_ADDRESS` | Asset issuer address | (configure per deployment) |
-| `EXPO_PUBLIC_PDAX_API_KEY` | PDAX sandbox/prod API key | (optional) |
 | `EXPO_PUBLIC_TERMINAL_ID` | x402 Terminal ID | (optional) |
 
 ### Run Development Server
@@ -393,6 +389,7 @@ Contributions are welcome. Before you start, please read:
 
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — setup, workflow, coding standards, commit & PR conventions
 - **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** — community expectations
+- **[docs/custody.md](docs/custody.md)** — Noir is non-custodial: where every key lives, and what Noir's server may and may never do
 - **[SECURITY.md](SECURITY.md)** — responsible disclosure for vulnerabilities (do **not** open public issues for security bugs)
 - **[CHANGELOG.md](CHANGELOG.md)** — release history
 

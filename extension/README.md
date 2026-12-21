@@ -120,7 +120,7 @@ npm run typecheck
 | `kit-module/` | Stellar Wallets Kit module, its Deno test and a ready-to-apply patch |
 
 Not in this version: multiple wallets, charging someone else's card (its
-agent key is on their device; the app does this through the parked custodial
-backend), fiat cash-out, hardware keys, and Firefox. The Noir contracts run on
+agent key is on their device, so their phone has to sign; planned before
+mainnet), fiat cash-out, hardware keys, and Firefox. The Noir contracts run on
 Testnet; payments and dApp signing work on Mainnet too, but cards, agents and
 tap to pay are Testnet-only.

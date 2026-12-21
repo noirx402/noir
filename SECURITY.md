@@ -37,6 +37,10 @@ Include, where possible:
 
 Please give us reasonable time to remediate before any public disclosure.
 
+## Custody model
+
+Noir is non-custodial: keys that can move funds are created and held on the user's device, never by Noir's server. [docs/custody.md](docs/custody.md) lists where each key lives and what the server may and may never do. A code path that breaks that model is in scope as a vulnerability.
+
 ## Scope
 
 **In scope:**

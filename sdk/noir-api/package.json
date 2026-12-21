@@ -17,10 +17,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@noirx402/agent-sdk": "file:../agent-sdk"
+    "@noirx402/agent-sdk": "file:../agent-sdk",
+    "@stellar/stellar-sdk": "^16.4.1"
   },
   "devDependencies": {
-    "@stellar/stellar-sdk": "^16.4.1",
     "@types/node": "^22.10.0",
     "typescript": "~5.9.3",
     "vitest": "^4.1.9"

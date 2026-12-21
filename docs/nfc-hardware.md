@@ -9,7 +9,7 @@ Sprint 2 extends this to iOS and to four NXP tags behind one hardware layer. Sta
 | NTAG213 | ✅ in code, Android + iOS (on-device check pending) | ✅ Android (Sprint 1); iOS on-device run pending | No (static UID) |
 | NTAG215 | ✅ in code, Android + iOS (on-device check pending) | ⏳ Week 2 | No (static UID) |
 | NTAG216 | ✅ in code, Android + iOS (on-device check pending) | ⏳ Week 2 | No (static UID) |
-| NTAG424 DNA | 🟡 parser ready; reading it needs ISO-DEP (Week 3) | ⏳ Week 3 | Yes (SUN messages, Week 3) |
+| NTAG424 DNA | 🟡 parser ready; the app reads its SUN URL from NDEF | ⏳ on-device run pending | ✅ SUN check in code and unit-tested (see below) |
 
 ## NTAG213 at a glance
 
@@ -98,6 +98,39 @@ See [iOS Setup](ios-setup.md) for the Core NFC entitlement, signing and TestFlig
 | Duplicate registration rejected on-chain | `device_registry` returns `AlreadyRegistered = 4`; `agent_registry` returns `AlreadyRegistered = 3` (`test_duplicate_registration_rejected`) |
 | Revoked tag can be registered again | `test_revoke_removes_entry_enabling_re_registration` |
 | Physical NTAG213 on a real phone | ⏳ To do: on-device run still pending (see [to-do](README.md#still-to-do)) |
+
+## Tap authenticity with NTAG 424 DNA (SUN)
+
+An NTAG 213/215/216 UID is fixed and can be copied to another tag. A UID alone
+must never move money, and in Noir it can't: every payment is signed by the
+card's agent key on the owner's phone, inside the on-chain policy.
+
+An NTAG 424 DNA adds proof that the tap came from the real card, now. Set up for
+SUN (Secure Unique NFC, NXP AN12196), it writes a fresh proof into its NDEF URL
+on every tap, for example `https://…/t?picc_data=<32 hex>&cmac=<16 hex>`:
+
+- `picc_data` is the UID and a tap counter, AES-encrypted with the card's
+  SDM Meta Read key.
+- `cmac` is a MAC over the tap, keyed from the SDM File Read key, the UID and
+  the counter.
+
+How Noir uses it:
+
+1. The merchant's phone reads the NDEF URL (`NFCTag.ndefUrl`) and puts
+   `{ picc, cmac }` into the signed payment request. It can't check the proof:
+   it has no keys.
+2. The owner's phone holds the card's two AES keys, the UID and the last counter
+   it accepted (secure storage `x402.sun.<hash>`). It decrypts, checks the MAC
+   and the UID, and requires the counter to be higher than the last one, so a
+   recorded or copied tap is refused. Only then does it consider paying.
+3. A card with SUN keys set **must** send a proof: a request without one is
+   refused.
+
+Code: `parseSunUrl` / `verifySun` in `@noirx402/agent-sdk` (`sdk/agent-sdk/src/sun.ts`),
+tested against the AN12196 example vector; the owner-side check is in
+`frontend/src/services/paymentRelay.ts`. Writing the SUN configuration to a
+blank 424 (ChangeFileSettings over ISO-DEP) is not in the app yet: set the card
+up with NXP's TagXplorer or TagWriter and enter its keys on the owner's phone.
 
 ## Not supported
 

@@ -70,16 +70,23 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
     `landing/lib/site.ts`, `sdk/agent-sdk/src/networks.ts`,
     PROGRESS.md). `scripts/redeploy-contracts.sh UPDATE_ENV=1` auto-patches `frontend/.env`
     only — the docs above are manual.
-- Contract tests: 60 passing, 0 failed (`cargo test` from `backend/`, 10 + 21 + 29).
+- Contract tests: 70 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 34).
+  **2026-12-21: daily limit added in source, NOT yet deployed** — `register_agent` now takes 8 args
+  (`period_secs`, `period_cap`), new escrow error `PeriodCapExceeded = 12`, read `period_remaining`.
+  The live IDs below still run the 6-arg version; redeploy before using SDK 0.4.0 against Testnet.
   Week 4 security fixes (2026-10-21) are **live** since the 2026-10-24 redeploy. **Breaking:**
   `agent_registry.initialize(admin, device_registry_id)`. Details: `docs/contracts.md#week-4-security-fixes`.
 - Live security matrix: `cd sdk/agent-sdk && npm run test:security-matrix` (override IDs with
   `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`). **PASS** on 2026-10-24
   (`deploy-evidence/week4-security-matrix-20261024T131458Z.md`).
-- Frontend: `tsc --noEmit` clean, Vitest 306/306 passing (as of 2026-10-24). SDK 18, gateway 18
+- Frontend: `tsc --noEmit` clean, Vitest 342/342 passing (as of 2026-12-21). SDK 37 unit, gateway 25
   (gateway needs `npm run setup` first — it depends on the built SDK).
   `npm run test:testnet` (opt-in, live Testnet) runs the Week 2 path through the app's own
   `x402` code and writes tx evidence to `deploy-evidence/week2-testnet-flow-*.md` — passing.
+- Non-custodial review (2026-12-21): payment-request relay (`sdk/noir-api` `/v1/relay/*`, holds no keys;
+  app `services/paymentRelay.ts` + `ownerRelay.ts`), auto-approve per card, Freeze/Unfreeze, payment
+  alerts, NTAG 424 SUN check (`sdk/agent-sdk/src/sun.ts`). Docs: `docs/custody.md`, `docs/nfc-hardware.md`.
+  SDK 0.4.0 is not on npm yet: `frontend` installs `^0.3.0`, so its CI needs the publish first.
 - App lock: wallet password is the default unlock; phone unlock is an opt-in toggle
   (`security.deviceUnlockEnabled`, `services/appLock.ts`). No app PIN (`pinLock.ts` is gone).
 - **Play Store target:** contract IDs for EAS builds live in `frontend/eas.json`

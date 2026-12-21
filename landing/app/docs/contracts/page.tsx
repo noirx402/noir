@@ -15,7 +15,7 @@ const FUNCTIONS: Record<string, [string, string][]> = {
     ['wallet_device_at(wallet, index) → BytesN<32>', 'read'],
   ],
   agent_registry: [
-    ['register_agent(wallet, device_hash, agent, max_amount, asset, expires_at)', 'wallet'],
+    ['register_agent(wallet, device_hash, agent, max_amount, asset, expires_at, period_secs, period_cap)', 'wallet'],
     ['revoke_agent(wallet, device_hash)', 'wallet'],
     ['get_policy(device_hash) → AgentPolicy', 'read'],
     ['is_auth(device_hash, agent) → bool', 'read'],
@@ -29,13 +29,14 @@ const FUNCTIONS: Record<string, [string, string][]> = {
     ['sweep_on_revoke(token, device_hash, agent) → i128', 'device owner'],
     ['balance_of(device_hash) → i128', 'read'],
     ['pending_balance(merchant) → i128', 'read'],
+    ['period_remaining(device_hash, agent) → (i128, u64, u64)', 'read'],
   ],
 }
 
 const ERRORS: Record<string, string> = {
   device_registry: '1 AlreadyInitialized · 2 DeviceNotFound · 3 NotOwner · 4 AlreadyRegistered',
-  agent_registry: '1 AlreadyInitialized · 2 AgentNotFound · 3 AlreadyRegistered · 4 InvalidPolicy',
-  payment_escrow: '1 AlreadyInitialized · 2 InsufficientBalance · 3 AgentNotAuthorized · 4 NotDeviceOwner · 5 NothingToClaim · 6 DuplicateAuth · 7 AgentStillActive · 8 DeviceNotRegistered',
+  agent_registry: '1 AlreadyInitialized · 2 AgentNotFound · 3 AlreadyRegistered · 4 InvalidPolicy · 5 NotOwner',
+  payment_escrow: '1 AlreadyInitialized · 2 InsufficientBalance · 3 AgentNotAuthorized · 4 NotDeviceOwner · 5 NothingToClaim · 6 DuplicateAuth · 7 AgentStillActive · 8 DeviceNotRegistered · 9 InvalidAsset · 10 InvalidRecipient · 11 InvalidAmount · 12 PeriodCapExceeded',
 }
 
 export default function Contracts() {
@@ -53,7 +54,7 @@ export default function Contracts() {
       <h2 id="order">Call order</h2>
       <ol className="doc-list doc-steps">
         <li><code>device_registry.register</code> — owner binds the card hash.</li>
-        <li><code>agent_registry.register_agent</code> — owner sets the policy.</li>
+        <li><code>agent_registry.register_agent</code> — owner sets the policy: per-payment cap, daily limit, asset, expiry.</li>
         <li><code>payment_escrow.fund_escrow</code> — owner pre-funds the card.</li>
         <li><code>payment_escrow.authorize</code> — on tap, the agent pays the merchant.</li>
         <li><code>payment_escrow.claim</code> — the merchant collects in batch.</li>

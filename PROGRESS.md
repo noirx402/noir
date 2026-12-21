@@ -159,7 +159,11 @@ Reject (all verified by contract tests):
 - [x] Stranger cannot revoke/replace an agent (`test_agent_hijack_rejected`, `test_revoke_by_stranger_rejected`) — Week 4
 - [x] Cross-asset withdrawal rejected (`test_cross_asset_defund_rejected`, `test_cross_asset_sweep_rejected`) — Week 4
 - [x] Unclaimed payments do not expire (`test_late_claim_still_pays`) — Week 4
-- [ ] Live Testnet run of all of the above (`npm run test:security-matrix`) — after redeploy
+- [x] Live Testnet run of all of the above (`npm run test:security-matrix`) — PASS 2026-10-24
+- [x] Payment over the daily limit rejected (`test_period_cap_blocks_the_payment_over_it`); a refused payment uses none of it — 2026-12-21
+- [ ] Live run of N13/P7/P8 (daily limit) — after the next redeploy
+- [x] Tampered, expired, replayed or wrong-network payment request refused on the owner's phone (`frontend/tests/22-payment-relay.test.ts`, SDK unit tests)
+- [x] Copied or replayed NTAG 424 tap refused (AN12196 vector)
 
 ---
 
@@ -205,6 +209,16 @@ Admin `GCDAAT6G6BUANDLY432YEAFY2MHUDP4PVEQ6ODMKWMUL6THLDY4GY2KD` · evidence `de
 Redeploy script: `scripts/redeploy-contracts.sh` (build → hash → deploy → initialize → write evidence).
 
 ---
+
+## Session Log — 2026-12-21 (non-custodial review: issues C–H, NTAG 424)
+
+- Contracts: daily limit in `AgentPolicy` + `PeriodCapExceeded`; 70 tests. **Not yet redeployed**: the live
+  contracts still take the 6-argument `register_agent`.
+- SDK 0.4.0 (not yet on npm): period cap, payment requests, relay auth, SUN. 37 unit tests.
+- noir-api: payment-request relay (no keys), period read; 25 tests.
+- App: relay on both sides, auto-approve, freeze, limits editor, payment alerts, 424 setup; Vitest 342.
+- Extension: daily limit + freeze; unit + e2e pass.
+- Next: new deployer identity → redeploy → security matrix → `test:testnet` → propagate IDs; publish SDK 0.4.0.
 
 ## Session Log — 2026-10-21 (Week 4: audit, fixes, evidence package)
 

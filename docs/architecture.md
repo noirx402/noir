@@ -72,7 +72,7 @@ sequenceDiagram
     A->>DR: register(wallet, device_hash, agent)
     Note over DR: require_auth(wallet)<br/>AlreadyRegistered if hash exists
     U->>A: Set policy (cap, asset, expiry)
-    A->>AR: register_agent(wallet, device_hash, agent, max_amount, asset, expires_at)
+    A->>AR: register_agent(wallet, device_hash, agent, max_amount, asset, expires_at, period_secs, period_cap)
     Note over AR: require_auth(wallet)<br/>InvalidPolicy on bad cap/expiry
     AR-->>A: authorized
 ```

@@ -50,7 +50,8 @@ Device hashes are the 64-hex SHA-256 Noir registers for an NFC tag.
 | `GET /v1/health` | none | `{ ok: true }` |
 | `GET /v1/network` | read | RPC URL, passphrase, contract IDs |
 | `GET /v1/devices/:hash` | read | `{ deviceHash, owner, policy, escrowBalance }` or 404 |
-| `GET /v1/devices/:hash/policy` | read | `{ agent, maxAmount, asset, expiresAt }` or 404 |
+| `GET /v1/devices/:hash/policy` | read | `{ agent, maxAmount, asset, expiresAt, periodSecs, periodCap }` or 404 (`periodCap` `"0"` = no daily limit) |
+| `GET /v1/devices/:hash/period?agent=` | read | `{ agent, remaining, resetsAt }` left in today's window; `null` with no daily limit |
 | `GET /v1/wallets/:address/devices` | read | `{ devices: [hash…] }` |
 | `GET /v1/merchants/:address/pending` | read | `{ pending }` |
 | `POST /v1/payments/check` | read | `{ ok: true }` or `{ ok: false, reason }` |

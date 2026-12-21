@@ -85,6 +85,8 @@ pub struct AgentPolicy {
     pub max_amount: i128,   // per-payment cap; 0 = uncapped
     pub asset: Address,     // the only token the agent may spend
     pub expires_at: u64,    // absolute ledger timestamp; 0 = never expires
+    pub period_secs: u64,   // length of the spending window (e.g. 86400); 0 when no period cap
+    pub period_cap: i128,   // most the agent may pay per window; 0 = no daily limit
 }
 
 enum DataKey { Admin, DeviceRegistry, AgentMap(BytesN<32>) }
@@ -95,7 +97,7 @@ enum DataKey { Admin, DeviceRegistry, AgentMap(BytesN<32>) }
 | Function | Auth | Behaviour | Errors |
 |----------|------|-----------|--------|
 | `initialize(admin: Address, device_registry_id: Address)` | `admin` | Stores the admin and the device registry it checks ownership against, once. | `AlreadyInitialized` |
-| `register_agent(wallet, device_hash, agent, max_amount: i128, asset: Address, expires_at: u64)` | `wallet` | `wallet` must own `device_hash` in `device_registry`. Stores the policy with `owner = wallet`. Rejects `max_amount < 0` and a non-zero `expires_at` that is not in the future. A policy left by a previous owner of the tag is replaced; one from `wallet` itself is `AlreadyRegistered`. Emits `agent_reg`. | `InvalidPolicy`, `NotOwner`, `AlreadyRegistered` |
+| `register_agent(wallet, device_hash, agent, max_amount: i128, asset: Address, expires_at: u64, period_secs: u64, period_cap: i128)` | `wallet` | `wallet` must own `device_hash` in `device_registry`. Stores the policy with `owner = wallet`. Rejects `max_amount < 0`, a non-zero `expires_at` that is not in the future, `period_cap < 0`, a `period_cap` with `period_secs = 0`, and a `max_amount` above a non-zero `period_cap`. `period_cap = 0` means no daily limit. A policy left by a previous owner of the tag is replaced; one from `wallet` itself is `AlreadyRegistered`. Emits `agent_reg`. | `InvalidPolicy`, `NotOwner`, `AlreadyRegistered` |
 | `revoke_agent(wallet, device_hash)` | `wallet` | `wallet` must be the policy's `owner`. Deletes the policy. After this, `is_auth` and `check_payment` return `false`. Works after the device itself is revoked. Emits `agent_rev`. | `AgentNotFound`, `NotOwner` |
 | `get_policy(device_hash) -> AgentPolicy` | — | Read the full policy. | `AgentNotFound` |
 | `get_agent(device_hash) -> Address` | — | `get_policy(..).agent`. | `AgentNotFound` |
@@ -139,6 +141,7 @@ enum DataKey {
     PendingIndex(Address),                   // persistent, per merchant
     PendingPayment((Address, u32)),          // persistent, per merchant + index
     AuthNonce((BytesN<32>, Address)),        // persistent, per device + agent
+    PeriodSpend((BytesN<32>, Address)),      // persistent, per device + agent: { window_start, spent }
 }
 ```
 
@@ -148,13 +151,14 @@ enum DataKey {
 |----------|------|-----------|--------|
 | `initialize(admin, agent_registry_id: Address, device_registry_id: Address)` | `admin` | Stores the admin and both registry IDs once. | `AlreadyInitialized` |
 | `fund_escrow(token, wallet, device_hash, amount: i128)` | `wallet` | `amount > 0`; `device_registry.get_owner(device_hash)` must succeed; a funded escrow only takes more of the token it already holds. Transfers `amount` from `wallet` into the contract, credits the device balance, records the token. Emits `fund`. | `InvalidAmount`, `DeviceNotRegistered`, `InvalidAsset` |
-| `authorize(agent, device_hash, merchant, asset, amount: i128, nonce: u64)` | `agent` | 1. `nonce > last_nonce(device, agent)` or `DuplicateAuth`; stores the nonce. 2. `merchant` is not the escrow contract or `InvalidRecipient`. 3. Device registered or `DeviceNotRegistered`. 4. `agent_registry.check_payment(...)` and the policy's `owner` is the device's current owner, or `AgentNotAuthorized`. 5. `asset` is the escrow's token or `InvalidAsset`. 6. Balance `>= amount` or `InsufficientBalance`. Deducts the balance and records a pending `Payment` (with its asset) for `merchant`. Emits `authorize`. | `DuplicateAuth`, `InvalidRecipient`, `DeviceNotRegistered`, `AgentNotAuthorized`, `InvalidAsset`, `InsufficientBalance` |
+| `authorize(agent, device_hash, merchant, asset, amount: i128, nonce: u64)` | `agent` | 1. `nonce > last_nonce(device, agent)` or `DuplicateAuth`; stores the nonce. 2. `merchant` is not the escrow contract or `InvalidRecipient`. 3. Device registered or `DeviceNotRegistered`. 4. `agent_registry.check_payment(...)` and the policy's `owner` is the device's current owner, or `AgentNotAuthorized`. 5. With a `period_cap`, the window resets once `now >= window_start + period_secs`, and `spent + amount <= period_cap` or `PeriodCapExceeded`. 6. `asset` is the escrow's token or `InvalidAsset`. 7. Balance `>= amount` or `InsufficientBalance`. Deducts the balance and records a pending `Payment` (with its asset) for `merchant`. Emits `authorize`. | `DuplicateAuth`, `InvalidRecipient`, `DeviceNotRegistered`, `AgentNotAuthorized`, `PeriodCapExceeded`, `InvalidAsset`, `InsufficientBalance` |
 | `claim(token, merchant)` | `merchant` | Sums the pending payments for `merchant` made in `token`, clears them, and transfers the total in one token transfer. Payments in another token stay pending. Emits `claim`. | `NothingToClaim` |
 | `defund_escrow(token, device_hash, amount: i128)` | device owner | Owner (resolved from `device_registry`) withdraws part of the balance, in the escrow's token. Emits `defund`. | `InvalidAmount`, `InvalidAsset`, `InsufficientBalance` |
 | `sweep_on_revoke(token, device_hash, agent) -> i128` | device owner | Refuses while `agent_registry.is_auth(device_hash, agent)` is true. Otherwise transfers the **entire** balance (in the escrow's token) to the owner and returns it; returns `0` on an empty escrow. Emits `sweep` when it moves funds. | `AgentStillActive`, `InvalidAsset` |
 | `escrow_token(device_hash) -> Option<Address>` | — | Token the device's escrow is held in, if it was ever funded. | — |
 | `balance_of(device_hash) -> i128` | — | Current escrow balance. | — |
 | `pending_balance(merchant) -> i128` | — | Sum of pending, unclaimed payments for `merchant`. | — |
+| `period_remaining(device_hash, agent) -> (i128, u64, u64)` | — | What the agent can still pay in the current window, and the window's start and end. `-1` remaining when the policy has no period cap. | `AgentNotAuthorized` if no policy |
 
 ### Errors
 
@@ -171,6 +175,7 @@ enum DataKey {
 | 9 | `InvalidAsset` | Token differs from the one the device's escrow is held in |
 | 10 | `InvalidRecipient` | `authorize` with the escrow contract as `merchant` |
 | 11 | `InvalidAmount` | `fund_escrow` / `defund_escrow` with `amount <= 0` |
+| 12 | `PeriodCapExceeded` | `authorize` past the policy's `period_cap` in the current window (daily limit) |
 
 ### Events
 
@@ -211,6 +216,21 @@ Found in the 2026-10-21 audit, fixed in source, each with a regression test that
 | No recipient / amount checks | Paying the escrow itself locks funds; zero or negative amounts reached the token | `InvalidRecipient`, `InvalidAmount` | `test_escrow_as_merchant_rejected`, `test_nonpositive_fund_rejected`, `test_negative_defund_rejected` |
 
 What the policy still does **not** restrict: which merchant an agent pays. Any address other than the escrow itself is accepted; the agent key is trusted to choose the merchant within its cap. A merchant allow-list in `AgentPolicy` is the natural extension.
+
+## Daily limit (added 2026-12-21)
+
+Issue D of the non-custodial review: a per-payment cap alone lets a stolen agent key drain an escrow in many small payments. `AgentPolicy` now carries `period_secs` and `period_cap`, and `payment_escrow.authorize` keeps a fixed-window spend counter per (device, agent). A refused payment counts for nothing; a new policy for the same agent keeps the current window's spend, so revoking and re-registering doesn't reset the limit.
+
+**Breaking:** `register_agent` takes 8 arguments. Clients must use `@noirx402/agent-sdk` 0.4.0+, and the contracts must be redeployed (the 2026-10-24 deployment takes 6).
+
+| Test | Checks |
+|------|--------|
+| `test_period_cap_stored_in_policy`, `test_period_secs_ignored_without_a_cap` | policy round-trip |
+| `test_period_cap_without_window_rejected`, `test_negative_period_cap_rejected`, `test_per_payment_cap_above_period_cap_rejected` | `InvalidPolicy` |
+| `test_period_cap_blocks_the_payment_over_it`, `test_period_cap_error_code` | `PeriodCapExceeded` (#12) |
+| `test_period_cap_resets_after_the_window`, `test_zero_period_cap_means_no_period_limit`, `test_refused_payment_does_not_use_the_period_cap` | window and accounting |
+
+Live check: rows N13, P7 and P8 in `sdk/agent-sdk/tests/security-matrix.testnet.test.ts`.
 
 > [!WARNING]
 > Never call `device_registry.revoke` while the escrow balance is above zero. `defund_escrow` and `sweep_on_revoke` resolve the owner through `device_registry`, so revoking the device first strands the funds. The app's `x402.unlinkDevice` runs the safe order shown above.

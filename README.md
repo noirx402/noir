@@ -9,7 +9,7 @@ Tap any NFC tag, RFID sticker, or wearable to pay — no app opens, no confirmat
 
 [![Stellar](https://img.shields.io/badge/Stellar-testnet-blue?logo=stellar&logoColor=white)](https://stellar.expert/explorer/testnet)
 [![Soroban](https://img.shields.io/badge/Soroban-3%20contracts-blueviolet)](backend/contracts/)
-[![Tests](https://img.shields.io/badge/tests-60%20contract%20%7C%20306%20app-brightgreen)](#run-tests)
+[![Tests](https://img.shields.io/badge/tests-70%20contract%20%7C%20342%20app-brightgreen)](#run-tests)
 [![React Native](https://img.shields.io/badge/React%20Native-Expo%2057-61DAFB?logo=expo&logoColor=white)](frontend/)
 [![Rust](https://img.shields.io/badge/Rust-nightly-orange?logo=rust&logoColor=white)](backend/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](frontend/)
@@ -66,12 +66,15 @@ A world where:
 ## Key Features
 
 - **Zero-Interaction Payments**: Tap any RFID sticker, NFC card, or wearable to pay instantly
-- **x402 Protocol**: Wallet debited on hardware tap — no unlock, no app, no confirmation
+- **x402 Protocol**: A tap pays from the card's escrow within its on-chain policy; small taps need no confirmation, larger ones are approved on the owner's phone
 - **Stellar-Powered**: Fast, low-cost settlement via the Stellar network
 - **Soroban Smart Contracts**: `device_registry` for hardware-to-wallet mapping
 - **Wallet-Authorized Registration**: Device owners sign their own registration via `wallet.require_auth()`
 - **Non-custodial**: Keys are created and held on the user's device; Noir's server never signs a payment ([custody model](docs/custody.md))
 - **Custom Agents**: Per-device agent wallets with independent balances
+- **Spending limits**: Per-payment cap, daily limit and expiry per card, enforced by the contracts; freeze a card in one tap
+- **Taps on any phone**: A card tapped on a merchant's phone is paid by the owner's phone through a signed payment request; the relay holds no keys ([custody model](docs/custody.md#a-card-tapped-on-someone-elses-phone))
+- **NTAG 424 DNA tap proofs**: Optional per-card check that a tap came from the real card ([NFC hardware](docs/nfc-hardware.md#tap-authenticity-with-ntag-424-dna-sun))
 - **NFC Provisioning**: Link new devices directly from the app
 - **Payment Notifications**: Get notified when your wallet or a card receives money, even with the app closed
 - **Dark Theme**: Premium noir aesthetic with gold accents
@@ -234,20 +237,20 @@ noir/
 4. A **signature prompt** appears with transaction details
 5. Tap **Sign** — the app SHA-256 hashes your tag UID, calls `device_registry.register()` on Soroban, and polls for confirmation
 6. x402 agent wallet is created and funded via Friendbot
-7. Wallet owner signs `agent_registry.register_agent()` to authorize the agent for this device
+7. Wallet owner signs `agent_registry.register_agent()` to authorize the agent for this device, with its per-payment cap, daily limit, asset and expiry
 8. Device is linked, agent authorized, and ready for tap-to-pay
 
 ## Escrow Payment Flow
 
 1. **Pre-fund:** Wallet owner deposits XLM into `payment_escrow` (one-time, per device)
-2. **Tap:** Agent reads NFC → SHA-256 hash → calls `payment_escrow.authorize(merchant, amount)` 
+2. **Tap:** Agent reads NFC → SHA-256 hash → calls `payment_escrow.authorize(merchant, amount)`; the contract checks the policy and the card's daily limit. If the card is tapped on a phone without its agent key, the merchant sends a signed payment request and the owner's phone pays (see [custody model](docs/custody.md#a-card-tapped-on-someone-elses-phone))
 3. **Instant:** Funds are deducted from escrow balance and locked for the merchant — no Horizon submission, no per-tap fee
 4. **Settle:** Merchant calls `payment_escrow.claim()` in batch — one transaction claims all pending payments
 5. **Reclaim:** Wallet owner can `defund_escrow()` unused balance at any time
 
 ## Payment Notifications
 
-Noir Wallet notifies you when money **arrives** at your main wallet or at any card's agent wallet, including when you are not in the app. The app needs no server for this: it reads your accounts' payments from Horizon directly.
+Noir Wallet notifies you when money **arrives** at your main wallet or at any card's agent wallet, and every time one of your cards **pays** from its escrow, including when you are not in the app. The app needs no server for this: it reads your accounts' payments from Horizon directly.
 
 | App state | How it checks | Delay |
 |-----------|---------------|-------|

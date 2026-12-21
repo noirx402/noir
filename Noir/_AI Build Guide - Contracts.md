@@ -74,7 +74,7 @@ The authority the escrow trusts for "may this agent spend for this device?".
 - `Admin` → `Address`
 - `AgentMap(BytesN<32>)` → `AgentPolicy` (device_hash → constrained authorization)
 
-`AgentPolicy`: `agent: Address`, `max_amount: i128` (`0` = uncapped), `asset: Address` (the only token this agent may spend), `expires_at: u64` (absolute ledger timestamp; `0` = never expires).
+`AgentPolicy`: `owner: Address`, `agent: Address`, `max_amount: i128` (`0` = uncapped), `asset: Address` (the only token this agent may spend), `expires_at: u64` (absolute ledger timestamp; `0` = never expires), `period_secs: u64` and `period_cap: i128` (daily limit: most the agent may pay per window; `0` = none; added 2026-12-21, enforced by payment_escrow).
 
 ### Errors
 `AlreadyInitialized=1`, `AgentNotFound=2`, `AlreadyRegistered=3`, `InvalidPolicy=4`, `NotOwner=5`.
@@ -83,7 +83,7 @@ The authority the escrow trusts for "may this agent spend for this device?".
 | Fn | Signature | Auth | Behavior |
 |----|-----------|------|----------|
 | `initialize` | `(admin: Address)` | `admin` | Store admin once; panic `AlreadyInitialized` otherwise. |
-| `register_agent` | `(wallet, device_hash, agent, max_amount, asset, expires_at)` | `wallet` | Panics `NotOwner` unless `wallet` owns the device in device_registry (cross-call `get_owner`). Panics `AlreadyRegistered` if `wallet`'s own policy exists (must `revoke_agent` first to rotate); a stale policy from a previous owner is replaced. Panics `InvalidPolicy` on a negative cap or an already-past expiry. Stores the full `AgentPolicy`. Emits `("agent_reg", device_hash) → agent`. |
+| `register_agent` | `(wallet, device_hash, agent, max_amount, asset, expires_at, period_secs, period_cap)` | `wallet` | Panics `NotOwner` unless `wallet` owns the device in device_registry (cross-call `get_owner`). Panics `AlreadyRegistered` if `wallet`'s own policy exists (must `revoke_agent` first to rotate); a stale policy from a previous owner is replaced. Panics `InvalidPolicy` on a negative cap, an already-past expiry, a negative `period_cap`, a `period_cap` with `period_secs == 0`, or `max_amount > period_cap` when both are set. Stores the full `AgentPolicy`. Emits `("agent_reg", device_hash) → agent`. |
 | `revoke_agent` | `(wallet, device_hash)` | `wallet` | Panics `AgentNotFound` if none, `NotOwner` unless `wallet == policy.owner`. Removes mapping. Emits `("agent_rev", device_hash)`. |
 | `get_agent` | `(device_hash) -> Address` | none | Policy's agent; panics `AgentNotFound` if none. |
 | `get_policy` | `(device_hash) -> AgentPolicy` | none | Full policy; panics `AgentNotFound` if none. |
@@ -108,23 +108,25 @@ Pre-funded per-device escrow. Agent authorizes instant deductions (with **replay
 - `PendingPayment((Address, u32))` → `Payment { device_hash, asset, amount, timestamp }` (**persistent** since 2026-10-21) — one pending authorization
 - `EscrowToken(BytesN<32>)` → `Address` — token the device balance is held in; fund/defund/sweep/authorize must match (`InvalidAsset=9`)
 - `AuthNonce((BytesN<32>, Address))` → `u64` (persistent) — last used nonce per (device, agent)
+- `PeriodSpend((BytesN<32>, Address))` → `PeriodSpend { window_start: u64, spent: i128 }` (persistent) — daily-limit counter per (device, agent)
 
 `Payment`: `device_hash: BytesN<32>`, `amount: i128`, `timestamp: u64`.
 
 ### Errors
-`AlreadyInitialized=1`, `InsufficientBalance=2`, `AgentNotAuthorized=3`, `NotDeviceOwner=4`, `NothingToClaim=5`, `DuplicateAuth=6`, `AgentStillActive=7`.
+`AlreadyInitialized=1`, `InsufficientBalance=2`, `AgentNotAuthorized=3`, `NotDeviceOwner=4`, `NothingToClaim=5`, `DuplicateAuth=6`, `AgentStillActive=7`, `DeviceNotRegistered=8`, `InvalidAsset=9`, `InvalidRecipient=10`, `InvalidAmount=11`, `PeriodCapExceeded=12`.
 
 ### Functions
 | Fn | Signature | Auth | Behavior |
 |----|-----------|------|----------|
 | `initialize` | `(admin, agent_registry_id, device_registry_id)` | `admin` | Stores admin + both registry IDs. Panic `AlreadyInitialized` if repeated. **Takes BOTH registry IDs.** |
 | `fund_escrow` | `(token, wallet, device_hash, amount)` | `wallet` | `token.transfer(wallet → contract, amount)`, then `EscrowBalance[device] += amount`. Emits `("fund", device_hash) → amount`. Any `wallet` can fund any device (funding is permissionless top-up). |
-| `authorize` | `(agent, device_hash, merchant, asset, amount, nonce)` | `agent` | **(1)** replay check: `nonce > last_nonce` for (device,agent) else `DuplicateAuth`; store new nonce. **(1b)** `merchant != escrow` else `InvalidRecipient=10`; device registered else `DeviceNotRegistered=8`. **(2)** cross-call `agent_registry.check_payment(device_hash, agent, asset, amount)` — enforces agent + asset + cap + expiry — and `get_policy().owner == device owner`, else `AgentNotAuthorized`; `asset == EscrowToken` else `InvalidAsset`. **(3)** `balance >= amount` else `InsufficientBalance`; deduct. **(4)** bump `PendingIndex[merchant]`, write `Payment` (with asset) to **persistent** storage. Emits `("authorize",(device_hash,merchant)) → amount`. No token transfer here — funds move only on claim. |
+| `authorize` | `(agent, device_hash, merchant, asset, amount, nonce)` | `agent` | **(1)** replay check: `nonce > last_nonce` for (device,agent) else `DuplicateAuth`; store new nonce. **(1b)** `merchant != escrow` else `InvalidRecipient=10`; device registered else `DeviceNotRegistered=8`. **(2)** cross-call `agent_registry.check_payment(device_hash, agent, asset, amount)` — enforces agent + asset + cap + expiry — and `get_policy().owner == device owner`, else `AgentNotAuthorized`; with a `period_cap`, reset the window once `now >= window_start + period_secs` and require `spent + amount <= period_cap` else `PeriodCapExceeded=12`; `asset == EscrowToken` else `InvalidAsset`. **(3)** `balance >= amount` else `InsufficientBalance`; deduct. **(4)** bump `PendingIndex[merchant]`, write `Payment` (with asset) to **persistent** storage. Emits `("authorize",(device_hash,merchant)) → amount`. No token transfer here — funds move only on claim. |
 | `claim` | `(token, merchant)` | `merchant` | Sums the pending `Payment`s in `token` from index `1..=PendingIndex[merchant]` (other assets stay pending). If total 0 → `NothingToClaim`. Removes claimed entries, resets `PendingIndex[merchant]=0` only when none remain, `token.transfer(contract → merchant, total)`. Emits `("claim", merchant) → total`. |
 | `defund_escrow` | `(token, device_hash, amount)` | device **owner** | Looks up owner via `device_registry.get_owner(device_hash)` and requires **that owner's** auth (`NotDeviceOwner` path if registry unset). `balance >= amount` else `InsufficientBalance`; deduct; `token.transfer(contract → owner, amount)`. Emits `("defund", device_hash) → amount`. |
 | `sweep_on_revoke` | `(token, device_hash, agent) -> i128` | device **owner** | Resolves owner via `device_registry.get_owner` and requires owner auth. Refuses with `AgentStillActive` if `agent_registry.is_auth(device_hash, agent)` is still true. Otherwise transfers the device's **entire** escrow balance back to the owner and zeroes it; returns the amount swept (0 is a no-op, not an error). |
 | `balance_of` | `(device_hash) -> i128` | none | Escrow balance (0 if none). |
 | `pending_balance` | `(merchant) -> i128` | none | Sum of merchant's still-present pending payments. |
+| `period_remaining` | `(device_hash, agent) -> (i128, u64, u64)` | none | Left in the current daily window, window start, window end; `-1` remaining with no cap. |
 
 > ✅ **Resolved 2026-10-21:** pending payments used to live in temporary storage and could expire unclaimed with the funds already debited. They are persistent now (`test_late_claim_still_pays`). Week 4 also bound balances to their token (cross-asset drain) and added ownership checks to agent_registry (agent hijack) — see `docs/contracts.md#week-4-security-fixes`.
 >
@@ -136,7 +138,7 @@ Pre-funded per-device escrow. Agent authorizes instant deductions (with **replay
 
 1. `device_registry.initialize(admin)` · `agent_registry.initialize(admin, device_registry_id)` · `payment_escrow.initialize(admin, agent_registry_id, device_registry_id)`
 2. Owner: `device_registry.register(wallet, device_hash, agent)`
-3. Owner: `agent_registry.register_agent(wallet, device_hash, agent, max_amount, asset, expires_at)`  ← the constrained policy escrow actually enforces
+3. Owner: `agent_registry.register_agent(wallet, device_hash, agent, max_amount, asset, expires_at, period_secs, period_cap)`  ← the constrained policy escrow actually enforces
 4. Owner: `payment_escrow.fund_escrow(token, wallet, device_hash, amount)`
 5. Tap → agent: `payment_escrow.authorize(agent, device_hash, merchant, asset, amount, nonce++)`
 6. Merchant: `payment_escrow.claim(token, merchant)`

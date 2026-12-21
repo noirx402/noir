@@ -70,7 +70,7 @@ The items marked ⏳ are listed in [Still to do](README.md#still-to-do). Steps 6
 
 **App:** the same signing flow sets the card's policy: per-payment limit, asset (XLM) and *Works until* date. Card detail shows *Authorized on-chain*. If the background step failed, *Authorize on Stellar* retries it.
 
-**Chain:** `agent_registry.register_agent(wallet, device_hash, agent, max_amount, asset, expires_at)`. Policy read back with `get_policy`.
+**Chain:** `agent_registry.register_agent(wallet, device_hash, agent, max_amount, asset, expires_at, period_secs, period_cap)`. Policy read back with `get_policy`.
 
 **Evidence:** [`2946d65cf8a7…`](https://stellar.expert/explorer/testnet/tx/2946d65cf8a7cfb407f4dc9bd5d811294a6ffeb17566315218749ea896ec8411). Policy read back as `max 10 XLM/payment, expires 2026-11-08T04:47:11Z` (run step 4).
 

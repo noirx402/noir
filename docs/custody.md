@@ -13,8 +13,9 @@ This page describes how the software is built. It is not legal advice.
 |-----|------------|-----------|----------|
 | Recovery phrase (BIP-39) | The app or extension, on the user's device | **App:** Android Keystore / iOS Keychain via `expo-secure-store` (`wallet_keys`). **Extension:** `chrome.storage.local`, AES-256-GCM under a key stretched from the user's password with PBKDF2-SHA256, 600k iterations (`extension/src/shared/vault.ts`). | Everything; every other key derives from it |
 | Wallet key (`m/44'/148'/0'`) | Derived from the phrase on the device | Same as above | The wallet's balance |
-| Agent key per card (`m/44'/148'/<n>'`, SEP-5) | Derived from the phrase on the device when a card is linked | App: Keystore / Keychain (`x402.agent.<n>.secret`) | Only that card's escrow, within its on-chain `AgentPolicy` (per-payment cap, asset, expiry) |
+| Agent key per card (`m/44'/148'/<n>'`, SEP-5) | Derived from the phrase on the device when a card is linked | App: Keystore / Keychain (`x402.agent.<n>.secret`) | Only that card's escrow, within its on-chain `AgentPolicy` (per-payment cap, daily limit, asset, expiry) |
 | NFC card (NTAG213) | None: the card holds no key | — | Nothing. The app stores only the SHA-256 of its UID. |
+| NTAG 424 DNA SUN keys (optional) | The owner, when setting up a 424 card | Owner's phone, secure storage (`x402.sun.<hash>`) | Nothing. They only prove a tap came from the real card; the check runs on the owner's phone |
 | Contract admin | The deployer | The deployer's machine | Nothing (see below) |
 
 The web build of the app is a UI preview only. On web, wallet and agent
@@ -41,6 +42,35 @@ SEP-5 wallet.
 A tap pays only when the card's agent key is on the phone doing the signing.
 The app has no path that asks a server to sign for a card or to pay on a
 card's UID.
+
+### A card tapped on someone else's phone
+
+1. The merchant's phone reads the card and signs a **payment request** with the
+   merchant's own key: network, card hash, merchant, asset, amount, a random
+   128-bit nonce, a 60-second expiry and, for an NTAG 424 card, the tap proof
+   the card just produced. It sends the request to the relay.
+2. The card owner's phone, the only place the card's agent key lives, picks the
+   request up from the relay. It proves it may read the card's requests with a
+   signature from the owner or agent key, never by sending a key.
+3. The owner's phone checks the merchant's signature, the network, the expiry,
+   that it never saw the nonce, the tap proof (424 cards), and the on-chain
+   policy, daily limit and balance. At or under the card's auto-approve amount
+   (default 5 XLM) it pays; above it the owner approves on the phone.
+4. It pays with `payment_escrow.authorize`, signed by the agent key, so the
+   contract enforces the same policy and daily limit again, and tells the relay
+   the transaction hash. The merchant can check the hash on-chain.
+
+The relay is `sdk/noir-api` (`/v1/relay/*`). It stores signed requests in
+memory for about a minute. It can drop or delay a request, but it can't create
+one (no merchant key), change one (the signature breaks), or fake a payment
+(the hash is on-chain).
+
+### Freezing a card
+
+Freeze revokes the card's agent on-chain (`agent_registry.revoke_agent`, signed
+by the owner), so the next tap is refused by the contract; the card's balance
+stays where it is. Unfreeze registers the policy again. The app also sends a
+notification for every `payment_escrow` `authorize` from the owner's cards.
 
 ## What Noir's server may do
 
@@ -76,12 +106,18 @@ If an upgrade path is ever added, it will be announced in `CHANGELOG.md` and
 the release notes before it is deployed, with the new admin powers listed on
 this page.
 
-## Planned before mainnet
+## Done for the non-custodial review (2026-12-21)
 
-Tracked as GitHub issues:
+- Paying from a card linked on another phone: merchant-signed request with a
+  nonce and expiry; the owner's phone signs, confirming above an auto-approve
+  amount.
+- A daily spending limit in `AgentPolicy`, enforced by `payment_escrow`
+  (needs the contract redeploy to be live).
+- Freezing a card in one tap, a notification for every payment, and the cap,
+  daily limit and expiry shown per card.
+- NTAG 424 DNA tap proofs checked on the owner's phone.
 
-- Paying from a card linked on another phone: the merchant sends an unsigned,
-  merchant-signed request with a nonce and expiry, and the owner's phone signs
-  (owner confirmation above an auto-approve amount).
-- A per-day spending limit in `AgentPolicy`.
-- Freezing a card in one tap, and a notification for every payment.
+## Still planned before mainnet
+
+- Background delivery of approval requests by push instead of polling, so a
+  tap above the auto-approve amount can be approved with the app closed.

@@ -4,7 +4,7 @@ Visual proof that the three Noir Wallet Soroban contracts are deployed,
 initialized, and verifiable on Stellar testnet. These screenshots back the
 contract IDs listed in the [root README](../../README.md#smart-contracts) and
 the machine-readable record in
-[`deploy-evidence/deploy-testnet-20261024T131024Z.md`](../../deploy-evidence/deploy-testnet-20261024T131024Z.md).
+[`deploy-evidence/deploy-testnet-20261221T130728Z.md`](../../deploy-evidence/deploy-testnet-20261221T130728Z.md). The screenshots below were taken of earlier deployments; the IDs in the README are the current ones.
 
 > **Why these IDs change:** each `./scripts/redeploy-contracts.sh` run deploys
 > **fresh contract instances**, so every redeploy mints **new contract IDs** —
@@ -19,9 +19,9 @@ the machine-readable record in
 
 | Contract | ID | Explorer |
 |----------|----|----------|
-| device_registry | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` | [view](https://stellar.expert/explorer/testnet/contract/CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5) |
-| agent_registry | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` | [view](https://stellar.expert/explorer/testnet/contract/CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV) |
-| payment_escrow | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` | [view](https://stellar.expert/explorer/testnet/contract/CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS) |
+| device_registry | `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG` | [view](https://stellar.expert/explorer/testnet/contract/CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG) |
+| agent_registry | `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY` | [view](https://stellar.expert/explorer/testnet/contract/CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY) |
+| payment_escrow | `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E` | [view](https://stellar.expert/explorer/testnet/contract/CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E) |
 
 ### WASM SHA-256 hashes
 
@@ -31,9 +31,9 @@ this repo.
 
 | Contract | SHA-256 |
 |----------|---------|
-| device_registry.wasm | `f2c758eb82b5844b333363b5fd793104106dcafa3f570a5c89d59b4bff580d55` |
-| agent_registry.wasm | `064024177246a27709854cc1da45b79be363cd99b84f0d2e74b1b841579c84ab` |
-| payment_escrow.wasm | `e430f8ab443103b75a0821612f8fc91d1e7491ac49b2f1e7ddd7698a8073a0a2` |
+| device_registry.wasm | `4a9eac1e4ee51cc0477b4134c1d4f5e4efc39d014881e58ff4a6a532c7bde71a` |
+| agent_registry.wasm | `29450fa976f9e9520b4036b29df4933c2e5bc040cdbe84f42c1d8ff54540dad5` |
+| payment_escrow.wasm | `7a0130b45ca92a9e4fdc547dd3f10ba1aaa22fbbc569f534c41ca3b4313d4173` |
 
 ## Wallet create / import (Android)
 

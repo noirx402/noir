@@ -35,17 +35,17 @@ export const BETA_POST_ON_X = 'https://x.com/Noirx402/status/2109813001289380199
 export const CONTRACTS = [
   {
     name: 'device_registry',
-    id: 'CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5',
+    id: 'CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG',
     role: 'Binds the SHA-256 hash of an NFC tag to the wallet that owns it.',
   },
   {
     name: 'agent_registry',
-    id: 'CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV',
+    id: 'CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY',
     role: 'Stores each device’s agent policy: which key may spend, which asset, how much per payment, until when.',
   },
   {
     name: 'payment_escrow',
-    id: 'CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS',
+    id: 'CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E',
     role: 'Holds each device’s pre-funded balance; authorizes taps within policy and lets merchants claim in batch.',
   },
 ] as const

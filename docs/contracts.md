@@ -4,14 +4,14 @@ The three Soroban contracts in [`backend/contracts/`](../backend/contracts/). Th
 
 | Contract | Source | Tests | Testnet ID (2026-10-07 deploy) |
 |----------|--------|-------|--------------------------------|
-| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5`](https://stellar.expert/explorer/testnet/contract/CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5) |
-| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 21 | [`CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV`](https://stellar.expert/explorer/testnet/contract/CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV) |
-| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 29 | [`CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS`](https://stellar.expert/explorer/testnet/contract/CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS) |
+| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG`](https://stellar.expert/explorer/testnet/contract/CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG) |
+| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 21 | [`CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY`](https://stellar.expert/explorer/testnet/contract/CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY) |
+| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 29 | [`CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E`](https://stellar.expert/explorer/testnet/contract/CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E) |
 
-WASM hashes and deploy transactions: [`deploy-evidence/deploy-testnet-20261024T131024Z.md`](../deploy-evidence/deploy-testnet-20261024T131024Z.md).
+WASM hashes and deploy transactions: [`deploy-evidence/deploy-testnet-20261221T130728Z.md`](../deploy-evidence/deploy-testnet-20261221T130728Z.md).
 
 > [!WARNING]
-> **Live Testnet runs the Week 4 code.** The security fixes (2026-10-21, see [Security fixes](#week-4-security-fixes)) were redeployed on 2026-10-24 ([deploy record](../deploy-evidence/deploy-testnet-20261024T131024Z.md)) and the live [security matrix passed](../deploy-evidence/week4-security-matrix-20261024T131458Z.md) against these IDs. `agent_registry.initialize` now takes `(admin, device_registry_id)`. The 2026-10-07 IDs are retired: they run the pre-fix code and the matrix refuses them.
+> **Live Testnet runs the daily-limit code.** Redeployed on 2026-12-21 ([deploy record](../deploy-evidence/deploy-testnet-20261221T130728Z.md)) with a new deployer account; the live [security matrix passed](../deploy-evidence/week4-security-matrix-20261221T131328Z.md) against these IDs, including the daily-limit cases (P7, N13, P8). `register_agent` takes 8 arguments. The 2026-10-24 IDs are retired: they take 6 and refuse the current app and SDK 0.4.0.
 
 ## Conventions
 
@@ -221,7 +221,7 @@ What the policy still does **not** restrict: which merchant an agent pays. Any a
 
 Issue D of the non-custodial review: a per-payment cap alone lets a stolen agent key drain an escrow in many small payments. `AgentPolicy` now carries `period_secs` and `period_cap`, and `payment_escrow.authorize` keeps a fixed-window spend counter per (device, agent). A refused payment counts for nothing; a new policy for the same agent keeps the current window's spend, so revoking and re-registering doesn't reset the limit.
 
-**Breaking:** `register_agent` takes 8 arguments. Clients must use `@noirx402/agent-sdk` 0.4.0+, and the contracts must be redeployed (the 2026-10-24 deployment takes 6).
+**Breaking:** `register_agent` takes 8 arguments. Clients must use `@noirx402/agent-sdk` 0.4.0+. Live on Testnet since the 2026-12-21 redeploy ([record](../deploy-evidence/deploy-testnet-20261221T130728Z.md)); the 2026-10-24 deployment took 6.
 
 | Test | Checks |
 |------|--------|
@@ -239,17 +239,17 @@ Live check: rows N13, P7 and P8 in `sdk/agent-sdk/tests/security-matrix.testnet.
 
 ```bash
 # Read a policy (simulation only, no fee)
-stellar contract invoke --id CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV \
+stellar contract invoke --id CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY \
   --source <identity> --network testnet --send=no -- \
   get_policy --device_hash <64-hex-char hash>
 
 # Check whether a payment would pass (amount in stroops)
-stellar contract invoke --id CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV \
+stellar contract invoke --id CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY \
   --source <identity> --network testnet --send=no -- \
   check_payment --device_hash <hash> --agent <G…> --asset <SAC C…> --amount 10000000
 
 # Escrow balance
-stellar contract invoke --id CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS \
+stellar contract invoke --id CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E \
   --source <identity> --network testnet --send=no -- \
   balance_of --device_hash <hash>
 ```

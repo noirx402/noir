@@ -116,7 +116,7 @@ SOW Week 2: port wallet creation and import (Keychain storage, Face ID unlock), 
 - [x] iOS automated tests: Keychain storage (7), NFC read path on iOS vs Android for NTAG213/215/216, same UID and registry hash on both (8). Frontend suite 363/363
 - [x] Simulator + emulator run (2026-12-21): app built and launched on the iPhone 18 Pro Simulator (iOS 27.3) and an Android Pixel 8 emulator from one dev server. On Android: import, profile + password, token add (USDC trustline), send 1 XLM (confirmed on Horizon), receive, agents, settings
 - [x] Bugs found in that run and fixed: import screen allowed screenshots and keyboard learning of the phrase (`ed5406d`); display name lost if the app closed during setup (`ed5406d`); token issuer shown as an address in Send (`ed5406d`); keyboard covered the Unlock / Save buttons on Android (`932b202`); Send amount formatting (`932b202`)
-- [ ] **Blocked: contract redeploy.** The app sends `register_agent` with the daily-limit arguments (8); the live Testnet contracts take 6, so linking a card fails with `WasmVm, UnexpectedSize` (`npm run test:testnet`, 2026-12-21). Redeploy needs the deployer key (`STELLAR_DEPLOYER_SECRET` is not set in GitHub). After the redeploy: security matrix, `npm run test:testnet` evidence, ID propagation
+- [x] Contract redeploy with a new deployer (2026-12-21, `deploy-evidence/deploy-testnet-20261221T130728Z.md`): the app's 8-argument `register_agent` had failed on the old contracts (`WasmVm, UnexpectedSize`). Security matrix PASS 16/16 incl. daily limit; app flow on Testnet PASS (register → agent → fund → withdraw → revoke → sweep → unlink, `deploy-evidence/week2-testnet-flow-20261221T131445Z.md`); IDs propagated
 - [ ] On a physical iPhone (paid Apple Developer account, TestFlight): link a tag, register, agent, fund, tap-to-pay, revoke, with tx hashes
 - [ ] Physical NTAG215 and NTAG216 tags on both phones
 
@@ -174,7 +174,7 @@ Reject (all verified by contract tests):
 - [x] Unclaimed payments do not expire (`test_late_claim_still_pays`) — Week 4
 - [x] Live Testnet run of all of the above (`npm run test:security-matrix`) — PASS 2026-10-24
 - [x] Payment over the daily limit rejected (`test_period_cap_blocks_the_payment_over_it`); a refused payment uses none of it — 2026-12-21
-- [ ] Live run of N13/P7/P8 (daily limit) — after the next redeploy
+- [x] Live run of N13/P7/P8 (daily limit) — PASS 2026-12-21 (`deploy-evidence/week4-security-matrix-20261221T131328Z.md`)
 - [x] Tampered, expired, replayed or wrong-network payment request refused on the owner's phone (`frontend/tests/22-payment-relay.test.ts`, SDK unit tests)
 - [x] Copied or replayed NTAG 424 tap refused (AN12196 vector)
 
@@ -194,16 +194,17 @@ Reject (all verified by contract tests):
 
 ## Deployed Contract IDs
 
-### Testnet (redeployed 2026-10-24 — Week 4 security fixes, clean state; WASM hashes in deploy-evidence/deploy-testnet-20261024T131024Z.md)
-Admin / deployer: `GA33JXYPD5H3KVYEFDS6DPAHPASEN7QUHSTJ5XU6BG4TUONKXIUB4RDP` (identity `deployer`)
-Full evidence (tx links, init args): `deploy-evidence/deploy-testnet-20261024T131024Z.md`
-Live security matrix against these IDs: `deploy-evidence/week4-security-matrix-20261024T131458Z.md` — **PASS**
+### Testnet (redeployed 2026-12-21 — daily limit live, clean state; WASM hashes in deploy-evidence/deploy-testnet-20261221T130728Z.md)
+Admin / deployer: `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (identity `deployer`; new key, the previous one was lost — the admin has no powers over funds, see docs/custody.md#contract-admins)
+Full evidence (tx links, init args): `deploy-evidence/deploy-testnet-20261221T130728Z.md`
+Live security matrix against these IDs: `deploy-evidence/week4-security-matrix-20261221T131328Z.md` — **PASS** (16/16)
+App Week 2 flow through the app's own code: `deploy-evidence/week2-testnet-flow-20261221T131445Z.md` — **PASS**
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
-| device_registry | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` | `f2c758eb82b5844b333363b5fd793104106dcafa3f570a5c89d59b4bff580d55` |
-| agent_registry | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` | `064024177246a27709854cc1da45b79be363cd99b84f0d2e74b1b841579c84ab` |
-| payment_escrow | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` | `e430f8ab443103b75a0821612f8fc91d1e7491ac49b2f1e7ddd7698a8073a0a2` |
+| device_registry | `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG` | `4a9eac1e4ee51cc0477b4134c1d4f5e4efc39d014881e58ff4a6a532c7bde71a` |
+| agent_registry | `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY` | `29450fa976f9e9520b4036b29df4933c2e5bc040cdbe84f42c1d8ff54540dad5` |
+| payment_escrow | `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E` | `7a0130b45ca92a9e4fdc547dd3f10ba1aaa22fbbc569f534c41ca3b4313d4173` |
 
 > Admin changed from `noir-deployer` (`GCDAAT6G…`) to `deployer` (`GA33JXYP…`) in this redeploy. README and `frontend/.env.example` still list the 2026-10-01 IDs.
 

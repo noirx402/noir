@@ -1,5 +1,8 @@
 # Week 4 security redeploy: explorer captures
 
+> [!NOTE]
+> These captures are of the 2026-10-24 deployment, since retired. The current contracts (redeployed 2026-12-21 with a new deployer) are listed in the [root README](../../README.md#smart-contracts), with their record in [`deploy-evidence/deploy-testnet-20261221T130728Z.md`](../../deploy-evidence/deploy-testnet-20261221T130728Z.md).
+
 Full-page StellarExpert captures, taken 2026-10-24 in Chrome DevTools right after the redeploy and the live security matrix run. Each page shows the contract's WASM hash, creator (admin `GA33…4RDP`), the create and `initialize` transactions, and the matrix transactions that followed.
 
 | Contract | ID | Capture |

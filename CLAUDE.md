@@ -54,15 +54,17 @@ device's full escrow balance to owner.
 Build order matters: `agent_registry` + `device_registry` WASM before `payment_escrow`
 (it `contractimport!`s them). See `Noir/_Redeploy Contracts.md` for the redeploy runbook.
 
-## Current state (as of 2026-10-24)
+## Current state (as of 2026-12-21)
 
 - **Deployed Testnet Contract IDs** (current — matches `frontend/.env`):
-  - device_registry: `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5`
-  - agent_registry: `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV`
-  - payment_escrow: `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS`
-  - Evidence: `deploy-evidence/deploy-testnet-20261024T131024Z.md` (redeployed
-    2026-10-24 with the Week 4 security fixes; WASM SHA-256 hashes listed there). Deployer/admin
-    unchanged. Screenshots: `docs/Evidence/week4-security/`.
+  - device_registry: `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG`
+  - agent_registry: `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY`
+  - payment_escrow: `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E`
+  - Evidence: `deploy-evidence/deploy-testnet-20261221T130728Z.md` (redeployed
+    2026-12-21 with the daily limit; WASM SHA-256 hashes listed there). **New deployer/admin**
+    `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (local identity `deployer`; the same
+    key is the GitHub secret `STELLAR_DEPLOYER_SECRET`). The old deployer key was lost.
+    Older screenshots: `docs/Evidence/week4-security/`.
   - **Every redeploy mints brand-new IDs** (clean slate, not an upgrade). After any
     redeploy, grep the repo for the old IDs and propagate the new ones everywhere
     (README, `frontend/.env` + `.env.example`, `docs/stellar-development-guide.md`,
@@ -71,15 +73,15 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
     PROGRESS.md). `scripts/redeploy-contracts.sh UPDATE_ENV=1` auto-patches `frontend/.env`
     only — the docs above are manual.
 - Contract tests: 70 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 34).
-  **2026-12-21: daily limit added in source, NOT yet deployed** — `register_agent` now takes 8 args
-  (`period_secs`, `period_cap`), new escrow error `PeriodCapExceeded = 12`, read `period_remaining`.
-  The live IDs below still run the 6-arg version; redeploy before using SDK 0.4.0 against Testnet.
-  Week 4 security fixes (2026-10-21) are **live** since the 2026-10-24 redeploy. **Breaking:**
+  **Daily limit live since the 2026-12-21 redeploy** — `register_agent` takes 8 args
+  (`period_secs`, `period_cap`), escrow error `PeriodCapExceeded = 12`, read `period_remaining`.
+  Week 4 security fixes (2026-10-21) are live too.
+  Local `cargo test` needs `--target aarch64-apple-darwin` (backend/.cargo/config.toml pins the CI Linux target).
+  The redeploy/propagate scripts need bash 4+ (`/opt/homebrew/bin/bash`). **Breaking:**
   `agent_registry.initialize(admin, device_registry_id)`. Details: `docs/contracts.md#week-4-security-fixes`.
 - Live security matrix: `cd sdk/agent-sdk && npm run test:security-matrix` (override IDs with
-  `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`). **PASS** on 2026-10-24
-  (`deploy-evidence/week4-security-matrix-20261024T131458Z.md`).
-- **Testnet is broken for card linking until the redeploy:** the app sends 8-arg `register_agent`, live contracts take 6 (`WasmVm, UnexpectedSize`). Deployer key needed (`STELLAR_DEPLOYER_SECRET` not in GitHub).
+  `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`; required). **PASS** on 2026-12-21
+  (`deploy-evidence/week4-security-matrix-20261221T131328Z.md`, 16/16 incl. daily limit).
 - Frontend: `tsc --noEmit` clean, Vitest 363/363 passing (as of 2026-12-21; Sprint 2 Week 2: iOS Keychain + NTAG215/216 tests). SDK 37 unit, gateway 25
   (gateway needs `npm run setup` first — it depends on the built SDK).
   `npm run test:testnet` (opt-in, live Testnet) runs the Week 2 path through the app's own
@@ -102,7 +104,7 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
 
 | # | Deliverable | Status |
 |---|-------------|--------|
-| 1 | Soroban contracts (device/agent/escrow registry) | ✅ Week 4 fixes live; redeployed 2026-10-24, security matrix PASS |
+| 1 | Soroban contracts (device/agent/escrow registry) | ✅ Daily limit + Week 4 fixes live; redeployed 2026-12-21, security matrix PASS |
 | 2 | React Native wallet (Android) | 🟡 register+associate+auth working on Testnet; agent-policy UI, escrow fund/withdraw, safe unlink wired + unit-tested (2026-10-07), Testnet + on-device run pending |
 | 3 | Docs & MIT release | 🟡 architecture.md, AI build guide, dev guide, evidence pack started; not finalized |
 

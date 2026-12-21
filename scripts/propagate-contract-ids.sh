@@ -91,7 +91,11 @@ mapfile -t CHANGED < <(git -c core.quotePath=false grep -lF "${PATTERNS[@]}" -- 
   ':!docs/evidence-package.md' ':!Noir/Session - *' \
   ':!sdk/agent-sdk/tests/security-matrix-support.ts' \
   ':!sdk/agent-sdk/tests/security-matrix-support.test.ts' || true)
-[ "${#CHANGED[@]}" -gt 0 ] && sed -i "${SED[@]}" "${CHANGED[@]}"
+# -i.bak works with both GNU and BSD (macOS) sed; drop the backups after.
+if [ "${#CHANGED[@]}" -gt 0 ]; then
+  sed -i.bak "${SED[@]}" "${CHANGED[@]}"
+  for f in "${CHANGED[@]}"; do rm -f "$f.bak"; done
+fi
 
 [ "${#CHANGED[@]}" -gt 0 ] || die "no files referenced the previous deploy"
 printf '%s\n' "${CHANGED[@]}"

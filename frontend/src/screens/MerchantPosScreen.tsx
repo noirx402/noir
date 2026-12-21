@@ -7,8 +7,7 @@ import * as Haptics from 'expo-haptics'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { Buffer } from 'buffer'
 import { useAppStore } from '@/store/useAppStore'
-import { apiService } from '@/services/api'
-import { NFCTag, QueuedPayment } from '@/types'
+import { NFCTag } from '@/types'
 import { nfcService } from '@/services/nfc'
 import { x402 } from '@/domain/x402'
 import { NumericKeypad } from '@/components/NumericKeypad'
@@ -36,7 +35,7 @@ type TapMode = 'receive' | 'send' | 'qr'
 
 export function MerchantPosScreen() {
   const router = useRouter()
-  const { user, devices, addPendingPayment } = useAppStore()
+  const { user, devices } = useAppStore()
   const [amount, setAmount] = useState('')
   const [paymentState, setPaymentState] = useState<'idle' | 'processing'>('idle')
   const [agentMode, setAgentMode] = useState(false)
@@ -117,25 +116,14 @@ export function MerchantPosScreen() {
         if ('error' in result) throw new Error(result.error)
         txHash = result.hash
       } else {
-        // Passive NFC card: it only carries a UID and cannot sign. The merchant
-        // sends the UID + amount to the backend, which signs from the card's
-        // custodied wallet and fee-bumps it. Verified end-to-end on testnet.
-        logger.debug('Using custodial UID-authorized tap payment')
-        const merchant = user?.stellarPublicKey || ''
-        if (!merchant) throw new Error('No merchant wallet configured')
-
-        // 1 XLM = 10,000,000 stroops
-        const amountStroops = Math.round(parseFloat(amount) * 10_000_000)
-        const pay = await apiService.tapPay({
-          deviceSerial: scanned.uid,
-          destinationWallet: merchant,
-          amountStroops,
-          idempotencyKey: `${scanned.uid}-${Date.now()}`,
-          memo: 'Noir tap',
-        })
-        if (pay.error) throw new Error(pay.error)
-        txHash = pay.stellar_tx_hash || null
-        if (!txHash) throw new Error('Tap payment not submitted')
+        // Noir never signs for a card. A tap pays only when the card's own agent
+        // key is on this phone; paying from a card linked on another phone needs
+        // the owner's phone to sign (payment-request relay, issue #C).
+        throw new Error(
+          linkedDevice
+            ? `${linkedDevice.label} has no agent key on this phone, so it can’t pay from here.`
+            : 'This card isn’t linked to this wallet. Only cards linked on this phone can pay here.',
+        )
       }
 
       if (txHash) {
@@ -164,32 +152,15 @@ export function MerchantPosScreen() {
       }
     } catch (err: any) {
       logger.error('Payment error:', err)
-      // The tap is queued for retry below, so drop the in-flight entry rather than show it as failed.
+      // Nothing was submitted, so drop the in-flight entry rather than show it as failed.
       if (localId) dropLocalTx(localId)
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
       }
       setLastError(err?.message ?? 'Unknown error')
       setPaymentState('idle')
-
-      // Queue payment for offline retry
-      if (amountCents > 0) {
-        const queued: QueuedPayment = {
-          id: Math.random().toString(36).slice(2),
-          rawDeviceUid: tag?.uid || 'unknown',
-          deviceUidHash: scannedHash ?? undefined,
-          merchantPublicKey: user?.stellarPublicKey || '',
-          amountCents,
-          assetCode: 'XLM',
-          terminalId: undefined,
-          nonce: Math.random().toString(36).slice(2, 10),
-          createdAt: new Date().toISOString(),
-          retryCount: 0,
-        }
-        addPendingPayment(queued)
-      }
     }
-  }, [amount, amountCents, user, devices, addPendingPayment, router])
+  }, [amount, amountCents, user, devices, router])
 
   /** Send mode: tap the recipient's card, sign in a sheet, pay its owner. */
   const handleTapSend = async () => {

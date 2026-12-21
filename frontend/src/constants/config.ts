@@ -5,7 +5,6 @@ const ENV = {
     horizonUrl: 'https://horizon-testnet.stellar.org',
     networkPassphrase: 'Test SDF Network ; September 2015',
     apiBaseUrl: 'http://localhost:8080',
-    pdaxApiBaseUrl: 'https://api-sandbox.pdax.ph',
     // Use Stellar's public RPC. A third-party indexer can lag Horizon or omit
     // classic-account entries, even when the account is confirmed on testnet.
     sorobanRpcUrl: 'https://soroban-testnet.stellar.org',
@@ -14,7 +13,6 @@ const ENV = {
     horizonUrl: 'https://horizon.stellar.org',
     networkPassphrase: 'Public Global Stellar Network ; September 2015',
     apiBaseUrl: 'https://noir-backend-646705730224.us-central1.run.app',
-    pdaxApiBaseUrl: 'https://api.pdax.ph',
     sorobanRpcUrl: 'https://soroban.stellar.org',
   },
 }

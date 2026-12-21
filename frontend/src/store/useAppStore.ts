@@ -12,7 +12,6 @@ import {
   MerchantSettings,
   StellarNetwork,
   SecuritySettings,
-  QueuedPayment,
 } from '@/types'
 
 // Bump this when contracts are redeployed to invalidate stale local state.
@@ -38,7 +37,6 @@ interface AppState {
   user: User | null
   devices: Device[]
   transactions: Transaction[]
-  pendingPayments: QueuedPayment[]
   pendingTxHashes: string[]
   balance: Balance
   merchantSettings: MerchantSettings | null
@@ -75,9 +73,6 @@ interface AppState {
   setNetwork: (network: StellarNetwork) => void
   setBackgroundLockTimeoutSec: (sec: number) => void
   setDeviceUnlockEnabled: (enabled: boolean) => void
-  addPendingPayment: (payment: QueuedPayment) => void
-  removePendingPayment: (id: string) => void
-  clearPendingPayments: () => void
   addPendingTxHash: (hash: string) => void
   removePendingTxHash: (hash: string) => void
   clearDeviceData: () => void
@@ -88,7 +83,6 @@ const initialState = {
   user: null,
   devices: [] as Device[],
   transactions: [] as Transaction[],
-  pendingPayments: [] as QueuedPayment[],
   pendingTxHashes: [] as string[],
   balance: { xlm: 0 } as Balance,
   merchantSettings: null as MerchantSettings | null,
@@ -161,16 +155,11 @@ export const useAppStore = create<AppState>()(
         set((s) => ({ security: { ...s.security, backgroundLockTimeoutSec: sec } })),
       setDeviceUnlockEnabled: (enabled) =>
         set((s) => ({ security: { ...s.security, deviceUnlockEnabled: enabled } })),
-      addPendingPayment: (payment) =>
-        set((s) => ({ pendingPayments: [...s.pendingPayments, payment] })),
-      removePendingPayment: (id) =>
-        set((s) => ({ pendingPayments: s.pendingPayments.filter((p) => p.id !== id) })),
-      clearPendingPayments: () => set({ pendingPayments: [] }),
       addPendingTxHash: (hash) =>
         set((s) => ({ pendingTxHashes: s.pendingTxHashes.includes(hash) ? s.pendingTxHashes : [...s.pendingTxHashes, hash] })),
       removePendingTxHash: (hash) =>
         set((s) => ({ pendingTxHashes: s.pendingTxHashes.filter((h) => h !== hash) })),
-      clearDeviceData: () => set({ devices: [], transactions: [], pendingPayments: [], pendingTxHashes: [] }),
+      clearDeviceData: () => set({ devices: [], transactions: [], pendingTxHashes: [] }),
       reset: () => set(initialState),
     }),
     {
@@ -183,7 +172,6 @@ export const useAppStore = create<AppState>()(
       partialize: (state) => ({
         user: state.user,
         devices: state.devices,
-        pendingPayments: state.pendingPayments,
         pendingTxHashes: state.pendingTxHashes,
         // In-flight payments survive an app restart so Activity still shows
         // them; everything else is re-read from Horizon.
@@ -205,7 +193,6 @@ export const useAppStore = create<AppState>()(
           useAppStore.setState({
             devices: [],
             transactions: [],
-            pendingPayments: [],
             pendingTxHashes: [],
             storeVersion: STORE_VERSION_HASH,
           })

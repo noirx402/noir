@@ -308,10 +308,6 @@ export function DeviceProvisioningScreen() {
         createdAt: new Date().toISOString(),
       }
       addDevice(newDevice)
-      try {
-        const { apiService } = await import('@/services/api')
-        await apiService.registerDevice(hashHex, displayLabel)
-      } catch { /* non-critical */ }
       setStep('success')
     } catch (err: any) {
       setRegisterError(err?.message ?? 'Registration failed')
@@ -456,7 +452,7 @@ export function DeviceProvisioningScreen() {
   } else if (step === 'already_linked') {
     content = (
       <ErrorState icon="checkmark-circle-outline" tone="success" title="Already linked to you" message={`${displayLabel || 'This card'} is already one of your cards. Nothing to do.`}
-        primary={{ label: 'View my cards', onPress: () => { reset(); router.push('/cards') } }}
+        primary={{ label: 'View my cards', onPress: () => { reset(); router.push('/(tabs)/pos') } }}
         secondary={{ label: 'Scan another card', onPress: reset }} />
     )
   } else if (step === 'error') {

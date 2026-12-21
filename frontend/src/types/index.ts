@@ -140,15 +140,3 @@ export interface Registration {
   createdAt: string
 }
 
-export interface QueuedPayment {
-  id: string
-  rawDeviceUid: string
-  deviceUidHash?: string
-  merchantPublicKey: string
-  amountCents: number
-  assetCode: AssetCode
-  terminalId?: string
-  nonce?: string
-  createdAt: string
-  retryCount: number
-}

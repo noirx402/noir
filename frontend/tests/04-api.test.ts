@@ -53,21 +53,6 @@ describe('API Service', () => {
     expect(result.devices[0].id).toBe('d1')
   })
 
-  it('initiatePayment sends terminalId from config', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ status: 'accepted', message: 'ok' }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.initiatePayment({
-      rawDeviceUid: 'uid-123',
-      merchantPublicKey: 'GABC',
-      amountCents: 5000,
-      assetCode: 'XLM',
-    })
-    expect(result.status).toBe('accepted')
-  })
-
   it('getTransactions returns transactions', async () => {
     const txs = [{ id: 'tx1', amountCents: 1000 }]
     global.fetch = vi.fn().mockResolvedValueOnce({
@@ -99,16 +84,6 @@ describe('API Service', () => {
     await expect(apiService.getDevices()).rejects.toThrow()
   })
 
-  it('registerDevice posts device data', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ device: { id: 'd1', label: 'Card' } }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.registerDevice('hash123', 'My Card')
-    expect(result.device.id).toBe('d1')
-  })
-
   it('updateDeviceStatus sends PATCH', async () => {
     global.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -117,25 +92,5 @@ describe('API Service', () => {
     const { apiService } = await import('@/services/api')
     const result = await apiService.updateDeviceStatus('d1', 'frozen')
     expect(result.device.status).toBe('frozen')
-  })
-
-  it('batchPayments sends array of payments', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ processed: 3 }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.batchPayments([{ amount: 100 }, { amount: 200 }])
-    expect(result.processed).toBe(3)
-  })
-
-  it('pdaxQuote fetches quote', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ quote: { rate: 58.5 } }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.pdaxQuote(10000, 'XLM', 'XLM')
-    expect(result.quote.rate).toBe(58.5)
   })
 })

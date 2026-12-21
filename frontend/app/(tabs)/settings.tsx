@@ -77,7 +77,7 @@ export default function SettingsScreen() {
         <ListRow icon="radio-outline" title="NFC" value={nfcSupported ? 'Available' : nfcUnavailableCopy(nfcUnavailableReason ?? 'no-hardware').status} valueColor={nfcSupported ? Colors.success : Colors.danger} last />
 
         <SectionLabel title="Cards & alerts" />
-        <ListRow icon="card-outline" title="Cards" subtitle="Add any NFC card or sticker, or revoke one" chevron onPress={() => router.push('/cards')} />
+        <ListRow icon="card-outline" title="Link a card" subtitle="Link an NFC card or sticker with its own agent key" chevron onPress={() => router.push('/link-device')} />
         <ListRow icon="notifications-outline" title="Notifications" chevron last onPress={() => router.push('/settings/notifications')} />
 
         <SectionLabel title="About" />

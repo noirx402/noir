@@ -1,4 +1,4 @@
-import { Config, AppConfig, apiKey } from '@/constants/config'
+import { Config, apiKey } from '@/constants/config'
 import { Device, Transaction, MerchantSettings, Balance, Notification } from '@/types'
 
 class ApiService {
@@ -59,12 +59,6 @@ class ApiService {
   }
 
   // Devices
-  async registerDevice(deviceUidHash: string, label: string) {
-    return this.request<{ device: Device }>('/devices/register', {
-      method: 'POST',
-      body: JSON.stringify({ deviceUidHash, label }),
-    })
-  }
 
   async getDevices() {
     return this.request<{ devices: Device[] }>('/devices')
@@ -78,86 +72,6 @@ class ApiService {
   }
 
   // Payments
-  async initiatePayment(params: {
-    rawDeviceUid: string
-    merchantPublicKey: string
-    amountCents: number
-    assetCode: string
-    terminalId?: string
-    nonce?: string
-  }) {
-    return this.request<{ status: string; message: string; txHash?: string }>(
-      '/payments/initiate',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          ...params,
-          terminalId: params.terminalId || AppConfig.terminal.id,
-        }),
-      },
-    )
-  }
-
-  /** Provision a passive NFC card: backend mints+funds a custodied wallet for the UID. */
-  async provisionCard(deviceSerial: string, opts?: { dailyLimitStroops?: number }) {
-    return this.request<{ device_hash: string; wallet_address: string; status: string }>(
-      '/cards/provision',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          device_serial: deviceSerial,
-          daily_limit_stroops: opts?.dailyLimitStroops,
-        }),
-      },
-    )
-  }
-
-  /**
-   * Custodial UID-authorized tap payment: merchant sends the card UID + amount;
-   * the backend signs from the card's custodied wallet, fee-bumps, and submits.
-   * This is how a passive (keyless) NFC card pays.
-   */
-  async tapPay(params: {
-    deviceSerial: string
-    destinationWallet: string
-    amountStroops: number
-    idempotencyKey: string
-    memo?: string
-  }) {
-    return this.request<{
-      status: string
-      transaction_id: string
-      device_hash: string
-      submitted_at: string
-      stellar_tx_hash?: string
-      error?: string
-    }>('/payment/tap', {
-      method: 'POST',
-      body: JSON.stringify({
-        device_serial: params.deviceSerial,
-        destination_wallet: params.destinationWallet,
-        amount_stroops: params.amountStroops,
-        idempotency_key: params.idempotencyKey,
-        memo: params.memo,
-      }),
-    })
-  }
-
-  /** Revoke a card so future taps are rejected. */
-  async revokeCard(deviceSerial: string) {
-    return this.request<{ device_hash: string; status: string }>('/cards/revoke', {
-      method: 'POST',
-      body: JSON.stringify({ device_serial: deviceSerial }),
-    })
-  }
-
-  /** Register a device in the backend payment DB (device_serial -> wallet). */
-  async registerPaymentDevice(deviceSerial: string, walletAddress: string) {
-    return this.request<{ device_hash: string; status: string }>('/devices/register', {
-      method: 'POST',
-      body: JSON.stringify({ device_serial: deviceSerial, wallet_address: walletAddress }),
-    })
-  }
 
   /**
    * Non-custodial fee-bump payment: send the user-signed inner transaction XDR
@@ -202,14 +116,6 @@ class ApiService {
     }>(`/payment/${transactionId}`)
   }
 
-  /** Batch process offline transactions when connectivity is restored */
-  async batchPayments(payments: any[]) {
-    return this.request<{ processed: number }>('/payments/batch', {
-      method: 'POST',
-      body: JSON.stringify({ payments }),
-    })
-  }
-
   async getTransactions() {
     return this.request<{ transactions: Transaction[] }>('/transactions')
   }
@@ -241,35 +147,6 @@ class ApiService {
     return this.request<{ ok: boolean }>('/notifications/register', {
       method: 'POST',
       body: JSON.stringify({ token, platform: 'expo' }),
-    })
-  }
-
-  // PDAX
-  async pdaxQuote(amountCents: number, fromAsset: string, toAsset: string) {
-    return this.request<{ quote: any }>('/pdax/quote-frontend', {
-      method: 'POST',
-      body: JSON.stringify({ amountCents, fromAsset, toAsset }),
-    })
-  }
-
-  async pdaxCashIn(amountCents: number) {
-    return this.request<{ reference: string }>('/pdax/cash-in', {
-      method: 'POST',
-      body: JSON.stringify({ amountCents }),
-    })
-  }
-
-  async pdaxCashOut(amountCents: number, beneficiary?: { bankName: string; accountName: string; accountNumber: string }) {
-    return this.request<{ reference: string }>('/pdax/cash-out', {
-      method: 'POST',
-      body: JSON.stringify({ amountCents, beneficiary }),
-    })
-  }
-
-  async pdaxBalance(currency?: string) {
-    const query = currency ? `?currency=${currency}` : ''
-    return this.request<{ balances: any[] }>(`/pdax/balance${query}`, {
-      method: 'GET',
     })
   }
 }

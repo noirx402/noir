@@ -37,7 +37,7 @@ if (typeof (global as any).EventTarget === 'undefined') {
   ;(global as any).EventTarget = EventTargetPolyfill as any
 }
 
-import { useEffect, useState, useRef, useCallback } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { Stack, useRouter, usePathname } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
@@ -53,7 +53,6 @@ import { isDeviceAuthInProgress } from '@/services/biometrics'
 import { ToastProvider } from '@/components/ToastProvider'
 import { PopupHost } from '@/components/popup/Popup'
 import { Device } from '@/types'
-import NetInfo from '@react-native-community/netinfo'
 import { logger } from '@/lib/logger'
 import { Colors } from '@/constants/theme'
 import { checkIncomingPayments, initNotifications, registerPaymentBackgroundTask, startBackgroundPolling } from '@/services/paymentNotifier'
@@ -66,40 +65,8 @@ export default function RootLayout() {
   const [ready, setReady] = useState(false)
   const setNfcSupported = useAppStore((s) => s.setNfcSupported)
   const setNfcUnavailableReason = useAppStore((s) => s.setNfcUnavailableReason)
-  const pendingPayments = useAppStore((s) => s.pendingPayments)
-  const removePendingPayment = useAppStore((s) => s.removePendingPayment)
-  const addTransaction = useAppStore((s) => s.addTransaction)
   const security = useAppStore((s) => s.security)
   const appStateRef = useRef(AppState.currentState)
-
-  const flushPendingPayments = useCallback(async () => {
-    if (pendingPayments.length === 0) return
-    try {
-      const result = await apiService.batchPayments(pendingPayments)
-      if (result.processed > 0) {
-        for (const p of pendingPayments) {
-          addTransaction({
-            id: p.id,
-            stellarTxHash: null,
-            merchantId: 'offline',
-            merchantName: 'Offline Payment',
-            userId: 'local',
-            deviceId: p.rawDeviceUid,
-            amountCents: p.amountCents,
-            assetCode: p.assetCode,
-            status: 'confirmed',
-            errorMessage: null,
-            createdAt: p.createdAt,
-          })
-          removePendingPayment(p.id)
-        }
-      }
-    } catch {
-      // Deliberately silent: nothing is lost. A failed flush leaves every
-      // payment in the queue and the next reconnect retries it. The user has
-      // no action to take, and this fires in the background.
-    }
-  }, [pendingPayments, removePendingPayment, addTransaction])
 
   useEffect(() => {
     async function init() {
@@ -214,16 +181,6 @@ export default function RootLayout() {
   // Tap and QR payments are queued with a hash; this confirms or fails them once the ledger closes.
   useEffect(() => { startTxMonitor(); return stopTxMonitor }, [])
 
-  // Connectivity listener: flush pending payments on reconnect
-  useEffect(() => {
-    const unsubscribe = NetInfo.addEventListener((state) => {
-      if (state.isConnected && state.isInternetReachable !== false) {
-        flushPendingPayments()
-      }
-    })
-    return () => unsubscribe()
-  }, [flushPendingPayments])
-
   // Deep linking
   useEffect(() => {
     const handleDeepLink = (event: { url: string }) => {
@@ -287,7 +244,6 @@ export default function RootLayout() {
         <Stack.Screen name="send" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="receive" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="scan-qr" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
-        <Stack.Screen name="fiat" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="transactions" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="transaction/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />

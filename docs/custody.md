@@ -54,8 +54,12 @@ card's UID.
    signature from the owner or agent key, never by sending a key.
 3. The owner's phone checks the merchant's signature, the network, the expiry,
    that it never saw the nonce, the tap proof (424 cards), and the on-chain
-   policy, daily limit and balance. At or under the card's auto-approve amount
-   (default 5 XLM) it pays; above it the owner approves on the phone.
+   policy, daily limit and balance. The owner approves on the phone, with one
+   exception: an NTAG 424 card whose tap proof just verified as new pays
+   without asking at or under its auto-approve amount (default 5 XLM). A plain
+   NTAG213 card sends the same ID on every tap, so its ID alone never pays:
+   every request for it needs the owner's yes. No answer before the request
+   expires means no payment.
 4. It pays with `payment_escrow.authorize`, signed by the agent key, so the
    contract enforces the same policy and daily limit again, and tells the relay
    the transaction hash. The merchant can check the hash on-chain.
@@ -71,6 +75,15 @@ Freeze revokes the card's agent on-chain (`agent_registry.revoke_agent`, signed
 by the owner), so the next tap is refused by the contract; the card's balance
 stays where it is. Unfreeze registers the policy again. The app also sends a
 notification for every `payment_escrow` `authorize` from the owner's cards.
+
+## Noir's hosted gateway
+
+The app's server features (relay, notifications, Gaian bridge) run on one
+small container, `sdk/noir-api`, deployed from the private `noir-backend`
+repo. It holds exactly one credential: Noir's own Gaian API key, kept in AWS
+Secrets Manager. It holds no user key and has no Stellar signing key at all.
+Leaving `EXPO_PUBLIC_RELAY_URL` empty turns every server feature off; the
+wallet keeps working against Stellar directly.
 
 ## What Noir's server may do
 
@@ -94,6 +107,23 @@ notification for every `payment_escrow` `authorize` from the owner's cards.
 endpoint that holds or signs with a card's key, or references the removed
 in-app exchange.
 
+## Paying a QR code through Gaian (bridge built, off in the app)
+
+Gaian is a payment partner that pays a QR Ph code in pesos and is paid in
+USDC or XLM on Stellar. The gateway's `/v1/gaian/*` routes, signed by the
+user's own wallet key, ask Gaian for a quote and an order. Gaian returns an
+unsigned payment to its deposit address; the user's phone checks and signs
+it and sends it to Stellar itself. Noir never holds the funds or signs, and
+identity checks run on Gaian's own hosted page (Didit).
+
+Noir is still Gaian's API client for these orders: they run under Noir's
+Gaian account. That differs from the rule above that a peso ramp is a link
+out to a licensed partner's own app. **The app does not show this flow yet.**
+It stays off until a lawyer confirms, for the SEC and BSP, that Noir's role
+here is not a regulated one (VASP, EMI or payment-system operator) and that
+Gaian holds the Philippine licence for the conversion and payout. If that
+review says no, the bridge is removed and Gaian is offered as a link out.
+
 ## Contract admins
 
 Each contract's `initialize` stores an admin address only to stop the
@@ -115,7 +145,14 @@ this page.
   (needs the contract redeploy to be live).
 - Freezing a card in one tap, a notification for every payment, and the cap,
   daily limit and expiry shown per card.
-- NTAG 424 DNA tap proofs checked on the owner's phone.
+- NTAG 424 DNA tap proofs checked on the owner's phone. Only a card with a
+  verified, fresh proof can pay without the owner's approval; a card ID alone
+  never pays (`decidePaymentRequest` needs `freshTap`).
+- Legacy server calls removed from the app: no login, server balances,
+  server-submitted payments, merchant fiat settings or app-embedded API key.
+  The old Cloud Run backend URL is gone from the app.
+- The gateway rate-limits by the real client address behind its load
+  balancer, sends no internal error details, and holds no user key.
 
 ## Still planned before mainnet
 

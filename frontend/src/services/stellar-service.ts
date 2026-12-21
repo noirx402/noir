@@ -18,6 +18,7 @@ import { Buffer } from 'buffer'
 import { TransactionBase } from '@stellar/stellar-sdk/axios'
 import type { Transaction, AssetCode, TokenBalance } from '@/types'
 import { logger } from '@/lib/logger'
+import type { SwapAsset } from '@/domain/swap'
 
 declare const __DEV__: boolean | undefined
 
@@ -85,10 +86,39 @@ const DEFAULT_TIMEOUT_MS = 20000
  * extras.result_codes (op_underfunded, tx_bad_seq, …). Keep the codes so
  * humanizeStellarError() can turn them into a sentence.
  */
+function toSdkAsset(a: SwapAsset): Asset {
+  return a === 'native' ? Asset.native() : new Asset(a.code, a.issuer)
+}
+
+/** Swap failures in plain words; the rest fall through to horizonErrorText. */
+function swapErrorText(err: any): string {
+  const ops: string[] = err?.response?.data?.extras?.result_codes?.operations ?? []
+  if (ops.includes('op_under_dest_min')) return 'The price moved past your slippage limit. Get a new quote and try again.'
+  if (ops.includes('op_too_few_offers')) return 'There isn’t enough liquidity for this swap right now. Try a smaller amount.'
+  if (ops.includes('op_underfunded')) return 'Not enough balance for this swap and its fee.'
+  if (ops.includes('op_low_reserve')) return 'Adding this token needs 0.5 XLM more reserve. Add XLM first.'
+  return horizonErrorText(err)
+}
+
+/** Network result codes people actually hit, in plain words. */
+const OP_ERRORS: Record<string, string> = {
+  op_no_trust: 'The recipient hasn’t added this token yet. Ask them to add it first.',
+  op_not_authorized: 'The token’s issuer hasn’t approved the recipient to hold it.',
+  op_line_full: 'The recipient can’t hold more of this token (their limit is reached).',
+  op_underfunded: 'Not enough balance for this amount and the network fee.',
+  op_low_reserve: 'This would take the account below its XLM minimum balance.',
+  op_no_destination: 'The recipient account doesn’t exist yet. Send at least 1 XLM to open it.',
+  op_src_no_trust: 'You don’t hold this token.',
+  tx_insufficient_balance: 'Not enough XLM for the network fee.',
+  tx_bad_seq: 'Another transaction from this wallet went first. Try again.',
+}
+
 function horizonErrorText(err: any): string {
   const data = err?.response?.data
   const codes = data?.extras?.result_codes
   const list = [codes?.transaction, ...(Array.isArray(codes?.operations) ? codes.operations : [])].filter(Boolean)
+  const plain = list.map((c: string) => OP_ERRORS[c]).find(Boolean)
+  if (plain) return plain
   const base = data?.detail || data?.title || err?.message || 'Transaction failed'
   return list.length ? `${base} (${list.join(', ')})` : base
 }
@@ -448,6 +478,61 @@ export class StellarService {
       return { hash: result.hash }
     } catch (err: any) {
       return { error: horizonErrorText(err) }
+    }
+  }
+
+  /**
+   * Best Stellar DEX route for swapping exactly `amount` of `from` into `to`
+   * (Horizon's strict-send path finder: order books and liquidity pools).
+   * Null when there is no route.
+   */
+  async swapQuote(params: { from: SwapAsset; to: SwapAsset; amount: string }): Promise<{ receive: string; path: SwapAsset[] } | null> {
+    const res: any = await withTimeout(
+      this.horizon.strictSendPaths(toSdkAsset(params.from), params.amount, [toSdkAsset(params.to)]).call(),
+      '[swapQuote]', 12000,
+    )
+    const records: any[] = res?.records ?? []
+    if (!records.length) return null
+    const best = records.reduce((a, b) => (Number(b.destination_amount) > Number(a.destination_amount) ? b : a))
+    return {
+      receive: best.destination_amount,
+      path: (best.path ?? []).map((p: any) => (p.asset_type === 'native' ? 'native' : { code: p.asset_code, issuer: p.asset_issuer })),
+    }
+  }
+
+  /**
+   * Swap exactly `sendAmount` of `from` into at least `minReceive` of `to`,
+   * paid to the wallet itself. If the wallet doesn't hold `to` yet, the same
+   * transaction adds its trustline (0.5 XLM reserve). Signed on this device;
+   * all or nothing.
+   */
+  async submitSwap(params: {
+    sourceSecret: string; from: SwapAsset; to: SwapAsset; sendAmount: string; minReceive: string; path: SwapAsset[]
+  }): Promise<{ hash: string } | { error: string }> {
+    try {
+      const kp = Keypair.fromSecret(params.sourceSecret)
+      const account: any = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[submitSwap]', 12000)
+      const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase })
+      const to = params.to
+      if (to !== 'native' && to.issuer !== kp.publicKey()) {
+        const held = (account.balances as any[]).some((b) => b.asset_code === to.code && b.asset_issuer === to.issuer)
+        if (!held) builder.addOperation(Operation.changeTrust({ asset: toSdkAsset(to) }))
+      }
+      builder.addOperation(Operation.pathPaymentStrictSend({
+        sendAsset: toSdkAsset(params.from),
+        sendAmount: params.sendAmount,
+        destination: kp.publicKey(),
+        destAsset: toSdkAsset(to),
+        destMin: params.minReceive,
+        path: params.path.map(toSdkAsset),
+      }))
+      const tx = builder.setTimeout(30).build()
+      tx.sign(kp)
+      const result = await withTimeout(this.horizon.submitTransaction(tx), '[submitSwap]', 20000)
+      this.invalidateBalance(kp.publicKey())
+      return { hash: result.hash }
+    } catch (err: any) {
+      return { error: swapErrorText(err) }
     }
   }
 

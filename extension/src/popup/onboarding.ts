@@ -116,7 +116,7 @@ export function unlockScreen() {
   const err = h('p', { class: 'err', role: 'alert' })
   const go = btn('Unlock', 'gold block', () => busy(go, err, async () => { await send({ type: 'unlock', password: pw.value }); enter() }))
   pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click() })
-  mount(h('div', { class: 'app' }, topBar(),
+  mount(h('div', { class: 'app' },
     h('main', { class: 'main center' },
       h('div', { style: 'height:24px' }),
       h('img', { src: 'logo.png', alt: '', width: '72', height: '72', style: 'margin:0 auto' }),

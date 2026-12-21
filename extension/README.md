@@ -47,10 +47,16 @@ provider at `window.noir.stellar`. It ships with a
 - **Agents.** Each card's agent is derived from your phrase at
   `m/44'/148'/0'/n'`, the same keys the app uses, so cards linked on either
   side work on both. See its balance and policy, top it up, edit its policy.
-- **Popup or full tab.** The toolbar popup is a fixed 360×600. *Expand view*
-  (⤢) opens Noir in a tab on the same section, where the layout fills the
+- **Popup, side panel or full tab.** The toolbar popup is a fixed 360×600.
+  *Open in side panel* keeps Noir in Chrome's side panel next to the page
+  you're on, so it stays open while you use a Stellar app. *Expand view* opens
+  Noir in a tab on the same section. Outside the popup the layout fills the
   space: one centered column on narrow screens and a sidebar for the sections
   on desktop widths. Approval and scanner windows fill their window too.
+- **Same look as the app.** The styles follow the mobile app's design system
+  (`frontend/DESIGN.md`): network chip, centred balance, round action
+  buttons, flat lists with outline icons, filled controls, and gold only for
+  the brand and the one primary action.
 - **Settings like the app.** Auto-lock time, change password, show the
   recovery phrase, export the secret key, connected sites, a directory of
   Stellar apps, and opt-in notifications for incoming XLM (Chrome asks for

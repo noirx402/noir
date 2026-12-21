@@ -1,7 +1,8 @@
 import { AUTO_LOCK_CHOICES } from '../shared/protocol'
 import { busy, h, send } from '../shared/ui'
 import type { ReaderFormat } from '../shared/noir'
-import { back, btn, chips, confirmStep, copyBtn, ctx, field, kv, nav, page, refresh, screen } from './kit'
+import { back, btn, chips, confirmStep, copyBtn, ctx, field, kv, listRow, nav, page, refresh, screen } from './kit'
+import { icon } from '../shared/icons'
 import { canScanNfc, readCard, readerFormat, setReaderFormat } from './reader'
 
 /** The app's Browse tab (frontend/src/constants/stellarApps.ts), opened in a new tab. */
@@ -16,16 +17,12 @@ const APPS: { name: string; url: string; testnetUrl?: string; desc: string; scf?
   { name: 'DeFindex', url: 'https://app.defindex.io', desc: 'Yield vaults', scf: true },
 ]
 
-const row = (title: string, sub: string, open: () => void) =>
-  h('li', { class: 'tap', tabindex: '0', role: 'button', onclick: open, onkeydown: (e: Event) => { if ((e as KeyboardEvent).key === 'Enter') open() } },
-    h('div', { class: 'grow' }, h('div', {}, title), h('div', { class: 'small muted' }, sub)), h('span', { class: 'muted', 'aria-hidden': 'true' }, '›'))
-
 export async function settings() {
   const s = ctx.s
   const fmt = chips<ReaderFormat>([{ label: 'Hex', value: 'hex' }, { label: 'Decimal', value: 'dec' }, { label: 'Decimal, reversed', value: 'dec-rev' }],
     await readerFormat(), (f) => void setReaderFormat(f))
   const notifyErr = h('p', { class: 'err', role: 'alert' })
-  const notify = h('input', { type: 'checkbox', id: 'notify', checked: s.notify }) as HTMLInputElement
+  const notify = h('input', { type: 'checkbox', role: 'switch', class: 'switch', id: 'notify', checked: s.notify, 'aria-label': 'Payment notifications' }) as HTMLInputElement
   notify.addEventListener('change', async () => {
     notifyErr.textContent = ''
     try {
@@ -45,32 +42,35 @@ export async function settings() {
     body: [
       h('h1', {}, 'Settings'),
       h('section', {}, h('h3', {}, 'Security'),
-        field('Lock Noir after', lock.el, 'Noir also locks when the browser closes.'),
-        h('ul', { class: 'list', style: 'margin-top:8px' },
-          row('Change password', 'Re-encrypts your phrase on this browser', changePassword),
-          row('Show recovery phrase', 'The words that restore this wallet and its cards', () => reveal('phrase')),
-          row('Export secret key', 'The S… key of your main account', () => reveal('secret')))),
+        h('ul', { class: 'list' },
+          listRow({ icon: 'lock', title: 'Change password', sub: 'Re-encrypts your phrase on this browser', onClick: changePassword }),
+          listRow({ icon: 'phrase', title: 'Show recovery phrase', sub: 'The words that restore this wallet and its cards', onClick: () => reveal('phrase') }),
+          listRow({ icon: 'key', title: 'Export secret key', sub: 'The S… key of your main account', onClick: () => reveal('secret') })),
+        field('Lock Noir after', lock.el, 'Noir also locks when the browser closes.')),
       h('section', {}, h('h3', {}, 'Notifications'),
-        h('label', { class: 'check', for: 'notify' }, notify, 'Tell me when XLM arrives, and when a payment I started finishes after I close Noir.'),
+        h('ul', { class: 'list' },
+          listRow({ icon: 'bell', title: h('label', { for: 'notify' }, 'Payment alerts'), sub: 'When XLM arrives, or a payment finishes after you close Noir', end: notify })),
         notifyErr),
       h('section', {}, h('h3', {}, 'Card reader'),
-        h('p', { class: 'small muted' }, canScanNfc()
+        h('ul', { class: 'list' },
+          listRow({ icon: 'nfc', title: 'Test the reader', sub: 'Tap a card and see its UID and device hash', onClick: testReader })),
+        field('What your USB reader types', fmt.el, canScanNfc()
           ? 'This browser has Web NFC: hold cards to the back of the phone. A USB reader works too.'
-          : 'Desktop Chrome has no NFC of its own. Plug in a USB NFC reader that works in keyboard mode (it types the card’s UID), or type UIDs by hand.'),
-        field('What your USB reader types', fmt.el, 'Most type hex. If test reads don’t match the UID on your phone, try a decimal format.'),
-        h('ul', { class: 'list', style: 'margin-top:8px' }, row('Test the reader', 'Tap a card and see its UID and device hash', testReader))),
-      h('section', {}, h('h3', { style: 'margin-bottom:6px' }, 'Connected sites'),
+          : 'Desktop Chrome has no NFC of its own. Use a USB NFC reader in keyboard mode, or type UIDs by hand. Most readers type hex.')),
+      h('section', {}, h('h3', {}, 'Connected sites'),
         h('ul', { class: 'list' }, ...(s.origins.length
-          ? s.origins.map((o) => h('li', {}, h('span', { class: 'grow mono' }, o),
-            btn('Disconnect', 'sm', async () => { await send({ type: 'revokeOrigin', origin: o }); await refresh(); void settings() })))
+          ? s.origins.map((o) => listRow({ icon: 'globe', title: h('span', { class: 'mono' }, o),
+            end: btn('Disconnect', 'sm', async () => { await send({ type: 'revokeOrigin', origin: o }); await refresh(); void settings() }) }))
           : [h('li', {}, h('span', { class: 'muted small' }, 'No sites connected.'))]))),
-      h('section', {}, h('h3', { style: 'margin-bottom:6px' }, 'Explore Stellar apps'),
-        h('ul', { class: 'list' }, ...APPS.map((a) => h('li', {},
-          h('div', { class: 'grow' }, h('div', {}, a.name, a.scf ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'SCF') : null), h('div', { class: 'small muted' }, a.desc)),
-          h('a', { class: 'btn sm', href: s.network === 'TESTNET' && a.testnetUrl ? a.testnetUrl : a.url, target: '_blank', rel: 'noopener' }, 'Open'))))),
-      h('section', {}, h('h3', { style: 'margin-bottom:6px' }, 'About'),
-        h('p', { class: 'small muted' }, `Noir ${chrome.runtime.getManifest().version} · Open source (MIT) · Cards run on Stellar Testnet.`)),
-      btn('Remove wallet from this browser', 'danger block', () => confirmStep({
+      h('section', {}, h('h3', {}, 'Explore Stellar apps'),
+        h('ul', { class: 'list' }, ...APPS.map((a) => listRow({
+          title: h('span', {}, a.name, a.scf ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'SCF') : null), sub: a.desc,
+          end: h('a', { class: 'icon-btn', href: s.network === 'TESTNET' && a.testnetUrl ? a.testnetUrl : a.url, target: '_blank', rel: 'noopener', 'aria-label': `Open ${a.name}`, title: `Open ${a.name}` }, icon('external', 16)),
+        })))),
+      h('section', {}, h('h3', {}, 'About'),
+        h('ul', { class: 'list' },
+          listRow({ icon: 'info', title: 'Noir', sub: 'Open source (MIT) · Cards run on Stellar Testnet', value: `v${chrome.runtime.getManifest().version}` }))),
+      btn('Remove wallet from this browser', 'danger ghost block', () => confirmStep({
         title: 'Remove Noir from this browser?',
         body: [
           'The encrypted phrase, connected sites and card names are deleted here. Your funds and cards stay on Stellar.',

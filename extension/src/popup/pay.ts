@@ -76,7 +76,7 @@ export async function pay(mode: PayMode = 'charge', prefill: { amount?: string; 
       h('h1', {}, 'Tap to pay'),
       modes.el,
       h('p', { class: 'small muted' }, m.hint),
-      field(mode === 'qr' ? 'Amount (optional)' : 'Amount', h('div', { class: 'row', style: 'align-items:center' }, amount, h('span', { class: 'muted' }, 'XLM'))),
+      field(mode === 'qr' ? 'Amount (optional)' : 'Amount', h('div', { class: 'amount-row' }, amount, h('span', { class: 'unit' }, 'XLM'))),
       mode === 'pay' ? field('Merchant', h('div', { class: 'row', style: 'align-items:center' }, merchant, scanBtn)) : null,
       err, go, claims,
     ],

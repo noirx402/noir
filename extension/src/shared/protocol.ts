@@ -63,10 +63,11 @@ export type UiMessage =
   | { type: 'setAutoLock'; minutes: number }
   | { type: 'agentKeys' }
   | { type: 'send'; destination: string; amount: number; memo?: string }
-  | { type: 'linkCard'; deviceHash: string; label: string; maxXlm: number; expiryDays: number }
+  | { type: 'linkCard'; deviceHash: string; label: string; maxXlm: number; expiryDays: number; dailyXlm: number }
   | { type: 'setCardLabel'; deviceHash: string; label: string }
   | { type: 'fundEscrow' | 'withdrawEscrow' | 'topUpAgent'; deviceHash: string; amount: number }
-  | { type: 'setPolicy'; deviceHash: string; maxXlm: number; expiryDays: number }
+  | { type: 'setPolicy'; deviceHash: string; maxXlm: number; expiryDays: number; dailyXlm: number }
+  | { type: 'freezeCard'; deviceHash: string }
   | { type: 'unlinkCard'; deviceHash: string }
   | { type: 'charge'; deviceHash: string; amount: number }
   | { type: 'payWithCard'; deviceHash: string; merchant: string; amount: number }

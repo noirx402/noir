@@ -125,9 +125,13 @@ describe('card UIDs', () => {
 
 describe('policies', () => {
   it('turn UI choices into contract values', () => {
-    expect(buildPolicy(10, 0)).toEqual({ maxAmount: 100_000_000n, expiresAt: null })
-    expect(buildPolicy(0, 7, 0).expiresAt?.getTime()).toBe(7 * 86_400_000)
+    expect(buildPolicy(10, 0)).toEqual({ maxAmount: 100_000_000n, expiresAt: null, periodSecs: 0, periodCap: 0n })
+    expect(buildPolicy(0, 7, 0, 0).expiresAt?.getTime()).toBe(7 * 86_400_000)
     expect(() => buildPolicy(-1, 0)).toThrow()
+    // Daily limit: a 24-hour window, never below the per-tap limit.
+    expect(buildPolicy(10, 0, 50)).toMatchObject({ periodSecs: 86_400, periodCap: 500_000_000n })
+    expect(() => buildPolicy(100, 0, 50)).toThrow(/daily/)
+    expect(() => buildPolicy(10, 0, -1)).toThrow()
   })
 })
 

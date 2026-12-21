@@ -21,6 +21,10 @@ const CAPS = [
   { label: 'Default', value: DEFAULT_CAP_XLM }, { label: '10 XLM', value: 10 }, { label: '25 XLM', value: 25 },
   { label: '50 XLM', value: 50 }, { label: '100 XLM', value: 100 }, { label: 'No cap', value: 0 },
 ]
+const DAILY = [
+  { label: 'None', value: 0 }, { label: '50 XLM', value: 50 }, { label: '200 XLM', value: 200 },
+  { label: '1,000 XLM', value: 1_000 }, { label: '10,000 XLM', value: 10_000 },
+]
 const EXPIRY = [{ label: 'Never', value: 0 }, { label: '7 days', value: 7 }, { label: '30 days', value: 30 }, { label: '90 days', value: 90 }]
 
 export const noir = () => new Noir('TESTNET')
@@ -29,11 +33,12 @@ const agentKeys = () => send<Record<string, number>>({ type: 'agentKeys' }).catc
 
 function statusOf(c: CardSummary): { text: string; tone: '' | 'ok' | 'warn' | 'bad' } {
   if (!c.active) return { text: 'Revoked', tone: 'bad' }
-  if (!c.policy) return { text: 'No agent', tone: 'warn' }
+  if (!c.policy) return { text: c.agent ? 'Frozen' : 'No agent', tone: 'warn' }
   if (c.policy.expiresAt && c.policy.expiresAt < new Date()) return { text: 'Expired', tone: 'warn' }
   return { text: 'Active', tone: 'ok' }
 }
 const capText = (c: CardSummary) => !c.policy ? '—' : c.policy.maxAmount === 0n ? 'No cap' : `${xlm(fromStroops(c.policy.maxAmount))} per tap`
+const dailyText = (c: CardSummary) => !c.policy ? '—' : c.policy.periodCap === 0n ? 'None' : `${xlm(fromStroops(c.policy.periodCap))} a day`
 const expiryText = (c: CardSummary) => !c.policy ? '—' : c.policy.expiresAt ? when(c.policy.expiresAt) : 'Never'
 
 function testnetOnly(tab: 'cards' | 'agents'): boolean {
@@ -98,6 +103,12 @@ export async function cardDetail(deviceHash: string) {
   const st = statusOf(c)
   const escrow = fromStroops(c.escrow)
   const heldHere = !!c.agent && c.agent in (await agentKeys())
+  const leftToday = h('p', { class: 'small muted' })
+  if (c.policy && c.policy.periodCap > 0n && c.agent) {
+    void noir().leftToday(deviceHash, c.agent).then((l) => {
+      if (l) leftToday.textContent = `${xlm(l.xlm)} left today · resets ${when(l.resetsAt)}`
+    }, () => {})
+  }
 
   page({
     left: back(cards),
@@ -118,12 +129,20 @@ export async function cardDetail(deviceHash: string) {
         }), escrow > 0 ? {} : { disabled: '' })),
       kv([
         ['Per-tap limit', capText(c)],
+        ['Daily limit', dailyText(c)],
         ['Expires', expiryText(c)],
         ['Agent', c.agent ? short(c.agent) : '—', true],
         ['Linked', c.createdAt ? when(c.createdAt) : '—'],
         ['Device hash', deviceHash, true],
       ]),
+      leftToday,
       c.agent ? btn('Agent and policy', 'block', () => agentDetail(deviceHash)) : null,
+      c.policy && c.active ? btn('Freeze card', 'danger block', () => confirmStep({
+        title: 'Freeze this card?',
+        body: ['Its agent is revoked on-chain, so the next tap is refused. The escrow stays put. Set a policy again to unfreeze.'],
+        confirm: 'Freeze', danger: true, onCancel: () => void cardDetail(deviceHash),
+        onConfirm: () => run({ label: 'Freezing the card', msg: { type: 'freezeCard', deviceHash }, explorer: TESTNET.explorer, done: () => void cardDetail(deviceHash) }),
+      })) : null,
       c.agent && !heldHere ? h('p', { class: 'small muted' }, 'This card’s agent key isn’t from this recovery phrase, so its agent wallet can’t be swept from here.') : null,
       spacer(),
       btn('Unlink card', 'danger block', () => confirmStep({
@@ -235,6 +254,7 @@ function linkUid(label: string) {
 
 function linkPolicy(label: string, deviceHash: string) {
   const cap = chips(CAPS, DEFAULT_CAP_XLM)
+  const daily = chips(DAILY, 0)
   const exp = chips(EXPIRY, 0)
   page({
     left: back(() => linkUid(label)),
@@ -242,19 +262,22 @@ function linkPolicy(label: string, deviceHash: string) {
       h('p', { class: 'kicker' }, 'Link a card · 3 of 3'),
       h('h1', {}, 'Agent policy'),
       h('p', { class: 'muted' }, 'The card’s agent can only pay within these limits, enforced on-chain by agent_registry. The default matches the app: 100,000 XLM per tap, never expires.'),
-      field('Per-tap limit', cap.el), field('Expires', exp.el),
+      field('Per-tap limit', cap.el), field('Daily limit', daily.el, 'Most the card can pay in total per 24 hours. Limits what a lost card can lose. A per-tap limit above it is lowered to match.'), field('Expires', exp.el),
       kv([['Card', label], ['Device hash', `${deviceHash.slice(0, 16)}…`, true], ['Network', 'Stellar Testnet']]),
       h('p', { class: 'small muted' }, 'Two transactions: register the card, then authorize its agent.'),
     ],
     foot: [btn('Cancel', '', cards), btn('Link card', 'gold', () => run({
       label: `Linking ${label}`,
       steps: ['Picking a fresh agent key from your phrase', 'Registering the card (device_registry)', 'Authorizing its agent (agent_registry)'],
-      msg: { type: 'linkCard', deviceHash, label, maxXlm: cap.get(), expiryDays: exp.get() },
+      msg: { type: 'linkCard', deviceHash, label, maxXlm: tapCap(cap.get(), daily.get()), expiryDays: exp.get(), dailyXlm: daily.get() },
       explorer: TESTNET.explorer,
       done: async () => { await refresh(); void cardDetail(deviceHash) },
     }))],
   })
 }
+
+/** register_agent refuses a per-tap limit above the daily one, so a smaller daily limit lowers it. */
+const tapCap = (maxXlm: number, dailyXlm: number) => (dailyXlm > 0 && (maxXlm === 0 || maxXlm > dailyXlm) ? dailyXlm : maxXlm)
 
 // ── Agents ──────────────────────────────────────────────────────────
 
@@ -307,6 +330,7 @@ export async function agentDetail(deviceHash: string) {
       kv([
         ['Address', c.agent || '—', true],
         ['Per-tap limit', capText(c)],
+        ['Daily limit', dailyText(c)],
         ['Expires', expiryText(c)],
         ['Escrow', xlm(fromStroops(c.escrow))],
         ['Key', index ? `From this phrase (m/44'/148'/0'/${index}')` : 'Not from this phrase'],
@@ -317,7 +341,7 @@ export async function agentDetail(deviceHash: string) {
           title: 'Top up agent', caption: 'Sends XLM from your wallet to the agent’s own account.', confirm: 'Top up', from: 'wallet',
           msg: (n) => ({ type: 'topUpAgent', deviceHash, amount: n }), onBack: self,
         }), c.agent && c.active ? {} : { disabled: '' }),
-        btn('Edit policy', '', () => editPolicy(c), c.active ? {} : { disabled: '' })),
+        btn(c.policy ? 'Edit policy' : 'Unfreeze', '', () => editPolicy(c), c.active ? {} : { disabled: '' })),
       btn('Open card', 'block', () => cardDetail(deviceHash)),
     ],
   })
@@ -328,18 +352,21 @@ function editPolicy(c: CardSummary) {
   const cap = chips(CAPS.some((o) => o.value === current) ? CAPS : [...CAPS, { label: xlm(current), value: current }], current)
   const days = c.policy?.expiresAt ? Math.max(1, Math.round((c.policy.expiresAt.getTime() - Date.now()) / 86_400_000)) : 0
   const exp = chips(EXPIRY.some((o) => o.value === days) ? EXPIRY : [...EXPIRY, { label: `${days} days`, value: days }], days)
+  const curDaily = c.policy ? fromStroops(c.policy.periodCap) : 0
+  const daily = chips(DAILY.some((o) => o.value === curDaily) ? DAILY : [...DAILY, { label: xlm(curDaily), value: curDaily }], curDaily)
   const done = () => agentDetail(c.deviceHash)
   page({
     left: back(done),
     body: [
       h('h1', {}, 'Agent policy'),
       h('p', { class: 'muted' }, 'agent_registry won’t overwrite a policy, so Noir revokes the current one and registers the new one for the same agent. That takes two transactions.'),
-      field('Per-tap limit', cap.el), field('Expires', exp.el, 'Counted from now.'),
+      field('Per-tap limit', cap.el), field('Daily limit', daily.el, 'Most the card can pay in total per 24 hours.'),
+      field('Expires', exp.el, 'Counted from now.'),
     ],
-    foot: [btn('Cancel', '', done), btn('Save policy', 'gold', () => run({
+    foot: [btn('Cancel', '', done), btn(c.policy ? 'Save policy' : 'Unfreeze with this policy', 'gold', () => run({
       label: 'Updating the policy',
-      steps: ['Revoking the current policy', 'Registering the new policy'],
-      msg: { type: 'setPolicy', deviceHash: c.deviceHash, maxXlm: cap.get(), expiryDays: exp.get() },
+      steps: c.policy ? ['Revoking the current policy', 'Registering the new policy'] : ['Registering the new policy'],
+      msg: { type: 'setPolicy', deviceHash: c.deviceHash, maxXlm: tapCap(cap.get(), daily.get()), expiryDays: exp.get(), dailyXlm: daily.get() },
       explorer: TESTNET.explorer, done,
     }))],
   })

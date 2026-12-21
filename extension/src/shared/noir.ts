@@ -92,13 +92,24 @@ export type Ownership =
   | { status: 'free' }
   | { status: 'mine' | 'other'; owner: string; agent: string; active: boolean; createdAt: Date | null }
 
-export interface Policy { agent: string; maxAmount: bigint; expiresAt: Date | null }
+export interface Policy { agent: string; maxAmount: bigint; expiresAt: Date | null; periodSecs: number; periodCap: bigint }
 
-/** Contract-ready policy from UI choices; mirrors register_agent's validation. */
-export function buildPolicy(maxXlm: number, expiryDays: number, now = Date.now()): { maxAmount: bigint; expiresAt: Date | null } {
+export const DAY_SECS = 86_400
+
+/** Contract-ready policy from UI choices; mirrors register_agent's validation. `dailyXlm` 0 = no daily limit. */
+export function buildPolicy(maxXlm: number, expiryDays: number, dailyXlm = 0, now = Date.now()): {
+  maxAmount: bigint; expiresAt: Date | null; periodSecs: number; periodCap: bigint
+} {
   if (!Number.isFinite(maxXlm) || maxXlm < 0) throw new Error('The per-tap limit must be zero or more.')
   if (!Number.isFinite(expiryDays) || expiryDays < 0) throw new Error('Expiry must be zero or more days.')
-  return { maxAmount: toStroops(maxXlm), expiresAt: expiryDays === 0 ? null : new Date(now + Math.round(expiryDays * 86_400) * 1000) }
+  if (!Number.isFinite(dailyXlm) || dailyXlm < 0) throw new Error('The daily limit must be zero or more.')
+  if (dailyXlm > 0 && maxXlm > dailyXlm) throw new Error('The per-tap limit can’t be more than the daily limit.')
+  return {
+    maxAmount: toStroops(maxXlm),
+    expiresAt: expiryDays === 0 ? null : new Date(now + Math.round(expiryDays * 86_400) * 1000),
+    periodSecs: dailyXlm > 0 ? DAY_SECS : 0,
+    periodCap: toStroops(dailyXlm),
+  }
 }
 
 export interface CardSummary {
@@ -164,7 +175,24 @@ export class Noir {
 
   async policy(deviceHash: string): Promise<Policy | null> {
     const p = await this.client.getPolicy(deviceHash)
-    return p && { agent: p.agent, maxAmount: p.maxAmount, expiresAt: p.expiresAt }
+    return p && { agent: p.agent, maxAmount: p.maxAmount, expiresAt: p.expiresAt, periodSecs: p.periodSecs, periodCap: p.periodCap }
+  }
+
+  /** XLM the card's agent can still spend before its daily window resets, or null with no daily limit. */
+  async leftToday(deviceHash: string, agent: string): Promise<{ xlm: number; resetsAt: Date } | null> {
+    const r = await this.client.getPeriodRemaining(deviceHash, agent)
+    return r.remaining === null || !r.resetsAt ? null : { xlm: fromStroops(r.remaining), resetsAt: r.resetsAt }
+  }
+
+  /**
+   * Freeze: revoke the card's agent so the next tap fails on-chain. Funds
+   * stay in escrow; set a policy again to unfreeze, or unlink to take them out.
+   */
+  async freeze(wallet: Keypair, deviceHash: string) {
+    this.requireTestnet()
+    await this.requireMine(deviceHash, wallet.publicKey())
+    if (!(await this.policy(deviceHash))) throw new Error('This card is already frozen: no agent can pay from it.')
+    return this.op(wallet, { kind: 'revokeAgent', deviceHash })
   }
 
   async card(deviceHash: string, wallet: string): Promise<CardSummary> {
@@ -258,10 +286,10 @@ export class Noir {
    * agent_registry.register_agent with its policy. Resumes a link that
    * stopped between the two calls.
    */
-  async link(p: { wallet: Keypair; seed: Uint8Array; deviceHash: string; maxXlm?: number; expiryDays?: number; retired?: number[] }) {
+  async link(p: { wallet: Keypair; seed: Uint8Array; deviceHash: string; maxXlm?: number; expiryDays?: number; dailyXlm?: number; retired?: number[] }) {
     this.requireTestnet()
     const pub = p.wallet.publicKey()
-    const policy = buildPolicy(p.maxXlm ?? DEFAULT_CAP_XLM, p.expiryDays ?? 0)
+    const policy = buildPolicy(p.maxXlm ?? DEFAULT_CAP_XLM, p.expiryDays ?? 0, p.dailyXlm ?? 0)
     const own = await this.ownership(p.deviceHash, pub)
     if (own.status === 'other') throw new Error(`This card is already linked to another wallet (${short(own.owner)}).`)
     if (own.status === 'mine' && !own.active) throw new Error('This card was revoked. Unlink it, then link it again.')
@@ -280,9 +308,9 @@ export class Noir {
   }
 
   /** Replace the policy: register_agent refuses to overwrite, so revoke first. */
-  async setPolicy(wallet: Keypair, deviceHash: string, maxXlm: number, expiryDays: number) {
+  async setPolicy(wallet: Keypair, deviceHash: string, maxXlm: number, expiryDays: number, dailyXlm = 0) {
     this.requireTestnet()
-    const policy = buildPolicy(maxXlm, expiryDays)
+    const policy = buildPolicy(maxXlm, expiryDays, dailyXlm)
     const own = await this.requireMine(deviceHash, wallet.publicKey())
     const current = await this.policy(deviceHash)
     const agent = current?.agent ?? own.agent
@@ -335,6 +363,11 @@ export class Noir {
         case 'over_limit': {
           const p = await this.policy(deviceHash)
           return `Over this card’s limit of ${p ? fromStroops(p.maxAmount) : '?'} XLM per tap.`
+        }
+        case 'over_period_cap': {
+          const p = await this.policy(deviceHash)
+          const left = await this.leftToday(deviceHash, agent)
+          return `Over this card’s daily limit of ${p ? fromStroops(p.periodCap) : '?'} XLM${left ? ` (${left.xlm} XLM left until ${left.resetsAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })})` : ''}.`
         }
         case 'expired': return 'This card’s agent policy has expired. Edit the policy to renew it.'
         case 'insufficient_escrow':

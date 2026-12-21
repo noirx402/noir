@@ -358,7 +358,7 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
       const n = await noir()
       const s = await local.get()
       return job(`Link ${msg.label}`, async () => {
-        const r = await n.link({ wallet: kp, seed, deviceHash: msg.deviceHash, maxXlm: msg.maxXlm, expiryDays: msg.expiryDays, retired: s.retiredAgents })
+        const r = await n.link({ wallet: kp, seed, deviceHash: msg.deviceHash, maxXlm: msg.maxXlm, expiryDays: msg.expiryDays, dailyXlm: msg.dailyXlm, retired: s.retiredAgents })
         await local.set({ cardLabels: { ...(await local.get()).cardLabels, [msg.deviceHash]: msg.label } })
         return { ...r, message: r.alreadyLinked ? `${msg.label} was already linked to this wallet.` : `${msg.label} is linked.` }
       })
@@ -385,7 +385,12 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
     case 'setPolicy': {
       const { kp } = await keys()
       const n = await noir()
-      return job('Update agent policy', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.maxXlm, msg.expiryDays), message: 'The agent’s policy is updated.' }))
+      return job('Update agent policy', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.maxXlm, msg.expiryDays, msg.dailyXlm), message: 'The agent’s policy is updated.' }))
+    }
+    case 'freezeCard': {
+      const { kp } = await keys()
+      const n = await noir()
+      return job('Freeze card', async () => ({ hash: await n.freeze(kp, msg.deviceHash), message: 'Frozen. The next tap is refused on-chain. Set a policy to unfreeze.' }))
     }
     case 'unlinkCard': {
       const { kp, seed } = await keys()

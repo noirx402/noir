@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { usePreventScreenCapture } from 'expo-screen-capture'
 import { View, Text, StyleSheet, TextInput, ScrollView, KeyboardAvoidingView, Platform } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -15,6 +16,9 @@ interface ImportWalletScreenProps {
 }
 
 export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenProps) {
+  // The phrase is on screen while it is typed: block screenshots and screen
+  // recording here, as the screens that show a new phrase do.
+  usePreventScreenCapture('import-wallet')
   const [input, setInput] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -78,6 +82,12 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
             multiline
             autoCapitalize="none"
             autoCorrect={false}
+            // Keep the words out of the keyboard's learned suggestions and
+            // out of autofill: a keyboard that learns them can offer them later.
+            spellCheck={false}
+            autoComplete="off"
+            importantForAutofill="no"
+            keyboardType={Platform.OS === 'android' ? 'visible-password' : 'default'}
             textAlignVertical="top"
           />
           <Text style={styles.wordCount}>{input.trim().split(/\s+/).filter(Boolean).length} words</Text>

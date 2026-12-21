@@ -39,6 +39,9 @@ export function ProfileSetupScreen() {
   const continueToPassword = () => {
     if (!trimmed) return
     Haptics.selectionAsync().catch(() => {})
+    // Save the name now: if the app closes during the password step, it
+    // reopens on "Create wallet password" and the name must not be lost.
+    if (user) setUser({ ...user, displayName: trimmed })
     setStep('password')
   }
 

@@ -20,6 +20,7 @@ import { Avatar } from '@/components/Avatar'
 import { EmptyState } from '@/components/EmptyState'
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen'
 import { useAppStore } from '@/store/useAppStore'
+import { knownAsset } from '@/domain/assets'
 import { readCardHash, resolveCardRecipient } from '@/lib/cardTap'
 import { nfcService } from '@/services/nfc'
 import { sendXlm, sendToken } from '@/lib/sendPayment'
@@ -49,7 +50,7 @@ import { ErrorState } from '@/components/ui/ErrorState'
 export function SendScreen() {
   const router = useRouter()
   const params = useGlobalSearchParams()
-  const { balance, devices, user } = useAppStore()
+  const { balance, devices, user, network } = useAppStore()
   const [amount, setAmount] = useState('')
   const [recipient, setRecipient] = useState('')
   const [recipientTouched, setRecipientTouched] = useState(false)
@@ -273,7 +274,7 @@ export function SendScreen() {
           {pickAsset && (
             <View style={styles.assetList}>
               {[{ id: 'native', label: 'XLM', sub: `${fmt(xlmSpendable)} available` },
-                ...(balance.tokens ?? []).map((t) => ({ id: `${t.code}:${t.issuer}`, label: t.code, sub: `${fmt(Number(t.balance))} · ${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}` }))]
+                ...(balance.tokens ?? []).map((t) => ({ id: `${t.code}:${t.issuer}`, label: t.code, sub: `${fmt(Number(t.balance))} · ${knownAsset(network, t)?.domain ?? `${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}`}` }))]
                 .map((o) => (
                   <PressableScale key={o.id} style={[styles.assetOption, o.id === assetSel && styles.assetOptionOn]} onPress={() => { setAssetSel(o.id); setPickAsset(false); setAmount(''); setError(null) }} accessibilityRole="button" accessibilityLabel={`Send ${o.label}`}>
                     <Text style={styles.assetText}>{o.label}</Text>

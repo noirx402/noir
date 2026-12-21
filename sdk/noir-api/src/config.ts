@@ -9,6 +9,8 @@ export interface ServerConfig {
   corsOrigins: string[]
   webhooksFile?: string
   allowInsecureWebhooks: boolean
+  /** Run the payment-request relay (NOIR_RELAY=false turns it off). */
+  relay: boolean
   client: NoirAgentClientOptions
 }
 
@@ -31,6 +33,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     corsOrigins: (env.NOIR_API_CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     webhooksFile: env.NOIR_API_WEBHOOKS_FILE ?? './webhooks.json',
     allowInsecureWebhooks: env.NOIR_API_ALLOW_INSECURE_WEBHOOKS === 'true',
+    relay: env.NOIR_RELAY !== 'false',
     client: custom
       ? {
           network: {

@@ -6,6 +6,7 @@ import {
 import { presentedKey, type ApiKeyRecord, type KeyStore, type Scope } from './keys.js'
 import type { RateLimiter } from './ratelimit.js'
 import { checkWebhookUrl, isEventType, type WebhookHub } from './webhooks.js'
+import { ownerAuthFrom, RelayError, type PaymentRelay } from './relay.js'
 
 export type NoirApiClient = Pick<NoirAgentClient,
   'config' | 'getPolicy' | 'getDeviceOwner' | 'getEscrowBalance' | 'getPendingBalance' | 'listDevices' |
@@ -20,6 +21,8 @@ export interface AppOptions {
   defaultRateLimit: number
   corsOrigins?: string[]
   allowInsecureWebhooks?: boolean
+  /** Payment-request relay (issue #C). Its routes use Stellar signatures, not API keys. */
+  relay?: PaymentRelay
 }
 
 const MAX_BODY = 64 * 1024
@@ -200,6 +203,30 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   })
 }
 
+const RELAY_RATE_PER_MIN = 240
+
+async function relayRoute(relay: PaymentRelay, req: IncomingMessage, url: URL): Promise<unknown> {
+  const p = url.pathname
+  let m: RegExpExecArray | null
+  if (p === '/v1/relay/requests' && req.method === 'POST') {
+    const b = await readBody(req)
+    return relay.submit(b as never)
+  }
+  if ((m = /^\/v1\/relay\/requests\/([0-9a-f]{32})$/.exec(p)) && req.method === 'GET') return relay.status(m[1])
+  if ((m = /^\/v1\/relay\/requests\/([0-9a-f]{32})\/result$/.exec(p)) && req.method === 'POST') {
+    const b = await readBody(req)
+    const result = b.status === 'paid'
+      ? { status: 'paid' as const, txHash: String(b.txHash ?? '') }
+      : b.status === 'declined' ? { status: 'declined' as const, reason: typeof b.reason === 'string' ? b.reason : undefined } : null
+    if (!result) throw bad('status must be "paid" (with txHash) or "declined"')
+    return relay.report(m[1], result, ownerAuthFrom(req.headers))
+  }
+  if ((m = /^\/v1\/relay\/devices\/([^/]+)\/requests$/.exec(p)) && req.method === 'GET') {
+    return { requests: await relay.pendingFor(device(decodeURIComponent(m[1]), 'device hash'), ownerAuthFrom(req.headers)) }
+  }
+  throw new HttpError(404, 'not_found', 'No such relay endpoint')
+}
+
 /** The request handler. Pass it to `http.createServer`. */
 export function createApp(o: AppOptions) {
   const table = routes(o)
@@ -216,13 +243,24 @@ export function createApp(o: AppOptions) {
       res.writeHead(204, {
         ...corsHeaders,
         'Access-Control-Allow-Methods': 'GET, POST, DELETE',
-        'Access-Control-Allow-Headers': 'Authorization, X-API-Key, Content-Type',
+        'Access-Control-Allow-Headers': 'Authorization, X-API-Key, Content-Type, X-Noir-Owner, X-Noir-Timestamp, X-Noir-Signature',
         'Access-Control-Max-Age': '600',
       })
       return res.end()
     }
 
     if (url.pathname === '/v1/health') return send(res, 200, { ok: true }, corsHeaders)
+
+    if (o.relay && url.pathname.startsWith('/v1/relay/')) {
+      const limit = o.limiter.take(`relay:${req.socket.remoteAddress ?? '?'}`, RELAY_RATE_PER_MIN)
+      if (!limit.ok) return send(res, 429, { error: { code: 'rate_limited', message: 'Too many requests' } }, { ...corsHeaders, 'Retry-After': String(limit.retryAfterSec) })
+      try {
+        return send(res, 200, await relayRoute(o.relay, req, url), corsHeaders)
+      } catch (e) {
+        if (e instanceof RelayError || e instanceof HttpError) return send(res, e.status, { error: { code: e.code, message: e.message } }, corsHeaders)
+        return send(res, 502, { error: { code: 'upstream_error', message: String((e as Error)?.message ?? e) } }, corsHeaders)
+      }
+    }
 
     const matching = table.filter((rt) => rt.pattern.test(url.pathname))
     if (matching.length === 0) return send(res, 404, { error: { code: 'not_found', message: 'No such endpoint' } }, corsHeaders)

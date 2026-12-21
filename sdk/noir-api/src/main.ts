@@ -5,6 +5,7 @@ import { loadConfig } from './config.js'
 import { KeyStore } from './keys.js'
 import { RateLimiter } from './ratelimit.js'
 import { WebhookHub } from './webhooks.js'
+import { PaymentRelay } from './relay.js'
 
 const cfg = loadConfig()
 const keys = new KeyStore(cfg.keys)
@@ -21,6 +22,14 @@ const server = createServer(createApp({
   defaultRateLimit: cfg.defaultRateLimit,
   corsOrigins: cfg.corsOrigins,
   allowInsecureWebhooks: cfg.allowInsecureWebhooks,
+  relay: cfg.relay ? new PaymentRelay({
+    networkPassphrase: client.config.networkPassphrase,
+    getDeviceSigners: async (h) => {
+      const [device, policy] = await Promise.all([client.getDevice(h), client.getPolicy(h)])
+      if (!device?.active) return []
+      return [device.owner, device.agent, ...(policy ? [policy.agent] : [])]
+    },
+  }) : undefined,
 }))
 
 server.listen(cfg.port, () => log(`listening on :${cfg.port} (${keys.size} key(s), contracts ${client.contracts.paymentEscrow.slice(0, 6)}…)`))

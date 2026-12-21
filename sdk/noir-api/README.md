@@ -102,6 +102,34 @@ older than 5 minutes, and dedupe on `event.id` (delivery is at-least-once).
 Webhook URLs must be public `https://` targets; private and loopback addresses
 are refused. All subscriptions share one event watcher.
 
+## Payment-request relay
+
+When a Noir card is tapped on a phone that doesn't hold its agent key, the
+payment has to be signed on the card owner's phone. The relay carries the
+request there and the answer back. It **holds no keys, signs nothing and moves
+no money**: it stores signed requests in memory for about a minute and forwards
+them. Turn it off with `NOIR_RELAY=false`.
+
+The relay routes don't use API keys. Each caller proves who it is with a Stellar
+signature instead:
+
+| Route | Who | Proof |
+|---|---|---|
+| `POST /v1/relay/requests` | merchant | the request body is a `SignedPaymentRequest` signed by its `merchant` key |
+| `GET /v1/relay/requests/:id` | merchant | the id (unguessable, 128-bit) |
+| `GET /v1/relay/devices/:hash/requests` | owner's phone | `X-Noir-Owner`, `X-Noir-Timestamp`, `X-Noir-Signature` over `noir-relay:poll\n<hash>\n<ts>` |
+| `POST /v1/relay/requests/:id/result` | owner's phone | the same headers over `noir-relay:result\n<id>\n<ts>`; body `{ "status": "paid", "txHash" }` or `{ "status": "declined", "reason" }` |
+
+`X-Noir-Owner` must be the card's owner or its agent, read from
+`device_registry` and `agent_registry` on-chain (cached for 5 minutes), and the
+timestamp must be within 60 seconds. `relayAuthHeaders(secret, action, subject)`
+in the SDK builds the headers. The relay checks the merchant's signature,
+network, expiry and nonce, but the owner's phone checks them all again: it
+never trusts the relay. A `paid` result is a transaction hash the merchant can
+look up on-chain; the relay can't fake a payment.
+
+Limits: 20 open requests per card, 240 relay calls per minute per IP.
+
 ## Errors
 
 ```json
@@ -127,6 +155,6 @@ to a shared store.
 ## Develop
 
 ```bash
-npm test        # 18 tests: auth, scopes, rate limits, validation, webhooks
+npm test        # 24 tests: auth, scopes, rate limits, validation, webhooks, relay
 npm run typecheck
 ```

@@ -4,6 +4,7 @@ import {
   modelFromCapacity,
   parseGetVersion,
   tagProfile,
+  tagSummary,
   TAG_PROFILES,
 } from '@/lib/nfcHardware'
 
@@ -71,12 +72,21 @@ describe('detectTagModel', () => {
 })
 
 describe('tag profiles', () => {
-  it('marks NTAG213 as supported and the other tags as planned for later Sprint 2 weeks', () => {
+  it('supports NTAG213, NTAG215 and NTAG216 (Week 2); NTAG424 DNA is Week 3', () => {
     expect(tagProfile('NTAG213').status).toBe('supported')
-    expect(tagProfile('NTAG215').status).toBe('planned')
-    expect(tagProfile('NTAG216').status).toBe('planned')
+    expect(tagProfile('NTAG215').status).toBe('supported')
+    expect(tagProfile('NTAG216').status).toBe('supported')
     expect(tagProfile('NTAG424_DNA').status).toBe('planned')
     expect(tagProfile('unknown').status).toBe('unsupported')
+  })
+
+  it('summarises each tag for the card screens', () => {
+    expect(tagSummary('NTAG213')).toBe('NTAG213 · ID only')
+    expect(tagSummary('NTAG215')).toBe('NTAG215 · ID only')
+    expect(tagSummary('NTAG216')).toBe('NTAG216 · ID only')
+    expect(tagSummary('NTAG424_DNA')).toBe('NTAG424 DNA · signed taps')
+    expect(tagSummary('unknown')).toBe('NFC tag (model not detected)')
+    expect(tagSummary(undefined)).toBe('Not recorded')
   })
 
   it('only NTAG424 DNA has authenticated taps', () => {

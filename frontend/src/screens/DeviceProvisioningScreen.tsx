@@ -34,6 +34,7 @@ import { logger } from '@/lib/logger'
 import * as ClipboardX from 'expo-clipboard'
 import { ErrorState, NetworkTag } from '@/components/ui/ErrorState'
 import { KeyValueRow, TextAction } from '@/components/ui/List'
+import { tagSummary, type TagModel } from '@/lib/nfcHardware'
 import { TapGlyph } from '@/components/brand/BrandGlyph'
 
 type Step =
@@ -126,6 +127,7 @@ export function DeviceProvisioningScreen() {
   const [displayLabel, setDisplayLabel] = useState('')
   const [agentPubKey, setAgentPubKey] = useState('')
   const [tagUid, setTagUid] = useState('')
+  const [tagModel, setTagModel] = useState<TagModel | undefined>(undefined)
   const [statusMessage, setStatusMessage] = useState('')
   const [registerError, setRegisterError] = useState('')
   const [balanceXlm, setBalanceXlm] = useState<string | null>(null)
@@ -202,6 +204,7 @@ export function DeviceProvisioningScreen() {
 
       setDisplayLabel(_displayLabel)
       setTagUid(tag.uid)
+      setTagModel(tag.model)
 
       // Check on-chain ownership BEFORE asking for a signature, so the user
       // never signs a transaction that is guaranteed to fail.
@@ -301,6 +304,7 @@ export function DeviceProvisioningScreen() {
         deviceUidHash: hashHex,
         label: displayLabel,
         agentPublicKey: _agentPubKey,
+        tagModel,
         status: 'active',
         dailySpendLimitCents: 500000,
         accumulatedTodayCents: 0,
@@ -339,6 +343,7 @@ export function DeviceProvisioningScreen() {
     setDisplayLabel('')
     setAgentPubKey('')
     setTagUid('')
+    setTagModel(undefined)
     setStatusMessage('')
     setRegisterError('')
     setTagHash('')
@@ -405,6 +410,7 @@ export function DeviceProvisioningScreen() {
       <View style={styles.center}>
         <Ionicons name="checkmark-circle" size={56} color={Colors.success} />
         <Text style={styles.title}>Card read</Text>
+        <Text style={styles.body}>{tagSummary(tagModel)}</Text>
       </View>
     )
   } else if (step === 'registering') {

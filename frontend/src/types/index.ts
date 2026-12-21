@@ -38,6 +38,8 @@ export interface Device {
   deviceUidHash: string
   label: string
   agentPublicKey?: string
+  /** Chip detected when the card was linked (lib/nfcHardware.ts); absent on cards linked before Sprint 2. */
+  tagModel?: TagModel
   status: 'active' | 'frozen' | 'lost' | 'deactivated'
   dailySpendLimitCents: number
   accumulatedTodayCents: number

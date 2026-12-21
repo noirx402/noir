@@ -33,6 +33,16 @@ try {
 }
 
 /**
+ * Tests only: swap in a fake react-native-nfc-manager. The module is loaded
+ * with require(), which test mocks can't intercept.
+ */
+export function setNfcModuleForTests(mod: { default?: any; NfcTech?: any; Ndef?: any } | null): void {
+  NfcManager = mod ? (mod.default ?? mod) : null
+  NfcTech = mod?.NfcTech ?? null
+  Ndef = mod?.Ndef ?? null
+}
+
+/**
  * Wait for `requestTechnology` with a hard deadline. Cancelling the native
  * request is not enough: when CoreNFC can't start a session at all (iOS
  * Simulator, iPads, iPhones without NFC) the native callback never fires, so

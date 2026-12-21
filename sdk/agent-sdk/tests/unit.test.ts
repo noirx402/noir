@@ -356,13 +356,18 @@ describe('payment requests (issues #C, #E, #F, #G)', () => {
 
   const policy: NoirAgentPolicy = { agent, asset, maxAmount: 50_000_000n, expiresAt: null, periodSecs: 86_400, periodCap: 100_000_000n }
   const decide = (over: Partial<Parameters<typeof decidePaymentRequest>[0]> = {}) => decidePaymentRequest({
-    request: make(), agent, policy, periodRemaining: 100_000_000n, escrowBalance: 200_000_000n, autoApproveCap: 20_000_000n, ...over,
+    request: make(), agent, policy, periodRemaining: 100_000_000n, escrowBalance: 200_000_000n, autoApproveCap: 20_000_000n, freshTap: true, ...over,
   })
 
   it('auto-approves at or under the card setting, asks above it', () => {
     expect(decide()).toEqual({ action: 'auto' })
     expect(decide({ autoApproveCap: 15_000_000n })).toEqual({ action: 'auto' })
     expect(decide({ autoApproveCap: 0n })).toEqual({ action: 'confirm' })
+  })
+
+  it('never auto-approves without a fresh NTAG 424 tap proof (a card ID alone proves nothing)', () => {
+    expect(decide({ freshTap: false })).toEqual({ action: 'confirm' })
+    expect(decide({ freshTap: undefined })).toEqual({ action: 'confirm' })
   })
 
   it('refuses what the contract would refuse', () => {

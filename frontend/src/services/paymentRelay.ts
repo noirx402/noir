@@ -185,11 +185,17 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
     deps.getPolicy(card), deps.getDailyRemaining(card), deps.getEscrow(card), deps.getAutoApprove(card.deviceHash),
   ])
   const decision: PaymentDecision = decidePaymentRequest({
-    request: signed.request, agent: card.agentPublicKey, policy, periodRemaining, escrowBalance, autoApproveCap, now: new Date(now),
+    request: signed.request, agent: card.agentPublicKey, policy, periodRemaining, escrowBalance, autoApproveCap,
+    freshTap: !!sun, // reached only if the proof verified (checked above)
+    now: new Date(now),
   })
   if (decision.action === 'refuse') return decline(REFUSAL_TEXT[decision.reason] ?? 'Refused')
 
-  if (decision.action === 'confirm') {
+  // A plain NTAG213 card sends the same ID on every tap, so its ID alone
+  // proves nothing: someone who read it once could ask again and again.
+  // Without a verified NTAG 424 tap proof, the owner approves every payment;
+  // auto-approve only applies to taps that proved they are fresh.
+  if (decision.action === 'confirm' || !sun) {
     const answer = await deps.confirm(card, signed)
     if (answer === null) return { outcome: 'waiting' }
     if (!answer) {

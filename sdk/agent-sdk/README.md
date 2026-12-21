@@ -255,6 +255,7 @@ const d = decidePaymentRequest({
   periodRemaining: (await noir.getPeriodRemaining(deviceHash, agentPub)).remaining,
   escrowBalance: await noir.getEscrowBalance(deviceHash),
   autoApproveCap: 50_000_000n, // 5 XLM pays without asking; 0n = always ask
+  freshTap: sunVerified,       // only a fresh NTAG 424 proof may skip the owner
 })
 // { action: 'auto' } | { action: 'confirm' } | { action: 'refuse', reason }
 ```

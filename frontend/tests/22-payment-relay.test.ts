@@ -51,14 +51,18 @@ function deps(over: Partial<OwnerDeps> = {}) {
 }
 
 describe('owner phone: handling a relayed tap', () => {
-  it('pays a small tap without asking, to the merchant who signed it', async () => {
-    const confirm = vi.fn()
+  it('never auto-pays on a card ID alone: a card without tap proofs asks the owner every time', async () => {
+    const confirm = vi.fn(async () => true)
     const { d, paid, reports } = deps({ confirm })
     const r = await handleOwnerRequest('id1', request(3), card, d)
+    expect(confirm).toHaveBeenCalledOnce()
     expect(r).toEqual({ outcome: 'paid', txHash: 'f'.repeat(64) })
-    expect(confirm).not.toHaveBeenCalled()
     expect(paid).toEqual([{ merchant: merchant.publicKey(), amount: 30_000_000n }])
     expect(reports).toEqual([{ status: 'paid', txHash: 'f'.repeat(64) }])
+    // No answer within the expiry means no payment.
+    const silent = deps({ confirm: async () => null })
+    expect(await handleOwnerRequest('id2', request(3), card, silent.d)).toEqual({ outcome: 'waiting' })
+    expect(silent.paid).toHaveLength(0)
   })
 
   it('asks above the auto-approve amount and respects the answer', async () => {
@@ -107,9 +111,12 @@ describe('owner phone: handling a relayed tap', () => {
     const sun: CardSunConfig = { metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16), uid: '04DE5F1EACC040', lastCounter: 60 }
     const proof = { picc: 'ef963ff7828658a599f3041510671e88', cmac: '94eed9ee65337086' }
     let stored = sun
-    const ok = deps({ getSun: async () => stored, setSun: async (_h, c) => { stored = c } })
+    const askOwner = vi.fn(async () => true)
+    const ok = deps({ getSun: async () => stored, setSun: async (_h, c) => { stored = c }, confirm: askOwner })
     expect((await handleOwnerRequest('id', request(3, { sun: proof }), card, ok.d)).outcome).toBe('paid')
     expect(stored.lastCounter).toBe(61)
+    // A fresh proof under the auto-approve amount pays without asking.
+    expect(askOwner).not.toHaveBeenCalled()
     // The same proof again (a copied tap) is refused.
     const replay = await handleOwnerRequest('id', request(3, { sun: proof }), card, ok.d)
     expect(replay).toEqual({ outcome: 'declined', reason: 'Copied or replayed tap' })

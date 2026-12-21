@@ -151,6 +151,11 @@ export type PaymentDecision =
  * asked to approve a payment that can't go through. Within the policy:
  * at or under the card's auto-approve amount it pays without asking,
  * above it the owner confirms.
+ *
+ * Auto-approve needs `freshTap: true`: the tap's NTAG 424 SUN proof was
+ * verified (verifySun) and its counter moved forward. A plain card sends the
+ * same ID on every tap, so a request that only names the card could come
+ * from anyone who read it once; without a fresh proof the owner is asked.
  */
 export function decidePaymentRequest(p: {
   request: NoirPaymentRequest
@@ -162,6 +167,8 @@ export function decidePaymentRequest(p: {
   escrowBalance: bigint
   /** Owner's setting per card; `0n` = always ask. */
   autoApproveCap: bigint
+  /** The tap carried an NTAG 424 SUN proof that verified as new. Default false. */
+  freshTap?: boolean
   now?: Date
 }): PaymentDecision {
   const amount = BigInt(p.request.amount)
@@ -175,7 +182,7 @@ export function decidePaymentRequest(p: {
   if (pol.expiresAt && now > pol.expiresAt) return { action: 'refuse', reason: 'expired' }
   if (p.periodRemaining !== null && amount > p.periodRemaining) return { action: 'refuse', reason: 'over_period_cap' }
   if (amount > p.escrowBalance) return { action: 'refuse', reason: 'insufficient_escrow' }
-  return amount <= p.autoApproveCap ? { action: 'auto' } : { action: 'confirm' }
+  return p.freshTap === true && amount <= p.autoApproveCap ? { action: 'auto' } : { action: 'confirm' }
 }
 
 /**

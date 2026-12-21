@@ -215,3 +215,42 @@ describe('QR payment request matching', () => {
     expect(matchIncoming([pay('9', { from: me })], me, 1)).toBeNull()
   })
 })
+
+describe('password throttling', async () => {
+  const { afterFailure, lockoutMs, waitMessage, FREE_TRIES } = await import('../src/shared/guard')
+  it('allows a few free tries, then doubles the wait up to an hour', () => {
+    expect(lockoutMs(FREE_TRIES - 1)).toBe(0)
+    expect(lockoutMs(FREE_TRIES)).toBe(30_000)
+    expect(lockoutMs(FREE_TRIES + 1)).toBe(60_000)
+    expect(lockoutMs(FREE_TRIES + 20)).toBe(3_600_000)
+  })
+  it('counts failures and blocks until the wait is over', () => {
+    let a = undefined as ReturnType<typeof afterFailure> | undefined
+    for (let i = 0; i < FREE_TRIES - 1; i++) a = afterFailure(a, 1000)
+    expect(waitMessage(a, 1000)).toBeNull()
+    a = afterFailure(a, 1000)
+    expect(waitMessage(a, 1000)).toBe('Too many wrong passwords. Try again in 30 seconds.')
+    expect(waitMessage(a, 1000 + 30_000)).toBeNull()
+  })
+})
+
+describe('describing transactions', () => {
+  const me = Keypair.random().publicKey()
+  const to = Keypair.random().publicKey()
+  const usdc = new Asset('USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')
+  const build = (op: xdr.Operation, opts: { fee?: string; timeout?: number } = {}) =>
+    new TransactionBuilder(new Account(me, '1'), { fee: opts.fee ?? '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(op).setTimeout(opts.timeout ?? 120).build().toXDR()
+
+  it('spells out a path payment (XLM paying an exact USDC amount)', () => {
+    const d = describeTransaction(build(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '101', destination: to, destAsset: usdc, destAmount: '10', path: [] })), Networks.TESTNET, me)
+    expect(d.rows.find((r) => r.label === 'Swap and pay')?.value).toBe(`Up to 101 XLM → exactly 10 USDC to ${to}`)
+    expect(d.rows.find((r) => r.label === 'Expires')?.value).toMatch(/minutes/)
+    expect(d.warnings).toEqual([])
+  })
+  it('warns about a huge fee and a transaction that never expires', () => {
+    const d = describeTransaction(build(Operation.payment({ destination: to, asset: Asset.native(), amount: '1' }), { fee: '50000000', timeout: 0 }), Networks.TESTNET, me)
+    expect(d.warnings.some((w) => w.includes('5 XLM'))).toBe(true)
+    expect(d.warnings.some((w) => w.includes('never expires'))).toBe(true)
+  })
+})

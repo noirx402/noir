@@ -9,6 +9,7 @@ import { validateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
 import { AGENT_SCAN, deriveAgent, deriveFromSeed, seedOf } from './shared/hd'
 import { open, seal, type SealedVault } from './shared/vault'
+import { afterFailure, NO_ATTEMPTS, waitMessage, type Attempts } from './shared/guard'
 import { NETWORKS, type NetworkId } from './shared/networks'
 import { signAuthEntry, signMessage, signTransaction, SigningError } from './shared/signing'
 import { Noir } from './shared/noir'
@@ -32,9 +33,11 @@ interface Stored {
   notify?: boolean
   /** Newest Horizon payment id already notified about, per address+network. */
   notifyCursor?: Record<string, string>
+  /** Consecutive wrong passwords and how long to wait (shared/guard.ts). */
+  pwAttempts?: Attempts
 }
 
-const KEYS: (keyof Stored)[] = ['vault', 'address', 'network', 'origins', 'cardLabels', 'retiredAgents', 'autoLockMin', 'notify', 'notifyCursor']
+const KEYS: (keyof Stored)[] = ['vault', 'address', 'network', 'origins', 'cardLabels', 'retiredAgents', 'autoLockMin', 'notify', 'notifyCursor', 'pwAttempts']
 const local = {
   get: async (): Promise<Stored> => (await chrome.storage.local.get(KEYS)) as Stored,
   set: (v: Partial<Stored>) => chrome.storage.local.set(v),
@@ -63,13 +66,27 @@ async function openSession(mnemonic: string): Promise<Keypair> {
   return kp
 }
 
-async function unlock(password: string): Promise<boolean> {
-  const { vault } = await local.get()
-  if (!vault) return false
+/**
+ * The recovery phrase for this password, or an error. Every password check
+ * goes through here so wrong guesses are counted and throttled in one place.
+ */
+async function openVault(password: string): Promise<string> {
+  const { vault, pwAttempts } = await local.get()
+  if (!vault) throw new Error('Set up Noir first.')
+  const wait = waitMessage(pwAttempts, Date.now())
+  if (wait) throw new Error(wait)
   const mnemonic = await open(vault, password)
-  if (!mnemonic) return false
-  await openSession(mnemonic)
-  return true
+  if (!mnemonic) {
+    const next = afterFailure(pwAttempts, Date.now())
+    await local.set({ pwAttempts: next })
+    throw new Error(waitMessage(next, Date.now()) ?? 'Wrong password.')
+  }
+  if (pwAttempts?.failures) await local.set({ pwAttempts: NO_ATTEMPTS })
+  return mnemonic
+}
+
+async function unlock(password: string): Promise<void> {
+  await openSession(await openVault(password))
 }
 
 const lock = () => chrome.storage.session.remove(['secret', 'seed', 'lastActive'])
@@ -141,6 +158,12 @@ chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'incoming') void check
 const pending = new Map<string, { approval: PendingApproval; resolve: (ok: boolean) => void; windowId?: number }>()
 
 async function askUser(kind: ApprovalKind, origin: string, payload?: string): Promise<boolean> {
+  // One open request per site: a page can't bury the user in approval windows.
+  for (const p of pending.values()) {
+    if (p.approval.origin !== origin) continue
+    if (p.windowId !== undefined) chrome.windows.update(p.windowId, { focused: true }).catch(() => {})
+    throw new Fail(ERR.internal('Noir is already waiting for your answer to another request from this site.'))
+  }
   const approval: PendingApproval = {
     id: crypto.randomUUID(), kind, origin, payload,
     networkPassphrase: (await networkInfo()).passphrase, createdAt: Date.now(),
@@ -440,7 +463,7 @@ async function handleUi(msg: UiMessage): Promise<unknown> {
       return { address: kp.publicKey() }
     }
     case 'unlock':
-      if (!(await unlock(msg.password))) throw new Error('Wrong password.')
+      await unlock(msg.password)
       return { ok: true }
     case 'lock':
       await lock()
@@ -454,29 +477,21 @@ async function handleUi(msg: UiMessage): Promise<unknown> {
       await local.set({ origins })
       return { ok: true }
     }
-    case 'revealMnemonic': {
-      const { vault } = await local.get()
-      const mnemonic = vault && (await open(vault, msg.password))
-      if (!mnemonic) throw new Error('Wrong password.')
-      return { mnemonic }
-    }
+    case 'revealMnemonic':
+      return { mnemonic: await openVault(msg.password) }
     case 'reset':
       await lock()
       await chrome.storage.session.remove('job')
       await chrome.storage.local.clear()
       return { ok: true }
     case 'changePassword': {
-      const { vault } = await local.get()
-      const mnemonic = vault && (await open(vault, msg.password))
-      if (!mnemonic) throw new Error('Wrong password.')
       if (msg.next.length < 8) throw new Error('Use at least 8 characters.')
+      const mnemonic = await openVault(msg.password)
       await local.set({ vault: await seal(mnemonic, msg.next) })
       return { ok: true }
     }
     case 'exportSecret': {
-      const { vault } = await local.get()
-      const mnemonic = vault && (await open(vault, msg.password))
-      if (!mnemonic) throw new Error('Wrong password.')
+      const mnemonic = await openVault(msg.password)
       return { secret: (await deriveFromSeed(await seedOf(mnemonic), [44, 148, 0])).secret() }
     }
     case 'setNotify':

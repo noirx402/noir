@@ -12,6 +12,19 @@ const short = (s: string) => (s.length > 14 ? `${s.slice(0, 6)}…${s.slice(-6)}
 /** '12.5000000' → '12.5' */
 const amt = (s: string) => (s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s)
 const stroopsToXlm = (s: string | number) => (Number(s) / 1e7).toLocaleString(undefined, { maximumFractionDigits: 7 })
+const code = (a: { isNative(): boolean; getCode(): string }) => (a.isNative() ? 'XLM' : a.getCode())
+/** A fee above this (in stroops) is far more than any normal transaction needs. */
+export const HIGH_FEE_STROOPS = 10_000_000 // 1 XLM
+
+/** "in 5 minutes", "on 21 Dec 2026, 10:00" or a warning-worthy null for no expiry. */
+function expiry(maxTime: string | undefined, now: number): string | null {
+  const t = Number(maxTime ?? 0) * 1000
+  if (!t) return null
+  const mins = Math.round((t - now) / 60_000)
+  if (mins < 0) return 'Already expired'
+  if (mins < 60) return mins <= 1 ? 'Within a minute' : `In ${mins} minutes`
+  return new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
 
 function nativeArg(v: xdr.ScVal): string {
   try {
@@ -37,7 +50,7 @@ function describeInvocation(fn: xdr.SorobanAuthorizedFunction | xdr.HostFunction
   return [{ label: 'Action', value: name.replace(/^.*Type/, '') }]
 }
 
-export function describeTransaction(txXdr: string, passphrase: string, myAddress: string): Described {
+export function describeTransaction(txXdr: string, passphrase: string, myAddress: string, now = Date.now()): Described {
   let tx: Transaction | FeeBumpTransaction
   try {
     tx = TransactionBuilder.fromXDR(txXdr, passphrase)
@@ -51,6 +64,10 @@ export function describeTransaction(txXdr: string, passphrase: string, myAddress
     { label: 'Max fee', value: `${stroopsToXlm(tx.fee)} XLM` },
   ]
   if (inner.source !== myAddress) warnings.push(`The transaction's source account (${short(inner.source)}) is not your wallet.`)
+  if (Number(tx.fee) > HIGH_FEE_STROOPS) warnings.push(`The fee can be up to ${stroopsToXlm(tx.fee)} XLM, far more than a normal transaction needs.`)
+  const expires = expiry(inner.timeBounds?.maxTime, now)
+  if (expires) rows.push({ label: 'Expires', value: expires })
+  else warnings.push('This transaction never expires: it stays valid if someone holds on to it and submits it later.')
   if (inner.memo && inner.memo.type !== 'none') rows.push({ label: 'Memo', value: String(inner.memo.value) })
 
   inner.operations.forEach((op, i) => {
@@ -58,7 +75,20 @@ export function describeTransaction(txXdr: string, passphrase: string, myAddress
     const source = op.source && op.source !== inner.source ? ` (from ${short(op.source)})` : ''
     switch (op.type) {
       case 'payment':
-        rows.push({ label: `Payment${n}${source}`, value: `${amt(op.amount)} ${op.asset.isNative() ? 'XLM' : op.asset.getCode()} → ${op.destination}` })
+        rows.push({ label: `Payment${n}${source}`, value: `${amt(op.amount)} ${code(op.asset)} → ${op.destination}` })
+        break
+      case 'pathPaymentStrictReceive':
+        rows.push({ label: `Swap and pay${n}${source}`, value: `Up to ${amt(op.sendMax)} ${code(op.sendAsset)} → exactly ${amt(op.destAmount)} ${code(op.destAsset)} to ${op.destination}` })
+        break
+      case 'pathPaymentStrictSend':
+        rows.push({ label: `Swap and pay${n}${source}`, value: `${amt(op.sendAmount)} ${code(op.sendAsset)} → at least ${amt(op.destMin)} ${code(op.destAsset)} to ${op.destination}` })
+        break
+      case 'manageSellOffer':
+      case 'createPassiveSellOffer':
+        rows.push({ label: `Sell offer${n}`, value: `${amt(op.amount)} ${code(op.selling)} for ${code(op.buying)} at ${op.price}` })
+        break
+      case 'manageBuyOffer':
+        rows.push({ label: `Buy offer${n}`, value: `${amt(op.buyAmount)} ${code(op.buying)} with ${code(op.selling)} at ${op.price}` })
         break
       case 'createAccount':
         rows.push({ label: `Create account${n}`, value: `${amt(op.startingBalance)} XLM → ${op.destination}` })

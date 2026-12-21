@@ -12,11 +12,16 @@ provider at `window.noir.stellar`. It ships with a
   derivation (`m/44'/148'/0'`) gives the same address.
 - **Encrypted at rest.** The phrase is sealed with AES-256-GCM under a
   PBKDF2-SHA256 (600k) key from your password. The unlocked key lives only in
-  `chrome.storage.session` and auto-locks after 15 minutes.
+  `chrome.storage.session` and auto-locks after 15 minutes. After five wrong
+  passwords (unlock, reveal phrase, export key or change password) each
+  further try waits longer, doubling from 30 seconds up to an hour.
 - **Every request is approved.** Connecting and each signature open a Noir
   window that shows the site, the network and what is being signed
-  (payments, contract calls with arguments, auth entries, messages) with
-  warnings for risky operations.
+  (payments, swaps and path payments, offers, contract calls with arguments,
+  auth entries, messages) and when the transaction expires, with warnings for
+  risky operations, a fee above 1 XLM, or a transaction that never expires.
+  A site can have only one request waiting at a time, so a page can't flood
+  you with approval windows.
 - **Network-safe.** Requests for another network are refused; auth entries
   for another network are refused before signing.
 - **Everything the app does with money.** Send XLM (with memo, reserve check,
@@ -95,7 +100,8 @@ With the Stellar Wallets Kit, use `NoirModule` (see `kit-module/README.md`).
 ## Tests
 
 ```bash
-npm test               # unit: SEP-5 + agent vectors, vault, signing, UIDs, SEP-7, activity
+npm test               # unit: SEP-5 + agent vectors, vault, password throttling, signing,
+                       # transaction descriptions, UIDs, SEP-7, activity
 npm run test:testnet   # live Testnet: link → fund → withdraw → top up → policy → pay → unlink,
                        # and tap to pay: charge (authorize → claim), pay a merchant by card, merchant claims
 npm run test:e2e       # builds, loads dist/ in Chromium and drives onboarding, connect, every
@@ -116,7 +122,7 @@ npm run typecheck
 | `src/popup/qrscan.ts` | QR scanning: camera (in a Noir window), current tab, image |
 | `src/shared/noir.ts` | Card, agent, escrow and payment logic the service worker runs |
 | `src/approve/` | Approval window |
-| `src/shared/` | SEP-5 derivation, vault crypto, signing, transaction descriptions |
+| `src/shared/` | SEP-5 derivation, vault crypto, password throttling (`guard.ts`), signing, transaction descriptions |
 | `kit-module/` | Stellar Wallets Kit module, its Deno test and a ready-to-apply patch |
 
 Not in this version: multiple wallets, charging someone else's card (its

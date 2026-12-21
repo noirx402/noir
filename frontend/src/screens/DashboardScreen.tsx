@@ -250,6 +250,7 @@ export function DashboardScreen() {
         <View style={styles.actions}>
           <Action label="Send" primary onPress={() => router.push('/send')}><Ionicons name="arrow-up" size={22} color={Colors.onGold} /></Action>
           <Action label="Receive" onPress={() => router.push('/receive')}><Ionicons name="arrow-down" size={22} color={Colors.white} /></Action>
+          <Action label="Swap" onPress={() => router.push('/swap')}><Ionicons name="swap-horizontal" size={22} color={Colors.white} /></Action>
           <Action label="Tap" onPress={() => router.push('/tap')}><TapGlyph size={22} color={Colors.white} /></Action>
           <Action label="Top up" onPress={() => router.push(devices.length === 1 ? `/agent-fund/${devices[0].id}` : devices[0] ? '/(tabs)/pos' : '/link-device')}><Ionicons name="add" size={24} color={Colors.white} /></Action>
         </View>

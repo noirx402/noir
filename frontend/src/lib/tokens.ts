@@ -43,3 +43,18 @@ export async function removeToken(a: AssetRef): Promise<string> {
   await refreshBalances(pub).catch(() => {})
   return r.hash
 }
+
+/**
+ * Swap on the Stellar DEX, signed on this phone. `to` gets its trustline in
+ * the same transaction if the wallet doesn't hold it yet.
+ */
+export async function swapTokens(p: {
+  from: import('@/domain/swap').SwapAsset; to: import('@/domain/swap').SwapAsset
+  sendAmount: string; minReceive: string; path: import('@/domain/swap').SwapAsset[]
+}): Promise<string> {
+  const { secret, pub } = await walletSecret()
+  const r = await stellarService.submitSwap({ sourceSecret: secret, ...p })
+  if ('error' in r) throw new Error(r.error)
+  await refreshBalances(pub).catch(() => {})
+  return r.hash
+}

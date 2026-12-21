@@ -96,8 +96,9 @@ describe.skipIf(!live)('Testnet card lifecycle', () => {
     expect(await noir.tapCheck(deviceHash, agent, 1)).toMatch(/escrow only holds 0/)
     log('fund escrow', await noir.fundEscrow(wallet, deviceHash, 10))
     expect(await noir.tapCheck(deviceHash, agent, 1)).toMatch(/agent account isn’t open/)
-    log('top up agent', await noir.topUpAgent(wallet, agent, 2))
-    // 1 XLM above the reserve doesn't cover a first tap's Soroban fee: say so before signing.
+    // Open the agent with only its 1 XLM minimum balance: nothing is left for
+    // the tap's network fee, whatever Testnet fees are, so say so before signing.
+    log('top up agent', await noir.topUpAgent(wallet, agent, 1))
     expect(await noir.tapCheck(deviceHash, agent, 3)).toMatch(/agent needs about [\d.]+ XLM .* Top up the agent/)
     log('top up agent again', await noir.topUpAgent(wallet, agent, AGENT_TOPUP_XLM))
     expect(await noir.tapCheck(deviceHash, agent, 6)).toMatch(/limit of 5 XLM/)

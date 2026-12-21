@@ -9,7 +9,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { useAppStore } from '@/store/useAppStore'
 import { Keypair } from '@stellar/stellar-sdk/axios'
-import { x402, buildAgentPolicy } from '@/domain/x402'
+import { x402, buildAgentPolicy, tokenLabel } from '@/domain/x402'
 import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/services/paymentRelay'
 import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
@@ -53,6 +53,8 @@ export function AgentDetailScreen() {
     visible: false, type: 'success', title: '',
   })
   const [escrowBalance, setEscrowBalance] = useState<bigint | null>(null)
+  /** The card's token (escrow and limits are in it): USDC for new cards. */
+  const [unit, setUnit] = useState('XLM')
   const [policy, setPolicy] = useState<OnChainAgentPolicy | null>(null)
   const [dailyLeft, setDailyLeft] = useState<{ remaining: bigint | null; resetsAt: Date | null } | null>(null)
   const [autoApprove, setAutoApproveState] = useState<bigint | null>(null)
@@ -94,10 +96,12 @@ export function AgentDetailScreen() {
     // wallet: a fresh agent account may not exist on-chain yet.
     const walletPub = user?.stellarPublicKey
     if (walletPub) {
-      const [bal, pol] = await Promise.allSettled([
+      const [bal, pol, tok] = await Promise.allSettled([
         x402.getEscrowBalance(device.deviceUidHash, walletPub),
         x402.getAgentPolicy(device.deviceUidHash, walletPub),
+        x402.cardToken(device.deviceUidHash, walletPub),
       ])
+      if (tok.status === 'fulfilled') setUnit(tokenLabel(tok.value))
       if (bal.status === 'fulfilled') setEscrowBalance(bal.value)
       else logger.warn('escrow balance read failed:', bal.reason?.message)
       if (pol.status === 'fulfilled') setPolicy(pol.value)
@@ -235,7 +239,7 @@ export function AgentDetailScreen() {
           title: 'Card revoked',
           message: 'The tap balance was returned to your main wallet.',
           tone: 'success',
-          details: [{ label: 'Returned', value: `${formatStroops(unlinked.sweptStroops)} XLM`, emphasis: true }],
+          details: [{ label: 'Returned', value: `${formatStroops(unlinked.sweptStroops)} ${unit}`, emphasis: true }],
         })
       }
       router.replace('/(tabs)/pos')
@@ -296,8 +300,8 @@ export function AgentDetailScreen() {
       message: 'Signs on Stellar. Taps are refused for the few seconds the limits are being replaced.',
       icon: 'shield-checkmark-outline',
       details: [
-        { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(next.maxAmountStroops)} XLM` },
-        { label: 'Daily limit', value: next.dailyCapStroops ? `${xlmOf(next.dailyCapStroops)} XLM` : 'None', emphasis: true },
+        { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(next.maxAmountStroops)} ${unit}` },
+        { label: 'Daily limit', value: next.dailyCapStroops ? `${xlmOf(next.dailyCapStroops)} ${unit}` : 'None', emphasis: true },
       ],
       confirmLabel: frozen ? 'Unfreeze' : 'Save limits',
     })
@@ -335,7 +339,7 @@ export function AgentDetailScreen() {
       openReceipt(router, {
         title: 'Tap balance withdrawal',
         amountCents: Number(amountStroops / 100_000n),
-        assetCode: 'XLM',
+        assetCode: unit,
         direction: 'in',
         status: 'confirmed',
         createdAt: new Date().toISOString(),
@@ -360,7 +364,7 @@ export function AgentDetailScreen() {
       details: [
         { label: 'From', value: `${device.label} · tap balance` },
         { label: 'To', value: 'Main wallet' },
-        { label: 'Amount', value: `${formatStroops(amount)} XLM`, emphasis: true },
+        { label: 'Amount', value: `${formatStroops(amount)} ${unit}`, emphasis: true },
       ],
       confirmLabel: 'Withdraw',
     }).then((ok) => { if (ok) runWithdraw(amount) })
@@ -385,11 +389,11 @@ export function AgentDetailScreen() {
   const balanceXlm = totalCents == null ? '—' : formatAmount(totalCents)
   const limitText = policy === null ? '—'
     : policy.maxAmountStroops === 0n ? 'No limit'
-    : `${formatAmount(Number(policy.maxAmountStroops / 100_000n))} XLM per payment`
+    : `${formatAmount(Number(policy.maxAmountStroops / 100_000n))} ${unit} per payment`
   const xlmOf = (v: bigint) => formatAmount(Number(v / 100_000n))
-  const dailyText = policy === null ? '—' : policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} XLM a day`
+  const dailyText = policy === null ? '—' : policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} ${unit} a day`
   const leftText = !dailyLeft || dailyLeft.remaining === null ? null
-    : `${xlmOf(dailyLeft.remaining)} XLM · resets ${dailyLeft.resetsAt?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? ''}`
+    : `${xlmOf(dailyLeft.remaining)} ${unit} · resets ${dailyLeft.resetsAt?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? ''}`
   const statusText = chainStatus === null ? 'Checking Stellar…'
     : authorized ? 'Authorized on-chain'
     : chainStatus === 'expired' ? 'Authorization expired'
@@ -437,7 +441,7 @@ export function AgentDetailScreen() {
           </View>
           <View style={styles.amountRow}>
             <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>{balanceXlm}</Text>
-            <Text style={styles.asset}>XLM</Text>
+            <Text style={styles.asset}>{unit}</Text>
           </View>
           <Text style={styles.heroSub}>Card balance</Text>
           {chainStatus === 'missing' && !registering && (
@@ -472,7 +476,7 @@ export function AgentDetailScreen() {
         <KeyValueRow label="Daily limit" value={dailyText} />
         {leftText && <KeyValueRow label="Left today" value={leftText} />}
         {relayConfigured() && (
-          <KeyValueRow label="Auto-approve" value={autoApprove === null ? '—' : autoApprove === 0n ? 'Always ask' : `Up to ${xlmOf(autoApprove)} XLM`} />
+          <KeyValueRow label="Auto-approve" value={autoApprove === null ? '—' : autoApprove === 0n ? 'Always ask' : `Up to ${xlmOf(autoApprove)} ${unit}`} />
         )}
         <KeyValueRow label="Works until" value={policy && policy.expiresAt !== 0n ? describeExpiry(policy.expiresAt) : 'You revoke it'} last />
         {relayConfigured() && (
@@ -488,7 +492,7 @@ export function AgentDetailScreen() {
             />
             {relayConfigured() && (
               <>
-                <Text style={styles.limitsLabel}>Pay without asking, up to (XLM)</Text>
+                <Text style={styles.limitsLabel}>Pay without asking, up to ({unit})</Text>
                 <Segmented
                   value={autoChoice}
                   onChange={setAutoChoice}
@@ -530,7 +534,7 @@ export function AgentDetailScreen() {
       <ProcessingOverlay
         visible={withdrawing || removing}
         title={removing ? 'Revoking card' : 'Withdrawing tap balance'}
-        subtitle={removing ? 'Revoking the agent and returning all funds to your main wallet.' : 'Returning XLM from escrow to your main wallet.'}
+        subtitle={removing ? 'Revoking the agent and returning all funds to your main wallet.' : `Returning ${unit} from escrow to your main wallet.`}
       />
 
       <Toast

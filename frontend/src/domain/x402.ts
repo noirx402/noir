@@ -6,6 +6,7 @@ import { AppConfig } from '@/constants/config'
 import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { spendableBalance, minimumBalance, toStellarAmount } from '@/lib/stellarAccount'
+import { KNOWN_ASSETS, type AssetRef } from '@/domain/assets'
 
 const SecureStore = {
   getItemAsync: secureGetItem,
@@ -76,6 +77,42 @@ function nativeXlmSac(): string {
   return Asset.native().contractId(passphrase)
 }
 
+function passphraseNow(): string {
+  return stellarService.networkName === 'mainnet'
+    ? 'Public Global Stellar Network ; September 2015'
+    : 'Test SDF Network ; September 2015'
+}
+
+/** The Stellar Asset Contract for XLM or a classic token on the current network. */
+export function tokenContractOf(a: 'native' | AssetRef): string {
+  return a === 'native' ? Asset.native().contractId(passphraseNow()) : new Asset(a.code, a.issuer).contractId(passphraseNow())
+}
+
+/**
+ * New cards hold USDC: QR and tap payments are priced in pesos/dollars, and
+ * a stable balance is what a payment card should hold. XLM stays available.
+ */
+export function defaultCardAsset(): 'native' | AssetRef {
+  const usdc = KNOWN_ASSETS[stellarService.networkName === 'mainnet' ? 'mainnet' : 'testnet'].find((a) => a.code === 'USDC')
+  return usdc ? { code: usdc.code, issuer: usdc.issuer } : 'native'
+}
+
+/** Which classic asset a token contract wraps, among XLM, the verified list and `extra`. Null when unknown. */
+export function assetOfToken(token: string, extra: AssetRef[] = []): 'native' | AssetRef | null {
+  if (token === tokenContractOf('native')) return 'native'
+  const net = stellarService.networkName === 'mainnet' ? 'mainnet' : 'testnet'
+  for (const a of [...KNOWN_ASSETS[net], ...extra]) {
+    if (tokenContractOf(a) === token) return { code: a.code, issuer: a.issuer }
+  }
+  return null
+}
+
+/** "USDC", "XLM", or a short contract id for anything unknown. */
+export function tokenLabel(token: string): string {
+  const a = assetOfToken(token)
+  return a === 'native' ? 'XLM' : a ? a.code : `${token.slice(0, 4)}…${token.slice(-4)}`
+}
+
 function contractIdOf(contract: keyof NoirContracts): string {
   const id = {
     deviceRegistry: AppConfig.stellar.deviceRegistryContract,
@@ -109,6 +146,8 @@ export interface AgentPolicyInput {
   expiresAt: bigint
   /** Most the agent may pay per 24 hours, in stroops. 0n = no daily limit. */
   dailyCapStroops?: bigint
+  /** Token contract the card spends. Default: the card's current token, else USDC (defaultCardAsset). */
+  token?: string
 }
 
 /** The daily window payment_escrow enforces for `dailyCapStroops`. */
@@ -857,7 +896,7 @@ export const x402 = {
         await stellarService.invokeContractAndWait({
           ...sdkCall(pub, {
             kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey,
-            asset: nativeXlmSac(), maxAmount: chosen.maxAmountStroops, expiresAt: expiryDate(chosen.expiresAt), ...periodArgs(chosen),
+            asset: chosen.token ?? tokenContractOf(defaultCardAsset()), maxAmount: chosen.maxAmountStroops, expiresAt: expiryDate(chosen.expiresAt), ...periodArgs(chosen),
           }),
           signerSecret: params.walletSecret,
           sourceAccount: account,
@@ -999,12 +1038,13 @@ export const x402 = {
     walletSecret: string
     deviceHashHex: string
     agentPublicKey: string
+    token?: string
   }): Promise<string> {
     const pub = Keypair.fromSecret(params.walletSecret).publicKey()
     return stellarService.invokeContract({
       ...sdkCall(pub, {
         kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey,
-        asset: nativeXlmSac(), maxAmount: 0n, expiresAt: null,
+        asset: params.token ?? await this.cardToken(params.deviceHashHex, pub), maxAmount: 0n, expiresAt: null,
       }),
       signerSecret: params.walletSecret,
     })
@@ -1031,7 +1071,9 @@ export const x402 = {
   async fundEscrow(params: {
     walletSecret: string
     deviceHashHex: string
+    /** Amount in the card's token (XLM or USDC…), as a decimal number. */
     amountXlm: number
+    token?: string
   }): Promise<string> {
     const contractId = AppConfig.stellar.paymentEscrowContract
     if (!contractId) throw new Error('paymentEscrowContract not configured')
@@ -1050,16 +1092,24 @@ export const x402 = {
 
     // Refuse up front rather than letting the token transfer fail on-chain:
     // the account must keep its base reserve after the deposit.
+    const token = params.token ?? await this.cardToken(params.deviceHashHex, walletPub)
     const bal = await stellarService.getBalance(walletPub)
-    const spendable = spendableBalance(bal.xlm, bal.subentryCount ?? 0)
-    if (params.amountXlm > spendable) {
-      throw new InsufficientFundsError(params.amountXlm, spendable)
+    const asset = assetOfToken(token, bal.tokens ?? [])
+    if (!asset) throw new Error('This card holds a token this wallet doesn’t recognise.')
+    if (asset === 'native') {
+      const spendable = spendableBalance(bal.xlm, bal.subentryCount ?? 0)
+      if (params.amountXlm > spendable) throw new InsufficientFundsError(params.amountXlm, spendable)
+    } else {
+      const held = bal.tokens?.find((t) => t.code === asset.code && t.issuer === asset.issuer)
+      const have = held ? Number(held.balance) - Number(held.sellingLiabilities ?? 0) : 0
+      if (!held) throw new Error(`Add ${asset.code} to your wallet first (or swap some XLM to ${asset.code}).`)
+      if (params.amountXlm > have) throw new Error(`You have ${have} ${asset.code}. Swap or add more first.`)
     }
 
     // Wait for finality: the caller refreshes balance_of right after, and a
     // fire-and-forget submit could still fail after we reported success.
     const hash = await stellarService.invokeContractAndWait({
-      ...sdkCall(walletPub, { kind: 'fundEscrow', deviceHash: params.deviceHashHex, token: nativeXlmSac(), amount: amountStroops }),
+      ...sdkCall(walletPub, { kind: 'fundEscrow', deviceHash: params.deviceHashHex, token, amount: amountStroops }),
       signerSecret: params.walletSecret,
     })
     stellarService.invalidateBalance?.(walletPub)
@@ -1075,14 +1125,16 @@ export const x402 = {
     walletSecret: string
     deviceHashHex: string
     amountStroops: bigint
+    token?: string
   }): Promise<string> {
     const contractId = AppConfig.stellar.paymentEscrowContract
     if (!contractId) throw new Error('paymentEscrowContract not configured')
     if (params.amountStroops <= 0n) throw new Error('Withdrawal amount must be greater than zero')
 
     const walletPub = Keypair.fromSecret(params.walletSecret).publicKey()
+    const token = params.token ?? await this.cardToken(params.deviceHashHex, walletPub)
     const hash = await stellarService.invokeContractAndWait({
-      ...sdkCall(walletPub, { kind: 'defundEscrow', deviceHash: params.deviceHashHex, token: nativeXlmSac(), amount: params.amountStroops }),
+      ...sdkCall(walletPub, { kind: 'defundEscrow', deviceHash: params.deviceHashHex, token, amount: params.amountStroops }),
       signerSecret: params.walletSecret,
     })
     stellarService.invalidateBalance?.(walletPub)
@@ -1148,7 +1200,7 @@ export const x402 = {
         throw new Error('Escrow balance remains but the device is no longer registered')
       }
       await stellarService.invokeContractAndWait({
-        ...sdkCall(pub, { kind: 'sweepOnRevoke', deviceHash, token: nativeXlmSac(), agent: policy?.agent ?? params.agentPublicKey ?? pub }),
+        ...sdkCall(pub, { kind: 'sweepOnRevoke', deviceHash, token: (await this.getEscrowToken(deviceHash, pub)) ?? policy?.asset ?? nativeXlmSac(), agent: policy?.agent ?? params.agentPublicKey ?? pub }),
         signerSecret: params.walletSecret,
         sourceAccount: account,
       })
@@ -1238,7 +1290,10 @@ export const x402 = {
    */
   async setAgentPolicy(params: { walletSecret: string; deviceHashHex: string; agentPublicKey: string; policy: AgentPolicyInput }): Promise<string> {
     const pub = Keypair.fromSecret(params.walletSecret).publicKey()
-    if (await this.getAgentPolicy(params.deviceHashHex, pub)) {
+    const current = await this.getAgentPolicy(params.deviceHashHex, pub)
+    // A policy edit keeps the card's token: the escrow can only hold one.
+    const token = params.policy.token ?? (await this.getEscrowToken(params.deviceHashHex, pub)) ?? current?.asset ?? tokenContractOf(defaultCardAsset())
+    if (current) {
       await stellarService.invokeContractAndWait({
         ...sdkCall(pub, { kind: 'revokeAgent', deviceHash: params.deviceHashHex }),
         signerSecret: params.walletSecret,
@@ -1247,7 +1302,7 @@ export const x402 = {
     await savePolicy(params.deviceHashHex, params.policy)
     const hash = await stellarService.invokeContractAndWait({
       ...sdkCall(pub, {
-        kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey, asset: nativeXlmSac(),
+        kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey, asset: token,
         maxAmount: params.policy.maxAmountStroops, expiresAt: expiryDate(params.policy.expiresAt), ...periodArgs(params.policy),
       }),
       signerSecret: params.walletSecret,
@@ -1288,6 +1343,8 @@ export const x402 = {
    */
   async authorizeFromEscrow(params: {
     agentIndex: number; deviceHashHex: string; merchant: string; amountStroops: bigint
+    /** The token being paid; must be the card's. Default: the card's token. */
+    token?: string
   }): Promise<string> {
     const secret = await SecureStore.getItemAsync(legacySecretKey(params.agentIndex))
     if (!secret) throw new Error('This card’s agent key isn’t on this phone.')
@@ -1300,16 +1357,56 @@ export const x402 = {
     return stellarService.invokeContract({
       ...sdkCall(agentPub, {
         kind: 'authorize', deviceHash: params.deviceHashHex, merchant: params.merchant,
-        asset: nativeXlmSac(), amount: params.amountStroops, nonce,
+        asset: params.token ?? await this.cardToken(params.deviceHashHex, agentPub), amount: params.amountStroops, nonce,
       }),
       signerSecret: secret,
     })
   },
 
-  /** Merchant collects every tap payment waiting in payment_escrow (in XLM). */
-  async claimPayments(walletSecret: string): Promise<string> {
+  /**
+   * Merchant collects tap payments waiting in payment_escrow. The contract
+   * pays out one token per claim, so without `token` this claims XLM and
+   * USDC in turn and skips a token with nothing pending. Returns the hashes.
+   */
+  async claimPayments(walletSecret: string, token?: string): Promise<string> {
     const pub = Keypair.fromSecret(walletSecret).publicKey()
-    return stellarService.invokeContract({ ...sdkCall(pub, { kind: 'claim', token: nativeXlmSac() }), signerSecret: walletSecret })
+    const tokens = token ? [token] : [tokenContractOf('native'), tokenContractOf(defaultCardAsset())].filter((t, i, a) => a.indexOf(t) === i)
+    const hashes: string[] = []
+    let lastError: unknown = null
+    for (const t of tokens) {
+      try {
+        hashes.push(await stellarService.invokeContractAndWait({ ...sdkCall(pub, { kind: 'claim', token: t }), signerSecret: walletSecret }))
+      } catch (e: any) {
+        const msg = String(e?.message ?? e)
+        if (/NothingToClaim/.test(msg) || parseContractError('paymentEscrow', 'claim', msg)?.errorName === 'NothingToClaim') continue
+        lastError = e
+      }
+    }
+    if (!hashes.length) {
+      if (lastError) throw lastError
+      throw new Error('Nothing to collect yet.')
+    }
+    return hashes.join(',')
+  },
+
+  /** The token contract a card's escrow holds, or null before its first deposit. */
+  async getEscrowToken(deviceHashHex: string, source: string): Promise<string | null> {
+    const contractId = AppConfig.stellar.paymentEscrowContract
+    if (!contractId) return null
+    try {
+      const v = scValToNative(await stellarService.readContract({ contractId, method: 'escrow_token', args: [stellarService.deviceHashScVal(deviceHashHex)], source }))
+      return v ? String(v) : null
+    } catch {
+      return null
+    }
+  },
+
+  /** The token a card spends: what its escrow holds, else its policy's, else the default (USDC). */
+  async cardToken(deviceHashHex: string, source: string): Promise<string> {
+    const escrow = await this.getEscrowToken(deviceHashHex, source)
+    if (escrow) return escrow
+    const policy = await this.getAgentPolicy(deviceHashHex, source).catch(() => null)
+    return policy?.asset ?? tokenContractOf(defaultCardAsset())
   },
 
   /** The native XLM token contract the policies are bound to on this network. */

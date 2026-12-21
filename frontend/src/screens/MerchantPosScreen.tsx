@@ -9,7 +9,7 @@ import { Buffer } from 'buffer'
 import { useAppStore } from '@/store/useAppStore'
 import { NFCTag } from '@/types'
 import { nfcService } from '@/services/nfc'
-import { x402 } from '@/domain/x402'
+import { x402, tokenLabel } from '@/domain/x402'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
@@ -105,6 +105,7 @@ export function MerchantPosScreen() {
 
       const linkedDevice = user ? devices.find((d) => d.deviceUidHash === scannedHash) : undefined
       let txHash: string | null = null
+      let chargedUnit = 'XLM'
       // Pending in Activity (wallet and the card) while the payment goes through.
       localId = startLocalTx({
         merchantName: linkedDevice ? `Tap · ${linkedDevice.label}` : 'Tap Pay',
@@ -142,11 +143,15 @@ export function MerchantPosScreen() {
         const keys = await walletService.loadKeys()
         if (!keys?.stellarSecret) throw new Error('Unlock your wallet to take card payments.')
         setAwaitingOwner(true)
+        // Charge in the card's own token (USDC for new cards): its contract
+        // refuses any other.
+        const cardToken = await x402.cardToken(scannedHash, keys.stellarPublic)
+        chargedUnit = tokenLabel(cardToken)
         const { id } = await requestPayment({
           merchantSecret: keys.stellarSecret,
           deviceHash: scannedHash,
           amountStroops: BigInt(Math.round(parseFloat(amount) * 10_000_000)),
-          asset: x402.xlmToken(),
+          asset: cardToken,
           label: user?.displayName || 'Noir merchant',
           sun: scanned.ndefUrl ? parseSunUrl(scanned.ndefUrl) ?? undefined : undefined,
         })
@@ -173,7 +178,7 @@ export function MerchantPosScreen() {
         openReceipt(router, {
           title: 'Tap payment received',
           amountCents,
-          assetCode: 'XLM',
+          assetCode: chargedUnit,
           direction: 'in',
           // Submitted, not yet final — the receipt says so honestly.
           status: 'pending',

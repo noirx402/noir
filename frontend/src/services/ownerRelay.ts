@@ -64,7 +64,7 @@ function deps(id: string): OwnerDeps {
     setSun: setCardSun,
     seen: relayStore.seen,
     markSeen: relayStore.markSeen,
-    pay: (card, merchant, amountStroops) => x402.authorizeFromEscrow({ agentIndex: card.agentIndex, deviceHashHex: card.deviceHash, merchant, amountStroops }),
+    pay: (card, merchant, amountStroops, asset) => x402.authorizeFromEscrow({ agentIndex: card.agentIndex, deviceHashHex: card.deviceHash, merchant, amountStroops, token: asset }),
     confirm: (card, signed) => confirmWithOwner(id, card, signed),
     report: reportResult,
   }

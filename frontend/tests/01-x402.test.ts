@@ -783,7 +783,7 @@ describe('x402 escrow funding (payment_escrow)', () => {
 
     const wallet = Keypair.random()
     vi.spyOn(x402, 'getDeviceOwnership').mockResolvedValueOnce({ status: 'mine', owner: wallet.publicKey(), agent: '', createdAt: null, active: true })
-    const hash = await x402.fundEscrow({ walletSecret: wallet.secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25 })
+    const hash = await x402.fundEscrow({ walletSecret: wallet.secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25, token: x402.xlmToken() })
 
     expect(hash).toBe('fund-hash')
     // Must wait for finality, not fire-and-forget.
@@ -850,7 +850,7 @@ describe('x402 escrow safety (production paths)', () => {
     stellarService.invokeContractAndWait = vi.fn()
     vi.spyOn(x402, 'getDeviceOwnership').mockResolvedValueOnce({ status: 'mine', owner: 'G', agent: '', createdAt: null, active: true })
     await expect(x402.fundEscrow({
-      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25,
+      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25, token: x402.xlmToken(),
     })).rejects.toBeInstanceOf(InsufficientFundsError)
     expect(stellarService.invokeContractAndWait).not.toHaveBeenCalled()
   })
@@ -876,7 +876,7 @@ describe('x402 escrow safety (production paths)', () => {
     const { sdk, stellarService, x402 } = await setup()
     stellarService.invokeContractAndWait = vi.fn().mockResolvedValue('defund-hash')
     await x402.withdrawEscrow({
-      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountStroops: 50_000_000n,
+      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountStroops: 50_000_000n, token: x402.xlmToken(),
     })
     const call = stellarService.invokeContractAndWait.mock.calls[0][0]
     expect(call.method).toBe('defund_escrow')

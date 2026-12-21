@@ -9,7 +9,7 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import { AmountEntry } from '@/components/flow/AmountEntry'
 import { ProcessingOverlay, stepsAt, type ProcessingStep } from '@/components/flow/ProcessingOverlay'
 import { useAppStore } from '@/store/useAppStore'
-import { x402, InsufficientFundsError, DeviceNotLinkedError, DeviceOwnedByOtherWalletError } from '@/domain/x402'
+import { x402, InsufficientFundsError, DeviceNotLinkedError, DeviceOwnedByOtherWalletError, assetOfToken, tokenLabel } from '@/domain/x402'
 import { stellarService } from '@/services/stellar-service'
 import { spendableBalance } from '@/lib/stellarAccount'
 import { keypadValueToNumber } from '@/lib/keypadInput'
@@ -50,7 +50,7 @@ const COPY: Record<Mode, { title: string; explainer: string; cta: string; receip
   },
   escrow: {
     title: 'Add to tap balance',
-    explainer: 'Locks XLM in the payment escrow contract for this card. Taps are paid from it instantly, within the card’s spending policy. You can withdraw what’s left at any time.',
+    explainer: 'Locks funds in the payment escrow contract for this card. Taps are paid from it instantly, within the card’s spending policy. You can withdraw what’s left at any time.',
     cta: 'Review deposit',
     receiptTitle: 'Tap balance deposit',
     note: 'Prepaid tap balance for',
@@ -85,18 +85,34 @@ export function AgentFundScreen() {
   const [processing, setProcessing] = useState<ProcessingStep[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Main-wallet balance, refreshed in the background.
+  // The tap balance is held in the card's token (USDC by default); a top-up
+  // of the card's agent wallet is always XLM, which pays its network fees.
+  const [token, setToken] = useState<string | null>(null)
+  const unit = mode === 'escrow' && token ? tokenLabel(token) : 'XLM'
+  useEffect(() => {
+    if (mode !== 'escrow' || !device || !user?.stellarPublicKey) return
+    x402.cardToken(device.deviceUidHash, user.stellarPublicKey).then(setToken).catch(() => {})
+  }, [mode, device?.id, user?.stellarPublicKey])
+
+  // Main-wallet balance in that unit, refreshed in the background.
   useEffect(() => {
     let cancelled = false
     if (!user?.stellarPublicKey) return
+    if (mode === 'escrow' && !token) return
     stellarService.getBalance(user.stellarPublicKey)
-      .then((bal) => { if (!cancelled) setSpendable(spendableBalance(bal.xlm, bal.subentryCount ?? 0)) })
+      .then((bal) => {
+        if (cancelled) return
+        const a = mode === 'escrow' && token ? assetOfToken(token, bal.tokens ?? []) : 'native'
+        if (a === 'native' || a === null) { setSpendable(a === null ? 0 : spendableBalance(bal.xlm, bal.subentryCount ?? 0)); return }
+        const held = bal.tokens?.find((t) => t.code === a.code && t.issuer === a.issuer)
+        setSpendable(held ? Math.max(0, Number(held.balance) - Number(held.sellingLiabilities ?? 0)) : 0)
+      })
       .catch((e: any) => {
         logger.warn('fund: balance read failed', e?.message)
         if (!cancelled) setBalanceFailed(true)
       })
     return () => { cancelled = true }
-  }, [user?.stellarPublicKey])
+  }, [user?.stellarPublicKey, token, mode])
 
   const startLookup = (): Promise<AgentLookup> => {
     if (!device) return Promise.resolve({ index: null, pub: null })
@@ -128,7 +144,7 @@ export function AgentFundScreen() {
   const value = keypadValueToNumber(amount)
   const validation = (() => {
     if (value <= 0) return null
-    if (spendable != null && value > spendable) return `Only ${formatAmount(Math.floor(spendable * 100))} XLM available after the network reserve`
+    if (spendable != null && value > spendable) return unit === 'XLM' ? `Only ${formatAmount(Math.floor(spendable * 100))} XLM available after the network reserve` : `Only ${formatAmount(Math.floor(spendable * 100))} ${unit} in your wallet. Swap some XLM to ${unit} first.`
     if (mode === 'topup' && !agentExists && value < MIN_CREATE_ACCOUNT_XLM) {
       return `The first deposit to a card must be at least ${MIN_CREATE_ACCOUNT_XLM} XLM to open its wallet on Stellar`
     }
@@ -136,7 +152,7 @@ export function AgentFundScreen() {
   })()
 
   const caption = spendable != null
-    ? `Available ${formatAmount(Math.floor(spendable * 100))} XLM in your main wallet`
+    ? `Available ${formatAmount(Math.floor(spendable * 100))} ${unit} in your main wallet`
     : balanceFailed ? 'Couldn’t check your balance' : 'Checking your balance…'
   const cardLabel = device?.label ?? 'this card'
 
@@ -172,7 +188,7 @@ export function AgentFundScreen() {
       if (mode === 'topup') {
         hash = await x402.topUpAgent(value, keys.stellarSecret, lookup.index!)
       } else {
-        hash = await x402.fundEscrow({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, amountXlm: value })
+        hash = await x402.fundEscrow({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, amountXlm: value, token: token ?? undefined })
       }
       setProcessing(steps(4))
       settleLocalTx(localId, { stellarTxHash: hash, status: 'confirmed' })
@@ -181,7 +197,7 @@ export function AgentFundScreen() {
       openReceipt(router, {
         title: copy.receiptTitle,
         amountCents: Math.round(value * 100),
-        assetCode: 'XLM',
+        assetCode: unit,
         direction: 'out',
         status: 'confirmed',
         createdAt: new Date().toISOString(),
@@ -222,6 +238,7 @@ export function AgentFundScreen() {
             value={amount}
             onChangeValue={(v) => { setError(null); setAmount(v) }}
             caption={caption}
+            assetCode={unit}
             error={error ?? validation}
             quickAmounts={[10, 25, 50, 100]}
             ctaLabel="Review"
@@ -233,7 +250,7 @@ export function AgentFundScreen() {
         <View style={styles.review}>
           <View style={styles.reviewHero}>
             <Text style={styles.reviewLabel}>You’re adding</Text>
-            <AmountText value={formatAmount(Math.round(value * 100))} size={44} />
+            <AmountText value={formatAmount(Math.round(value * 100))} size={44} asset={unit} />
           </View>
           <KeyValueRow label="From" value="Main wallet" />
           <KeyValueRow label="To" value={mode === 'topup' ? cardLabel : `${cardLabel} tap balance`} />
@@ -258,7 +275,7 @@ export function AgentFundScreen() {
       <ProcessingOverlay
         visible={!!processing}
         title={mode === 'topup' ? 'Topping up' : 'Adding to tap balance'}
-        subtitle={`${formatAmount(Math.round(value * 100))} XLM for ${cardLabel}`}
+        subtitle={`${formatAmount(Math.round(value * 100))} ${unit} for ${cardLabel}`}
         steps={processing ?? undefined}
       />
     </SafeAreaView>

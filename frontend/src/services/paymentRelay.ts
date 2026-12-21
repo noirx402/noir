@@ -127,7 +127,8 @@ export interface OwnerDeps {
   seen: (nonce: string) => Promise<boolean>
   markSeen: (nonce: string) => Promise<void>
   /** Signs and submits payment_escrow.authorize; returns the tx hash. */
-  pay: (card: OwnerCard, merchant: string, amountStroops: bigint) => Promise<string>
+  /** `asset` is the request's token contract; the contract refuses it unless it is the card's. */
+  pay: (card: OwnerCard, merchant: string, amountStroops: bigint, asset: string) => Promise<string>
   /** Asks the owner (sign sheet in the app, or a notification). Resolves null when nobody answered yet. */
   confirm: (card: OwnerCard, signed: SignedPaymentRequest) => Promise<boolean | null>
   report: (id: string, card: OwnerCard, result: { status: 'paid'; txHash: string } | { status: 'declined'; reason: string }) => Promise<void>
@@ -208,7 +209,7 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
 
   await deps.markSeen(signed.request.nonce)
   try {
-    const txHash = await deps.pay(card, signed.request.merchant, BigInt(signed.request.amount))
+    const txHash = await deps.pay(card, signed.request.merchant, BigInt(signed.request.amount), signed.request.asset)
     await deps.report(id, card, { status: 'paid', txHash }).catch(() => {})
     return { outcome: 'paid', txHash }
   } catch (e) {

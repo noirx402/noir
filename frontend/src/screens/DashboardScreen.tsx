@@ -9,6 +9,7 @@ import { useToast } from '@/components/ToastProvider'
 import { useRouter } from 'expo-router'
 import { useFocusEffect } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
+import { knownAsset } from '@/domain/assets'
 import { mergeHistory } from '@/lib/localTx'
 import { TestnetFaucetBanner } from '@/components/TestnetFaucetBanner'
 import { SkeletonLoader } from '@/components/SkeletonLoader'
@@ -111,7 +112,7 @@ export function DashboardScreen() {
       if (user?.stellarPublicKey) {
         try {
           const onChain = await stellarService.getBalance(user.stellarPublicKey)
-          setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount })
+          setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount, tokens: onChain.tokens })
           if (mounted.current) setBalanceUpdatedAt(Date.now())
         } catch {
           failures.balance = true
@@ -280,8 +281,24 @@ export function DashboardScreen() {
               value={cardsTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               valueSub="XLM"
               onPress={() => setTab('cards')}
-              last
+              last={!balance.tokens?.length}
             />
+            {(balance.tokens ?? []).map((t, i, all) => (
+              <Row
+                key={`${t.code}:${t.issuer}`}
+                icon={<View style={styles.tokenIcon}><Text style={styles.tokenIconText}>{t.code.slice(0, 4)}</Text></View>}
+                title={knownAsset(storeNetwork, t)?.name ?? t.code}
+                sub={t.authorized === false ? 'Waiting for the issuer to approve' : `${t.code} · ${knownAsset(storeNetwork, t)?.domain ?? `${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}`}`}
+                value={Number(t.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 7 })}
+                valueSub={t.code}
+                onPress={() => router.push({ pathname: '/token/[id]', params: { id: `${t.code}:${t.issuer}` } })}
+                last={i === all.length - 1}
+              />
+            ))}
+            <PressableScale style={[styles.linkRow, styles.linkRowIcon]} onPress={() => router.push('/token/add')} accessibilityRole="button">
+              <Ionicons name="add" size={18} color={Colors.gold} />
+              <Text style={styles.link}>Add token</Text>
+            </PressableScale>
           </View>
         )}
 
@@ -458,6 +475,8 @@ const styles = StyleSheet.create({
   rowRight: { alignItems: 'flex-end' },
   rowValue: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium, fontVariant: ['tabular-nums'] },
   linkRow: { alignItems: 'center', paddingVertical: Spacing.md },
+  tokenIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.midGrey, alignItems: 'center', justifyContent: 'center' },
+  tokenIconText: { fontSize: 11, fontWeight: FontWeight.semibold, color: Colors.white, letterSpacing: 0.3 },
   linkRowIcon: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
   link: { fontSize: FontSize.sm, color: Colors.gold, fontWeight: FontWeight.medium },
 

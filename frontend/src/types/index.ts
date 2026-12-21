@@ -69,6 +69,21 @@ export interface Balance {
    * Optional because a freshly rehydrated store has not read the account yet.
    */
   subentryCount?: number
+  /** Tokens held through trustlines (everything except XLM). */
+  tokens?: TokenBalance[]
+}
+
+/** One trustline: a non-XLM token the account can hold. */
+export interface TokenBalance {
+  code: string
+  issuer: string
+  /** Decimal string, 7 places (Horizon's format). */
+  balance: string
+  limit: string
+  buyingLiabilities?: string
+  sellingLiabilities?: string
+  /** False while the issuer hasn't authorized this holder (auth-required assets). */
+  authorized?: boolean
 }
 
 export interface MerchantSettings {

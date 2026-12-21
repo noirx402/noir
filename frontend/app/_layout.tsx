@@ -256,6 +256,8 @@ export default function RootLayout() {
         <Stack.Screen name="settings/security" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings/notifications" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="agent/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="token/add" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="token/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="agent-fund/[id]" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="card-proof/[id]" />
         <Stack.Screen name="setup-profile" options={{ animation: 'slide_from_right', gestureEnabled: false }} />

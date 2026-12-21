@@ -16,7 +16,7 @@ import {
 } from '@stellar/stellar-sdk/axios'
 import { Buffer } from 'buffer'
 import { TransactionBase } from '@stellar/stellar-sdk/axios'
-import type { Transaction, AssetCode } from '@/types'
+import type { Transaction, AssetCode, TokenBalance } from '@/types'
 import { logger } from '@/lib/logger'
 
 declare const __DEV__: boolean | undefined
@@ -120,6 +120,8 @@ export interface StellarServiceOptions {
 
 export interface BalanceResult {
   xlm: number
+  /** Non-XLM tokens held through trustlines. */
+  tokens: TokenBalance[]
   /**
    * Trustlines, offers, signers and data entries. Each one locks another base
    * reserve, so spendable balance cannot be computed without it.
@@ -147,6 +149,23 @@ export interface RegisterDeviceParams {
   contractId: string
   deviceHashHex: string
   walletSecret: string
+}
+
+/** XLM, subentries and every trustline from a Horizon account record. */
+export function balanceOf(account: any): BalanceResult {
+  const balances = (account.balances ?? []) as any[]
+  const native = balances.find((b) => b.asset_type === 'native')
+  return {
+    xlm: parseFloat(native?.balance ?? '0'),
+    subentryCount: account.subentry_count ?? 0,
+    tokens: balances
+      .filter((b) => b.asset_type === 'credit_alphanum4' || b.asset_type === 'credit_alphanum12')
+      .map((b) => ({
+        code: b.asset_code, issuer: b.asset_issuer, balance: b.balance, limit: b.limit,
+        buyingLiabilities: b.buying_liabilities, sellingLiabilities: b.selling_liabilities,
+        authorized: b.is_authorized !== false,
+      })),
+  }
 }
 
 export class StellarService {
@@ -258,12 +277,7 @@ export class StellarService {
       // Only successful loads are cached; the 0-balance fallback below is not.
       return await this.balanceCache(publicKey, BALANCE_CACHE_TTL_MS, async () => {
         const account = await withTimeout(this.horizon.loadAccount(publicKey), '[getBalance]', 12000)
-        const balances = account.balances as any[]
-        const xlmBalance = balances.find((b: any) => b.asset_type === 'native')
-        return {
-          xlm: parseFloat(xlmBalance?.balance ?? '0'),
-          subentryCount: (account as any).subentry_count ?? 0,
-        }
+        return balanceOf(account)
       })
     } catch (e: any) {
       const status = e?.response?.status ?? e?.response?.statusCode
@@ -274,7 +288,7 @@ export class StellarService {
           e?.message ?? e,
         )
       }
-      return { xlm: 0, subentryCount: 0 }
+      return { xlm: 0, subentryCount: 0, tokens: [] }
     }
   }
 
@@ -287,12 +301,11 @@ export class StellarService {
     try {
       return await this.balanceCache(publicKey, BALANCE_CACHE_TTL_MS, async () => {
         const account = await withTimeout(this.horizon.loadAccount(publicKey), '[getBalance]', 12000)
-        const native = (account.balances as any[]).find((b: any) => b.asset_type === 'native')
-        return { xlm: parseFloat(native?.balance ?? '0'), subentryCount: (account as any).subentry_count ?? 0 }
+        return balanceOf(account)
       })
     } catch (e: any) {
       const status = e?.response?.status ?? e?.response?.statusCode
-      if (status === 404 || e?.name === 'NotFoundError') return { xlm: 0, subentryCount: 0 }
+      if (status === 404 || e?.name === 'NotFoundError') return { xlm: 0, subentryCount: 0, tokens: [] }
       throw e
     }
   }
@@ -435,6 +448,60 @@ export class StellarService {
       return { hash: result.hash }
     } catch (err: any) {
       return { error: horizonErrorText(err) }
+    }
+  }
+
+  /**
+   * Add a token (open a trustline) or remove it (limit 0). Removing needs a
+   * zero balance. Each trustline locks 0.5 XLM of reserve while it exists.
+   */
+  async changeTrust(params: { sourceSecret: string; code: string; issuer: string; remove?: boolean }): Promise<{ hash: string } | { error: string }> {
+    try {
+      const kp = Keypair.fromSecret(params.sourceSecret)
+      const account = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[changeTrust]', 12000)
+      const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase })
+        .addOperation(Operation.changeTrust({ asset: new Asset(params.code, params.issuer), ...(params.remove ? { limit: '0' } : {}) }))
+        .setTimeout(30)
+        .build()
+      tx.sign(kp)
+      const result = await withTimeout(this.horizon.submitTransaction(tx), '[changeTrust]', 20000)
+      this.invalidateBalance(kp.publicKey())
+      return { hash: result.hash }
+    } catch (err: any) {
+      return { error: horizonErrorText(err) }
+    }
+  }
+
+  /**
+   * Whether `account` can receive `code:issuer`: it holds an authorized
+   * trustline (or is the issuer itself). 'missing' when the account doesn't
+   * exist yet.
+   */
+  async acceptsToken(account: string, code: string, issuer: string): Promise<'yes' | 'no_trustline' | 'not_authorized' | 'missing'> {
+    if (account === issuer) return 'yes'
+    try {
+      const a: any = await withTimeout(this.horizon.loadAccount(account), '[acceptsToken]', 12000)
+      const line = (a.balances as any[]).find((b) => b.asset_code === code && b.asset_issuer === issuer)
+      if (!line) return 'no_trustline'
+      return line.is_authorized === false ? 'not_authorized' : 'yes'
+    } catch (e: any) {
+      const status = e?.response?.status ?? e?.response?.statusCode
+      if (status === 404 || e?.name === 'NotFoundError') return 'missing'
+      throw e
+    }
+  }
+
+  /**
+   * The issuer account's home_domain (where it publishes stellar.toml), or
+   * null if it has none. Null too when the issuer doesn't exist; check with
+   * accountExists when that matters.
+   */
+  async issuerHomeDomain(issuer: string): Promise<string | null> {
+    try {
+      const a: any = await withTimeout(this.horizon.loadAccount(issuer), '[issuerHomeDomain]', 12000)
+      return a.home_domain || null
+    } catch {
+      return null
     }
   }
 

@@ -22,7 +22,7 @@ import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen'
 import { useAppStore } from '@/store/useAppStore'
 import { readCardHash, resolveCardRecipient } from '@/lib/cardTap'
 import { nfcService } from '@/services/nfc'
-import { sendXlm } from '@/lib/sendPayment'
+import { sendXlm, sendToken } from '@/lib/sendPayment'
 import { parsePaymentQr } from '@/lib/paymentQr'
 import { Segmented } from '@/components/ui/Segmented'
 import { walletService } from '@/services/wallet'
@@ -57,6 +57,11 @@ export function SendScreen() {
   const [step, setStep] = useState<'amount' | 'recipient' | 'review'>('amount')
   const [showConfirm, setShowConfirm] = useState(false)
   const [sending, setSending] = useState(false)
+  // What to send: 'native' (XLM) or "CODE:ISSUER" for a token this wallet holds.
+  const [assetSel, setAssetSel] = useState<string>(typeof params?.asset === 'string' ? params.asset : 'native')
+  const [pickAsset, setPickAsset] = useState(false)
+  const token = assetSel === 'native' ? undefined : balance.tokens?.find((t) => `${t.code}:${t.issuer}` === assetSel)
+  const code = token?.code ?? 'XLM'
   const [error, setError] = useState<string | null>(null)
   // Recipient picked by tapping their card: who it is, shown on Review.
   const [recipientMode, setRecipientMode] = useState<'address' | 'nfc' | 'qr'>('address')
@@ -83,6 +88,17 @@ export function SendScreen() {
       setStep('recipient')
       return
     }
+    if (req.asset) {
+      const held = balance.tokens?.find((t) => t.code === req.asset!.code && t.issuer === req.asset!.issuer)
+      if (!held) {
+        setError(`This request is for ${req.asset.code} (${req.asset.issuer.slice(0, 4)}…${req.asset.issuer.slice(-4)}), which isn’t in your wallet. Add the token first.`)
+        setStep('amount')
+        return
+      }
+      setAssetSel(`${held.code}:${held.issuer}`)
+    } else {
+      setAssetSel('native')
+    }
     setError(null)
     setRecipientLabel(null)
     setRecipient(req.destination)
@@ -97,12 +113,15 @@ export function SendScreen() {
   // The network holds back two base reserves plus one per subentry, and the fee
   // comes out on top. Checking against the raw balance is what made "send max"
   // fail on chain *after* the user had already confirmed.
-  const spendable = useMemo(
+  const xlmSpendable = useMemo(
     () => spendableBalance(balance.xlm, balance.subentryCount ?? 0),
     [balance.xlm, balance.subentryCount]
   )
   const reserve = minimumBalance(balance.subentryCount ?? 0)
-  const insufficientFunds = amountNum > spendable
+  // A token payment still pays its fee in XLM.
+  const noFeeXlm = balance.xlm - reserve < BASE_FEE_XLM
+  const spendable = token ? Math.max(0, Number(token.balance) - Number(token.sellingLiabilities ?? 0)) : xlmSpendable
+  const insufficientFunds = amountNum > spendable || (!!token && noFeeXlm)
 
   const trimmedRecipient = recipient.trim()
   const recipientValid = isValidStellarAddress(trimmedRecipient)
@@ -113,6 +132,7 @@ export function SendScreen() {
 
   const memoValid = isValidMemoText(note)
   const total = amountNum + BASE_FEE_XLM
+  const totalText = token ? `${toStellarAmount(amountNum)} ${code} + ${toStellarAmount(BASE_FEE_XLM)} XLM fee` : `${toStellarAmount(total)} XLM`
 
   const handleContinue = () => {
     if (amountNum <= 0) {
@@ -120,8 +140,9 @@ export function SendScreen() {
       return
     }
     if (insufficientFunds) {
-      setError(
-        `You can send at most ${toStellarAmount(spendable)} XLM. ${toStellarAmount(reserve)} XLM stays locked as the account reserve, plus the network fee.`
+      setError(token
+        ? noFeeXlm ? `You need a little XLM (${toStellarAmount(BASE_FEE_XLM)}) for the network fee.` : `You have ${toStellarAmount(spendable)} ${code}.`
+        : `You can send at most ${toStellarAmount(spendable)} XLM. ${toStellarAmount(reserve)} XLM stays locked as the account reserve, plus the network fee.`
       )
       return
     }
@@ -179,18 +200,28 @@ export function SendScreen() {
     setSending(true)
     setError(null)
     try {
-      const hash = await sendXlm({
-        destination: trimmedRecipient,
-        amountXlm: amountNum,
-        memo: note,
-        label: recipientLabel ? `Sent · ${recipientLabel}` : `Sent · ${trimmedRecipient.slice(0, 4)}…${trimmedRecipient.slice(-4)}`,
-      })
+      const label = recipientLabel ? `Sent · ${recipientLabel}` : `Sent · ${trimmedRecipient.slice(0, 4)}…${trimmedRecipient.slice(-4)}`
+      let hash: string
+      if (token) {
+        // A clear message instead of Stellar's op_no_trust after signing.
+        const accepts = await stellarService.acceptsToken(trimmedRecipient, token.code, token.issuer)
+        if (accepts !== 'yes') {
+          throw new Error(accepts === 'missing'
+            ? 'That account doesn’t exist yet. Send it some XLM first.'
+            : accepts === 'not_authorized'
+              ? `The issuer hasn’t approved that account to hold ${code}.`
+              : `That account hasn’t added ${code} yet, so it can’t receive it. Ask them to add the token first.`)
+        }
+        hash = await sendToken({ destination: trimmedRecipient, code: token.code, issuer: token.issuer, amount: toStellarAmount(amountNum), memo: note, label })
+      } else {
+        hash = await sendXlm({ destination: trimmedRecipient, amountXlm: amountNum, memo: note, label })
+      }
       setShowConfirm(false)
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       openReceipt(router, {
-        title: 'Sent XLM',
+        title: `Sent ${code}`,
         amountCents: Math.round(amountNum * 100),
-        assetCode: 'XLM',
+        assetCode: code as 'XLM',
         direction: 'out',
         status: 'confirmed',
         createdAt: new Date().toISOString(),
@@ -238,15 +269,27 @@ export function SendScreen() {
       <SafeAreaView style={styles.container}>
         <ScreenHeader title="Send" onBackPress={() => router.back()} />
         <View style={styles.amountArea}>
-          <AssetChip />
-          <AmountText value={amount} />
+          <AssetChip code={code} onPress={(balance.tokens?.length ?? 0) > 0 ? () => setPickAsset((v) => !v) : undefined} />
+          {pickAsset && (
+            <View style={styles.assetList}>
+              {[{ id: 'native', label: 'XLM', sub: `${fmt(xlmSpendable)} available` },
+                ...(balance.tokens ?? []).map((t) => ({ id: `${t.code}:${t.issuer}`, label: t.code, sub: `${fmt(Number(t.balance))} · ${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}` }))]
+                .map((o) => (
+                  <PressableScale key={o.id} style={[styles.assetOption, o.id === assetSel && styles.assetOptionOn]} onPress={() => { setAssetSel(o.id); setPickAsset(false); setAmount(''); setError(null) }} accessibilityRole="button" accessibilityLabel={`Send ${o.label}`}>
+                    <Text style={styles.assetText}>{o.label}</Text>
+                    <Text style={styles.assetSub}>{o.sub}</Text>
+                  </PressableScale>
+                ))}
+            </View>
+          )}
+          <AmountText value={amount} asset={code} />
           <View style={styles.availRow}>
-            <Text style={styles.avail}>Available {fmt(spendable)} XLM</Text>
+            <Text style={styles.avail}>Available {fmt(spendable)} {code}</Text>
             <PressableScale style={styles.maxPill} onPress={() => handleChangeValue(toStellarAmount(spendable))} disabled={spendable <= 0} accessibilityRole="button" accessibilityLabel="Send the maximum">
               <Text style={styles.maxText}>Max</Text>
             </PressableScale>
           </View>
-          <Text style={styles.reserve}>{toStellarAmount(reserve)} XLM stays reserved by Stellar</Text>
+          <Text style={styles.reserve}>{token ? `Network fee ${toStellarAmount(BASE_FEE_XLM)} XLM` : `${toStellarAmount(reserve)} XLM stays reserved by Stellar`}</Text>
           {error ? <ErrorMessage message={error} variant="inline" /> : insufficientFunds ? <Text style={styles.warn}>More than you can send</Text> : null}
         </View>
         <NumericKeypad value={amount} onChangeValue={handleChangeValue} allowDecimal />
@@ -262,7 +305,7 @@ export function SendScreen() {
       <KeyboardAwareScreen scroll contentContainerStyle={styles.scrollContent}>
         <ScreenHeader title="Send to" onBackPress={() => setStep('amount')} />
         <View style={styles.pad}>
-          <Text style={styles.sending}>Sending <Text style={styles.sendingAmt}>{formatAmount(Math.round(amountNum * 100))} XLM</Text></Text>
+          <Text style={styles.sending}>Sending <Text style={styles.sendingAmt}>{formatAmount(Math.round(amountNum * 100))} {code}</Text></Text>
           <Segmented
             value={recipientMode}
             onChange={(m) => { setError(null); setRecipientMode(m) }}
@@ -343,7 +386,7 @@ export function SendScreen() {
           visible={nfcState !== 'idle'}
           variant={nfcState === 'scanning' ? 'nfc' : 'verify'}
           title={nfcState === 'scanning' ? 'Hold their card to your phone' : 'Finding the card’s owner'}
-          subtitle={`Sending ${formatAmount(Math.round(amountNum * 100))} XLM`}
+          subtitle={`Sending ${formatAmount(Math.round(amountNum * 100))} ${code}`}
           steps={[
             { label: nfcState === 'scanning' ? 'Waiting for card' : 'Card detected', state: nfcState === 'scanning' ? 'active' : 'done' },
             { label: 'Looking up the owner on Stellar', state: nfcState === 'resolving' ? 'active' : 'pending' },
@@ -361,12 +404,12 @@ export function SendScreen() {
       <View style={styles.pad}>
         <View style={styles.reviewHero}>
           <Text style={styles.reviewLabel}>You’re sending</Text>
-          <AmountText value={toStellarAmount(amountNum)} size={44} />
+          <AmountText value={toStellarAmount(amountNum)} size={44} asset={code} />
         </View>
         {recipientLabel ? <KeyValueRow label="To" value={recipientLabel} /> : null}
         <KeyValueRow label={recipientLabel ? 'Address' : 'To'} value={`${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-6)}`} mono />
         <KeyValueRow label="Network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} />
-        <KeyValueRow label="Total" value={`${toStellarAmount(total)} XLM`} valueStyle={styles.total} last />
+        <KeyValueRow label="Total" value={totalText} valueStyle={styles.total} last />
         <View style={[styles.noteField, !memoValid && styles.fieldError]}>
           <TextInput
             style={styles.noteInput}
@@ -387,13 +430,14 @@ export function SendScreen() {
 
       <SignSheet
         visible={showConfirm}
-        title={`Send ${toStellarAmount(amountNum)} XLM?`}
+        title={`Send ${toStellarAmount(amountNum)} ${code}?`}
         message="Stellar payments are final."
         details={[
           ...(recipientLabel ? [{ label: 'To', value: recipientLabel }] : []),
           { label: recipientLabel ? 'Address' : 'To', value: `${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-6)}`, mono: true },
           { label: 'Network fee', value: `${toStellarAmount(BASE_FEE_XLM)} XLM` },
-          { label: 'Total', value: `${toStellarAmount(total)} XLM`, emphasis: true },
+          ...(token ? [{ label: 'Token issuer', value: `${token.issuer.slice(0, 6)}…${token.issuer.slice(-6)}`, mono: true }] : []),
+          { label: 'Total', value: totalText, emphasis: true },
         ]}
         signLabel="Sign & send"
         onSign={handleSend}
@@ -403,7 +447,7 @@ export function SendScreen() {
 
       <ProcessingOverlay
         visible={sending}
-        title={`Sending ${formatAmount(Math.round(amountNum * 100))} XLM`}
+        title={`Sending ${formatAmount(Math.round(amountNum * 100))} ${code}`}
         subtitle={`to ${trimmedRecipient.slice(0, 5)}…${trimmedRecipient.slice(-5)}`}
         steps={[
           { label: 'Signed with your wallet', state: 'done' },
@@ -415,14 +459,18 @@ export function SendScreen() {
   )
 }
 
-/** XLM asset chip shown above amounts (single-asset wallet for now). */
-export function AssetChip() {
-  return (
-    <View style={styles.assetChip}>
-      <View style={styles.assetIcon}><StellarMark size={14} color={Colors.gold} /></View>
-      <Text style={styles.assetText}>XLM</Text>
-    </View>
+/** Asset chip shown above amounts; tappable to switch asset when onPress is set. */
+export function AssetChip({ code = 'XLM', onPress }: { code?: string; onPress?: () => void }) {
+  const inner = (
+    <>
+      <View style={styles.assetIcon}>{code === 'XLM' ? <StellarMark size={14} color={Colors.gold} /> : <Text style={styles.assetIconText}>{code.slice(0, 1)}</Text>}</View>
+      <Text style={styles.assetText}>{code}</Text>
+      {onPress ? <Ionicons name="chevron-down" size={14} color={Colors.mutedWhite} /> : null}
+    </>
   )
+  return onPress
+    ? <PressableScale style={styles.assetChip} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Asset: ${code}. Change`}>{inner}</PressableScale>
+    : <View style={styles.assetChip}>{inner}</View>
 }
 
 /** Big centred amount + muted asset code (DESIGN.md → Money screens). */
@@ -438,6 +486,11 @@ export function AmountText({ value, size = 52, asset = 'XLM' }: { value: string;
 }
 
 const styles = StyleSheet.create({
+  assetList: { alignSelf: 'stretch', marginHorizontal: 20, gap: 6 },
+  assetOption: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.md, paddingVertical: 10, borderRadius: 12, backgroundColor: Colors.midGrey },
+  assetOptionOn: { borderWidth: 1, borderColor: Colors.gold },
+  assetSub: { fontSize: FontSize.xs, color: Colors.mutedWhite },
+  assetIconText: { fontSize: 10, color: Colors.gold, fontWeight: '700' },
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scrollContent: { flexGrow: 1, paddingBottom: Spacing.sm },
   pad: { paddingHorizontal: 20 },

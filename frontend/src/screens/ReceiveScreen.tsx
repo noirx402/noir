@@ -4,7 +4,8 @@ import { View, Text, StyleSheet, ScrollView, Share, Platform } from 'react-nativ
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
+import { useRouter, useLocalSearchParams } from 'expo-router'
+import { buildPaymentRequestUri } from '@/lib/paymentQr'
 import QRCode from 'react-native-qrcode-svg'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
@@ -35,7 +36,10 @@ type ReceiveMode = 'address' | 'nfc' | 'qr'
 
 export function ReceiveScreen() {
   const router = useRouter()
+  const params = useLocalSearchParams<{ asset?: string }>()
   const { user, balance, devices, setBalance } = useAppStore()
+  // Opened from a token's page: the address QR asks for that token.
+  const token = params.asset ? balance.tokens?.find((t) => `${t.code}:${t.issuer}` === params.asset) : undefined
   const [mode, setMode] = useState<ReceiveMode>('address')
   const [showQr, setShowQr] = useState(false)
   const [selectedAsset, setSelectedAsset] = useState<'XLM'>('XLM')
@@ -150,7 +154,7 @@ export function ReceiveScreen() {
         const pub = user.stellarPublicKey
         stellarService.invalidateBalance(pub)
         stellarService.getBalance(pub)
-          .then((onChain) => setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount }))
+          .then((onChain) => setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount, tokens: onChain.tokens }))
           .catch(() => { /* non-critical */ })
       }
 
@@ -201,14 +205,18 @@ export function ReceiveScreen() {
           <ScrollView contentContainerStyle={styles.addressArea} showsVerticalScrollIndicator={false}>
             <Text style={styles.walletName}>{name}</Text>
             <View style={styles.qrCard}>
-              <QRCode value={address} size={196} backgroundColor={Colors.white} color={Colors.black} />
+              <QRCode value={token ? buildPaymentRequestUri({ destination: address, asset: { code: token.code, issuer: token.issuer } }) : address} size={196} backgroundColor={Colors.white} color={Colors.black} />
             </View>
             <Text style={styles.fullAddress} selectable>{address}</Text>
             <View style={styles.netNote}>
               <Ionicons name="information-circle-outline" size={16} color={network === 'mainnet' ? Colors.mainnet : Colors.testnet} />
               <Text style={styles.netNoteText}>Only send Stellar assets on {network === 'mainnet' ? 'Mainnet' : 'Testnet'}</Text>
             </View>
-            <Text style={styles.balanceLine}>Balance {balanceAmount.toLocaleString()} XLM</Text>
+            {token ? (
+              <Text style={styles.balanceLine}>Receiving {token.code} · issuer {token.issuer.slice(0, 4)}…{token.issuer.slice(-4)}. Balance {Number(token.balance).toLocaleString()} {token.code}</Text>
+            ) : (
+              <Text style={styles.balanceLine}>Balance {balanceAmount.toLocaleString()} XLM{balance.tokens?.length ? ` · also accepts ${balance.tokens.map((t) => t.code).join(', ')}` : ''}</Text>
+            )}
           </ScrollView>
           <View style={styles.footerRow}>
             <View style={styles.flex1}><Button label="Copy" icon="copy-outline" onPress={copyAddress} fullWidth /></View>

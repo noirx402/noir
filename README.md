@@ -9,7 +9,7 @@ Tap any NFC tag, RFID sticker, or wearable to pay — no app opens, no confirmat
 
 [![Stellar](https://img.shields.io/badge/Stellar-testnet-blue?logo=stellar&logoColor=white)](https://stellar.expert/explorer/testnet)
 [![Soroban](https://img.shields.io/badge/Soroban-3%20contracts-blueviolet)](backend/contracts/)
-[![Tests](https://img.shields.io/badge/tests-70%20contract%20%7C%20342%20app-brightgreen)](#run-tests)
+[![Tests](https://img.shields.io/badge/tests-70%20contract%20%7C%20350%20app-brightgreen)](#run-tests)
 [![React Native](https://img.shields.io/badge/React%20Native-Expo%2057-61DAFB?logo=expo&logoColor=white)](frontend/)
 [![Rust](https://img.shields.io/badge/Rust-nightly-orange?logo=rust&logoColor=white)](backend/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](frontend/)
@@ -68,6 +68,7 @@ A world where:
 - **Zero-Interaction Payments**: Tap any RFID sticker, NFC card, or wearable to pay instantly
 - **x402 Protocol**: A tap pays from the card's escrow within its on-chain policy; small taps need no confirmation, larger ones are approved on the owner's phone
 - **Stellar-Powered**: Fast, low-cost settlement via the Stellar network
+- **Multi-token wallet**: Hold, send and receive any Stellar token (USDC, EURC or any issuer) next to XLM; the issuer's domain is shown before you add one
 - **Soroban Smart Contracts**: `device_registry` for hardware-to-wallet mapping
 - **Wallet-Authorized Registration**: Device owners sign their own registration via `wallet.require_auth()`
 - **Non-custodial**: Keys are created and held on the user's device; Noir's server never signs a payment ([custody model](docs/custody.md))

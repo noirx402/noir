@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — multi-token wallet (2026-12-21)
+- **Hold any Stellar token.** Home lists every token the wallet holds (trustlines) next to XLM. **Add token** offers testnet/mainnet USDC and EURC (issuers checked on Horizon) or any code + issuer; before signing, the sheet shows the issuer's on-chain home domain and warns when it doesn't match or is missing. Each token locks 0.5 XLM of reserve, said up front.
+- **Token page.** Balance, issuer, Send, Receive, a testnet faucet link, and Remove (only with a zero balance and no open offers; the reserve comes back).
+- **Send any token.** Send picks XLM or a held token; it checks the recipient can hold the token (trustline, issuer approval) before signing, and still takes the fee in XLM.
+- **Token payment requests.** SEP-0007 QR codes carry `asset_code` / `asset_issuer`; scanning one for a token you don't hold says so instead of paying XLM.
+- `stellarService`: `getBalance` returns `tokens`; new `changeTrust`, `acceptsToken`, `issuerHomeDomain`.
+
 ### Added — non-custodial review (2026-12-21)
 - **Daily limit (issue D).** `AgentPolicy` gains `period_secs` / `period_cap`; `payment_escrow.authorize` refuses `PeriodCapExceeded = 12` past the cap; new read `period_remaining`. **Breaking:** `register_agent` takes 8 arguments; needs a contract redeploy and `@noirx402/agent-sdk` 0.4.0.
 - **Payment requests and relay (issues C, E, F, G).** Merchant-signed payment requests (nonce, 60 s expiry, network-bound) carried by a relay in `sdk/noir-api` that holds no keys. The owner's phone verifies, pays under its auto-approve amount or asks above it, and pays through `payment_escrow.authorize`.

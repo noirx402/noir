@@ -26,7 +26,8 @@ describe('payment request QR', () => {
   it('rejects junk, bad addresses and non-XLM requests', () => {
     expect(parsePaymentQr('hello')).toBeNull()
     expect(parsePaymentQr('web+stellar:pay?destination=GBAD')).toBeNull()
-    expect(parsePaymentQr(`web+stellar:pay?destination=${G}&asset_code=USDC&asset_issuer=${G}`)).toBeNull()
+    // A token code without its issuer is ambiguous.
+    expect(parsePaymentQr(`web+stellar:pay?destination=${G}&asset_code=USDC`)).toBeNull()
   })
 
   it('drops a malformed amount but keeps the address', () => {
@@ -56,5 +57,11 @@ describe('resolveCardRecipient', () => {
     spy.mockResolvedValueOnce({ status: 'mine', owner: me, agent, createdAt: null, active: true })
     await expect(resolveCardRecipient('dd', devices, me)).rejects.toThrow(/your own card/)
     spy.mockRestore()
+  })
+
+  it('round-trips a token request (asset_code + asset_issuer)', () => {
+    const uri = buildPaymentRequestUri({ destination: G, amount: '3.5', asset: { code: 'USDC', issuer: G } })
+    expect(uri).toContain('asset_code=USDC')
+    expect(parsePaymentQr(uri)).toEqual({ destination: G, amount: '3.5', asset: { code: 'USDC', issuer: G } })
   })
 })

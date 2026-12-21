@@ -14,14 +14,17 @@ export interface PaymentRequest {
   /** XLM, as entered (decimal string). Absent = payer chooses. */
   amount?: string
   memo?: string
+  /** A token instead of XLM (SEP-0007 asset_code + asset_issuer). Absent = XLM. */
+  asset?: { code: string; issuer: string }
 }
 
 const SEP7_PREFIX = 'web+stellar:pay?'
 
-/** Build a SEP-0007 pay URI. Native XLM, so no asset_code. */
+/** Build a SEP-0007 pay URI. XLM leaves asset_code out. */
 export function buildPaymentRequestUri(req: PaymentRequest): string {
   const parts: [string, string][] = [['destination', req.destination]]
   if (req.amount && parseFloat(req.amount) > 0) parts.push(['amount', normaliseAmount(req.amount)])
+  if (req.asset) parts.push(['asset_code', req.asset.code], ['asset_issuer', req.asset.issuer])
   if (req.memo?.trim()) parts.push(['memo', req.memo.trim()], ['memo_type', 'MEMO_TEXT'])
   return SEP7_PREFIX + parts.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
 }
@@ -52,10 +55,14 @@ export function parsePaymentQr(raw: string): PaymentRequest | null {
     try { params = parseQuery(text.slice(SEP7_PREFIX.length)) } catch { return null }
     const destination = params.get('destination')?.trim() ?? ''
     if (!isValidStellarAddress(destination)) return null
-    // Only native XLM — this wallet can't pay other assets yet.
-    const asset = params.get('asset_code')
-    if (asset && asset.toUpperCase() !== 'XLM') return null
     const out: PaymentRequest = { destination }
+    // A token needs its issuer; a bare code other than XLM is ambiguous.
+    const assetCode = params.get('asset_code')?.trim()
+    if (assetCode && assetCode.toUpperCase() !== 'XLM') {
+      const issuer = params.get('asset_issuer')?.trim() ?? ''
+      if (!/^[A-Za-z0-9]{1,12}$/.test(assetCode) || !isValidStellarAddress(issuer)) return null
+      out.asset = { code: assetCode, issuer }
+    }
     const amount = params.get('amount')
     if (amount && /^\d+(\.\d{1,7})?$/.test(amount) && parseFloat(amount) > 0) out.amount = amount
     const memo = params.get('memo')

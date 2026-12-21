@@ -23,6 +23,7 @@ vi.mock('expo-secure-store', () => ({
     mockSecureStore.delete(key)
     return Promise.resolve()
   }),
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
 }))
 
 vi.mock('@react-native-community/netinfo', () => ({

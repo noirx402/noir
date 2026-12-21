@@ -13,6 +13,44 @@ import * as SecureStore from 'expo-secure-store'
 
 const isWeb = Platform.OS === 'web'
 
+/**
+ * iOS Keychain items are written "when unlocked, this device only": they are
+ * readable only while the phone is unlocked and are never restored to another
+ * phone from a backup. Android ignores this option (Keystore keys are already
+ * bound to the device).
+ */
+const NATIVE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+}
+
+/** Marks a secret already moved to device-only access (see migrateToDeviceOnly). */
+const MIGRATED_PREFIX = 'kc.device-only.'
+const migrating = new Map<string, Promise<void>>()
+
+/**
+ * Writing over an existing Keychain item changes its value but keeps its old
+ * accessibility, so a secret saved by an older build stays backup-restorable.
+ * Rewrite it once: delete, add with device-only access, read it back. If any
+ * step fails, put the original back so the wallet is never lost.
+ */
+async function migrateToDeviceOnly(key: string, value: string): Promise<void> {
+  if (Platform.OS !== 'ios' || !isSecretKey(key)) return
+  const marker = MIGRATED_PREFIX + key
+  if (await SecureStore.getItemAsync(marker)) return
+  try {
+    await SecureStore.deleteItemAsync(key)
+    await SecureStore.setItemAsync(key, value, NATIVE_OPTIONS)
+    if ((await SecureStore.getItemAsync(key)) !== value) throw new Error('read-back mismatch')
+    await SecureStore.setItemAsync(marker, '1', NATIVE_OPTIONS)
+  } catch {
+    try {
+      if ((await SecureStore.getItemAsync(key)) !== value) await SecureStore.setItemAsync(key, value)
+    } catch {
+      // Nothing more to try; the next read attempts the move again.
+    }
+  }
+}
+
 /** Keys whose values can move funds: the wallet keys (mnemonic + secrets) and agent secrets. */
 export function isSecretKey(key: string): boolean {
   return key === 'wallet_keys' || key === 'x402.agent.secret' || /^x402\.agent\.\d+\.secret$/.test(key)
@@ -46,7 +84,14 @@ export async function secureGetItem(key: string): Promise<string | null> {
       return null
     }
   }
-  return SecureStore.getItemAsync(key)
+  const value = await SecureStore.getItemAsync(key)
+  if (value !== null && Platform.OS === 'ios' && isSecretKey(key)) {
+    if (!migrating.has(key)) {
+      migrating.set(key, migrateToDeviceOnly(key, value).finally(() => migrating.delete(key)))
+    }
+    await migrating.get(key)
+  }
+  return value
 }
 
 export async function secureSetItem(key: string, value: string): Promise<void> {
@@ -62,7 +107,7 @@ export async function secureSetItem(key: string, value: string): Promise<void> {
     }
     return
   }
-  await SecureStore.setItemAsync(key, value)
+  await SecureStore.setItemAsync(key, value, NATIVE_OPTIONS)
 }
 
 export async function secureDeleteItem(key: string): Promise<void> {
@@ -76,4 +121,5 @@ export async function secureDeleteItem(key: string): Promise<void> {
     return
   }
   await SecureStore.deleteItemAsync(key)
+  if (isSecretKey(key)) await SecureStore.deleteItemAsync(MIGRATED_PREFIX + key).catch(() => {})
 }

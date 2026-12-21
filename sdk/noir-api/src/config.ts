@@ -7,6 +7,8 @@ export interface ServerConfig {
   keys: ApiKeyRecord[]
   defaultRateLimit: number
   corsOrigins: string[]
+  /** NOIR_TRUST_PROXY_HOPS: load balancers in front that set X-Forwarded-For. */
+  trustProxyHops: number
   webhooksFile?: string
   allowInsecureWebhooks: boolean
   /** Run the payment-request relay (NOIR_RELAY=false turns it off). */
@@ -33,6 +35,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     keys,
     defaultRateLimit: Number(env.NOIR_API_RATE_LIMIT ?? 120),
     corsOrigins: (env.NOIR_API_CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    trustProxyHops: Math.max(0, Math.min(5, Number.parseInt(env.NOIR_TRUST_PROXY_HOPS ?? '0', 10) || 0)),
     webhooksFile: env.NOIR_API_WEBHOOKS_FILE ?? './webhooks.json',
     allowInsecureWebhooks: env.NOIR_API_ALLOW_INSECURE_WEBHOOKS === 'true',
     relay: env.NOIR_RELAY !== 'false',

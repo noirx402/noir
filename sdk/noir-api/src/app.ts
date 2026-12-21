@@ -21,6 +21,12 @@ export interface AppOptions {
   /** Requests per minute for keys that don't set their own. */
   defaultRateLimit: number
   corsOrigins?: string[]
+  /**
+   * Proxies in front of this server that append to X-Forwarded-For (a load
+   * balancer = 1). 0 = use the socket address. Only the entry the outermost
+   * trusted proxy appended is used; anything a client sends itself is ignored.
+   */
+  trustProxyHops?: number
   allowInsecureWebhooks?: boolean
   /** Payment-request relay (issue #C). Its routes use Stellar signatures, not API keys. */
   relay?: PaymentRelay
@@ -192,7 +198,11 @@ function routes(o: AppOptions): Route[] {
 
 function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}) {
   const body = JSON.stringify(data, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers })
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    ...headers,
+  })
   res.end(body)
 }
 
@@ -241,6 +251,15 @@ async function relayRoute(relay: PaymentRelay, req: IncomingMessage, url: URL): 
   throw new HttpError(404, 'not_found', 'No such relay endpoint')
 }
 
+/** The caller's address, for rate limits. See AppOptions.trustProxyHops. */
+export function clientIp(req: IncomingMessage, trustProxyHops = 0): string {
+  const socket = req.socket.remoteAddress ?? '?'
+  if (trustProxyHops <= 0) return socket
+  const raw = req.headers['x-forwarded-for']
+  const hops = (Array.isArray(raw) ? raw.join(',') : raw ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  return hops.length >= trustProxyHops ? hops[hops.length - trustProxyHops] : socket
+}
+
 /** The request handler. Pass it to `http.createServer`. */
 export function createApp(o: AppOptions) {
   const table = routes(o)
@@ -266,18 +285,20 @@ export function createApp(o: AppOptions) {
     if (url.pathname === '/v1/health') return send(res, 200, { ok: true }, corsHeaders)
 
     if (o.relay && url.pathname.startsWith('/v1/relay/')) {
-      const limit = o.limiter.take(`relay:${req.socket.remoteAddress ?? '?'}`, RELAY_RATE_PER_MIN)
+      const limit = o.limiter.take(`relay:${clientIp(req, o.trustProxyHops)}`, RELAY_RATE_PER_MIN)
       if (!limit.ok) return send(res, 429, { error: { code: 'rate_limited', message: 'Too many requests' } }, { ...corsHeaders, 'Retry-After': String(limit.retryAfterSec) })
       try {
         return send(res, 200, await relayRoute(o.relay, req, url), corsHeaders)
       } catch (e) {
         if (e instanceof RelayError || e instanceof HttpError) return send(res, e.status, { error: { code: e.code, message: e.message } }, corsHeaders)
-        return send(res, 502, { error: { code: 'upstream_error', message: String((e as Error)?.message ?? e) } }, corsHeaders)
+        // Details go to the log, not to the caller.
+        console.error('[relay] upstream error:', (e as Error)?.message ?? e)
+        return send(res, 502, { error: { code: 'upstream_error', message: 'Couldn’t reach Stellar. Try again.' } }, corsHeaders)
       }
     }
 
     if (o.gaian && url.pathname.startsWith('/v1/gaian/')) {
-      const limit = o.limiter.take(`gaian:${req.socket.remoteAddress ?? '?'}`, GAIAN_RATE_PER_MIN)
+      const limit = o.limiter.take(`gaian:${clientIp(req, o.trustProxyHops)}`, GAIAN_RATE_PER_MIN)
       if (!limit.ok) return send(res, 429, { error: { code: 'rate_limited', message: 'Too many requests' } }, { ...corsHeaders, 'Retry-After': String(limit.retryAfterSec) })
       try {
         return send(res, 200, await o.gaian.handle(req, url), corsHeaders)

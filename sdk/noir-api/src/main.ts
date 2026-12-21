@@ -23,6 +23,7 @@ const server = createServer(createApp({
   limiter: new RateLimiter(),
   defaultRateLimit: cfg.defaultRateLimit,
   corsOrigins: cfg.corsOrigins,
+  trustProxyHops: cfg.trustProxyHops,
   allowInsecureWebhooks: cfg.allowInsecureWebhooks,
   relay: cfg.relay ? new PaymentRelay({
     networkPassphrase: client.config.networkPassphrase,

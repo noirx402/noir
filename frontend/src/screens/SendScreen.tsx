@@ -239,7 +239,12 @@ export function SendScreen() {
     }
   }
 
-  const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 7 })
+  // Two decimals, rounded down so it never shows more than can be sent; small
+  // amounts keep full precision so a 0.004 USDC balance doesn't read as 0.
+  // Max still sends the exact amount.
+  const fmt = (n: number) => n >= 1
+    ? (Math.floor(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })
+    : n.toLocaleString('en-US', { maximumFractionDigits: 7 })
   const linked = devices.filter((d) => !!d.agentPublicKey)
 
   if (sendFailed) {

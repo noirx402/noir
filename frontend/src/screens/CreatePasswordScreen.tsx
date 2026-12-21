@@ -67,7 +67,7 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
   return (
     <SafeAreaView style={styles.container}>
       {onBack ? <ScreenHeader title={isChange ? 'Change password' : 'Wallet password'} onBackPress={onBack} /> : null}
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Ionicons name="key-outline" size={44} color={Colors.gold} style={styles.keyIcon} />
           <Text style={styles.title}>{isChange ? 'Change wallet password' : 'Create wallet password'}</Text>

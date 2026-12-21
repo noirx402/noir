@@ -68,7 +68,7 @@ export function AddTokenScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScreenHeader title="Add token" onBackPress={() => router.back()} />
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <SectionLabel title="Popular" />
           {KNOWN_ASSETS[network].map((k, i, all) => (

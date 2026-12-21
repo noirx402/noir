@@ -78,7 +78,7 @@ export function CardTapProofScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScreenHeader title="Tap proof" onBackPress={() => router.back()} />
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <Ionicons name="shield-checkmark-outline" size={40} color={Colors.gold} style={styles.icon} />
           <Text style={styles.title}>NTAG 424 DNA tap proof</Text>

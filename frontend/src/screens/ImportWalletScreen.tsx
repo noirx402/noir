@@ -59,7 +59,7 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <PressableScale onPress={onBack} style={styles.backBtn}

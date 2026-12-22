@@ -158,9 +158,9 @@ describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
       agent: keypairSigner(agent.secret()), deviceHash: d1, merchant: merchant.publicKey(), asset: NATIVE, amount: 2n * XLM, nonce,
     })
     pass('P4', 'payment_escrow.authorize 2 XLM (tap-to-pay)', hash)
-    expect(await noir.getPendingBalance(merchant.publicKey())).toBe(2n * XLM)
+    expect(await noir.getPendingBalance(merchant.publicKey(), NATIVE)).toBe(2n * XLM)
     pass('P5', 'payment_escrow.claim (merchant settles)', (await noir.claim({ merchant: keypairSigner(merchant.secret()), token: NATIVE })).hash)
-    expect(await noir.getPendingBalance(merchant.publicKey())).toBe(0n)
+    expect(await noir.getPendingBalance(merchant.publicKey(), NATIVE)).toBe(0n)
     expect(await noir.getEscrowBalance(d1)).toBe(18n * XLM)
   })
 
@@ -171,7 +171,7 @@ describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
     })
     pass('P9', 'payment_escrow.pay 1 XLM to any address (no claim)', hash)
     expect(await xlmBalance(stranger.publicKey())).toBeCloseTo(before + 1, 5)
-    expect(await noir.getPendingBalance(stranger.publicKey())).toBe(0n)
+    expect(await noir.getPendingBalance(stranger.publicKey(), NATIVE)).toBe(0n)
     expect(await noir.getEscrowBalance(d1)).toBe(17n * XLM)
   })
 
@@ -256,7 +256,7 @@ describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
     pass('N10 setup', 'agent_registry.revoke_agent (owner)', await exec(owner, { kind: 'revokeAgent', deviceHash: d1 }))
     refused('N10', 'authorize by the revoked agent', 'AgentNotAuthorized', await refusal(authorize(agent, {})))
     pass('P6', 'payment_escrow.sweep_on_revoke returns the 17 XLM balance',
-      await call(owner, 'paymentEscrow', 'sweep_on_revoke', [addr(NATIVE), deviceHashScVal(d1), addr(agent.publicKey())]))
+      await call(owner, 'paymentEscrow', 'sweep_on_revoke', [addr(NATIVE), deviceHashScVal(d1)]))
     expect(await noir.getEscrowBalance(d1)).toBe(0n)
   })
 
@@ -294,6 +294,21 @@ describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
     // Clean up: merchant settles, the rest goes back to the owner.
     await noir.claim({ merchant: keypairSigner(merchant.secret()), token: NATIVE })
     await exec(owner, { kind: 'defundEscrow', deviceHash: d, token: NATIVE, amount: 4n * XLM })
+  }, 120_000)
+
+  it('N15: a revoked card ID re-registered by someone else cannot reach the money left on it', async () => {
+    const d = device()
+    await register(owner, d, owner)
+    await exec(owner, { kind: 'fundEscrow', deviceHash: d, token: NATIVE, amount: 2n * XLM })
+    // Revoked by hand (not through unlinkDevice), leaving 2 XLM on the card.
+    await call(owner, 'deviceRegistry', 'revoke', [addr(owner.publicKey()), deviceHashScVal(d)])
+    pass('N15 setup', 'device_registry.register of the revoked ID by a stranger', await register(stranger, d, stranger))
+    refused('N15', 'fund_escrow by the new registrant while the old owner\'s balance is there', 'NotDeviceOwner',
+      await refusal(exec(stranger, { kind: 'fundEscrow', deviceHash: d, token: NATIVE, amount: XLM })))
+    expect(await noir.getEscrowBalance(d)).toBe(2n * XLM)
+    pass('P10', 'payment_escrow.sweep_on_revoke returns the 2 XLM to the original owner',
+      await call(owner, 'paymentEscrow', 'sweep_on_revoke', [addr(NATIVE), deviceHashScVal(d)]))
+    expect(await noir.getEscrowBalance(d)).toBe(0n)
   }, 120_000)
 
   it('every case matched its expected outcome', () => {

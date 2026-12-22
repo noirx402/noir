@@ -48,6 +48,17 @@ describe('decodeEvent', () => {
     }
   })
 
+  it('decodes the escrow event maps (token and owner) of the current contract', () => {
+    const tok = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
+    const m = (o: Record<string, unknown>) => nativeToScVal(o, { type: { amount: ['symbol', 'i128'], total: ['symbol', 'i128'], balance: ['symbol', 'i128'], token: ['symbol', 'address'], owner: ['symbol', 'address'] } })
+    expect(decodeEvent(raw(C.paymentEscrow, [sym('pay'), bytes(HASH), addr(merchant)], m({ amount: 4n, token: tok })), C))
+      .toMatchObject({ type: 'payment.paid', amount: 4n, token: tok, recipient: merchant })
+    expect(decodeEvent(raw(C.paymentEscrow, [sym('claim'), addr(merchant)], m({ total: 6n, token: tok })), C))
+      .toMatchObject({ type: 'payment.claimed', amount: 6n, token: tok })
+    expect(decodeEvent(raw(C.paymentEscrow, [sym('sweep'), bytes(HASH)], m({ balance: 9n, owner: agent, token: tok })), C))
+      .toMatchObject({ type: 'escrow.swept', amount: 9n, owner: agent, token: tok })
+  })
+
   it('ignores other contracts, unknown topics, failed calls and malformed payloads', () => {
     const other = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
     expect(decodeEvent(raw(other, [sym('fund'), bytes(HASH)], i128(1n)), C)).toBeNull()
@@ -189,10 +200,11 @@ describe('toCall', () => {
     const [who, device, regAgent] = reg.args.map(native)
     expect([who, toHex(device as Uint8Array), regAgent]).toEqual([owner, HASH, agent])
 
-    const sweep = toCall(owner, { kind: 'sweepOnRevoke', deviceHash: HASH, token: asset, agent })
+    const sweep = toCall(owner, { kind: 'sweepOnRevoke', deviceHash: HASH, token: asset })
     expect([sweep.contract, sweep.method]).toEqual(['paymentEscrow', 'sweep_on_revoke'])
-    const [token, sweepDevice, sweepAgent] = sweep.args.map(native)
-    expect([token, toHex(sweepDevice as Uint8Array), sweepAgent]).toEqual([asset, HASH, agent])
+    expect(sweep.args).toHaveLength(2)
+    const [token, sweepDevice] = sweep.args.map(native)
+    expect([token, toHex(sweepDevice as Uint8Array)]).toEqual([asset, HASH])
 
     const revoke = toCall(owner, { kind: 'revokeDevice', deviceHash: HASH })
     expect([revoke.contract, revoke.method]).toEqual(['deviceRegistry', 'revoke'])

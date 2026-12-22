@@ -12,12 +12,12 @@ export type NoirEvent = NoirEventBase & (
   | { type: 'device.revoked'; deviceHash: string }
   | { type: 'agent.registered'; deviceHash: string; agent: string }
   | { type: 'agent.revoked'; deviceHash: string }
-  | { type: 'escrow.funded'; deviceHash: string; amount: bigint }
-  | { type: 'escrow.defunded'; deviceHash: string; amount: bigint }
-  | { type: 'escrow.swept'; deviceHash: string; amount: bigint }
-  | { type: 'payment.authorized'; deviceHash: string; merchant: string; amount: bigint }
-  | { type: 'payment.claimed'; merchant: string; amount: bigint }
-  | { type: 'payment.paid'; deviceHash: string; recipient: string; amount: bigint }
+  | { type: 'escrow.funded'; deviceHash: string; amount: bigint; token?: string }
+  | { type: 'escrow.defunded'; deviceHash: string; amount: bigint; token?: string; owner?: string }
+  | { type: 'escrow.swept'; deviceHash: string; amount: bigint; token?: string; owner?: string }
+  | { type: 'payment.authorized'; deviceHash: string; merchant: string; amount: bigint; token?: string }
+  | { type: 'payment.claimed'; merchant: string; amount: bigint; token?: string }
+  | { type: 'payment.paid'; deviceHash: string; recipient: string; amount: bigint; token?: string }
 )
 
 export type NoirEventType = NoirEvent['type']
@@ -54,7 +54,24 @@ const TOPICS: Record<keyof NoirContracts, Record<string, NoirEventType>> = {
 
 const hex = (v: xdr.ScVal) => toHex(scValToNative(v) as Uint8Array)
 const addr = (v: xdr.ScVal) => String(scValToNative(v))
-const amount = (v: xdr.ScVal) => BigInt(scValToNative(v) as bigint | number)
+/**
+ * Escrow event data: a bare i128 from contracts before 2026-12-23, or a map
+ * since then ({amount|total|balance, token, owner?}). Both decode.
+ */
+function payload(v: xdr.ScVal): { amount: bigint; token?: string; owner?: string } {
+  const n = scValToNative(v) as unknown
+  if (typeof n === 'bigint' || typeof n === 'number') return { amount: BigInt(n) }
+  if (n && typeof n === 'object') {
+    const m = n as Record<string, unknown>
+    const raw = m.amount ?? m.total ?? m.balance
+    if (typeof raw !== 'bigint' && typeof raw !== 'number') throw new Error('no amount')
+    const out: { amount: bigint; token?: string; owner?: string } = { amount: BigInt(raw) }
+    if (m.token != null) out.token = String(m.token)
+    if (m.owner != null) out.owner = String(m.owner)
+    return out
+  }
+  throw new Error('bad payload')
+}
 
 /**
  * Turns one raw RPC event into a NoirEvent, or null when it is not one of the
@@ -90,13 +107,19 @@ export function decodeEvent(raw: rpc.Api.EventResponse, contracts: NoirContracts
       case 'escrow.funded':
       case 'escrow.defunded':
       case 'escrow.swept':
-        return { ...base, type, deviceHash: hex(t1), amount: amount(raw.value) }
-      case 'payment.authorized':
-        return { ...base, type, deviceHash: hex(t1), merchant: addr(t2), amount: amount(raw.value) }
-      case 'payment.claimed':
-        return { ...base, type, merchant: addr(t1), amount: amount(raw.value) }
-      case 'payment.paid':
-        return { ...base, type, deviceHash: hex(t1), recipient: addr(t2), amount: amount(raw.value) }
+        return { ...base, type, deviceHash: hex(t1), ...payload(raw.value) }
+      case 'payment.authorized': {
+        const { owner: _o, ...p } = payload(raw.value)
+        return { ...base, type, deviceHash: hex(t1), merchant: addr(t2), ...p }
+      }
+      case 'payment.claimed': {
+        const { owner: _o, ...p } = payload(raw.value)
+        return { ...base, type, merchant: addr(t1), ...p }
+      }
+      case 'payment.paid': {
+        const { owner: _o, ...p } = payload(raw.value)
+        return { ...base, type, deviceHash: hex(t1), recipient: addr(t2), ...p }
+      }
     }
   } catch {
     return null // malformed payload: skip rather than break a watcher

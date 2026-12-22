@@ -1219,11 +1219,14 @@ export const x402 = {
 
     if (escrow > 0n) {
       if (ownership.status !== 'mine') {
-        // Device already gone → owner can't be resolved → nothing we can do.
-        throw new Error('Escrow balance remains but the device is no longer registered')
+        // The escrow remembers who funded it, so its owner can still take it
+        // back after the card was revoked (or re-registered by someone else).
+        const escrowOwner = await stellarService.readContract({ contractId: escrowId, method: 'escrow_owner', args: [stellarService.deviceHashScVal(deviceHash)], source: pub }).catch(() => null)
+        const ownerAddr = escrowOwner ? (() => { try { return String(scValToNative(escrowOwner)) } catch { return null } })() : null
+        if (ownerAddr !== pub) throw new Error('Escrow balance remains but it belongs to another wallet')
       }
       await stellarService.invokeContractAndWait({
-        ...sdkCall(pub, { kind: 'sweepOnRevoke', deviceHash, token: (await this.getEscrowToken(deviceHash, pub)) ?? policy?.asset ?? nativeXlmSac(), agent: policy?.agent ?? params.agentPublicKey ?? pub }),
+        ...sdkCall(pub, { kind: 'sweepOnRevoke', deviceHash, token: (await this.getEscrowToken(deviceHash, pub)) ?? policy?.asset ?? nativeXlmSac() }),
         signerSecret: params.walletSecret,
         sourceAccount: account,
       })
@@ -1414,7 +1417,15 @@ export const x402 = {
     let lastError: unknown = null
     for (const t of tokens) {
       try {
-        hashes.push(await stellarService.invokeContractAndWait({ ...sdkCall(pub, { kind: 'claim', token: t }), signerSecret: walletSecret }))
+        // The contract pays at most 25 payments per claim: repeat while any
+        // are left (bounded, so a flood of tiny payments can't loop forever).
+        for (let round = 0; round < 8; round++) {
+          hashes.push(await stellarService.invokeContractAndWait({ ...sdkCall(pub, { kind: 'claim', token: t }), signerSecret: walletSecret }))
+          const left = await stellarService.readContract({
+            contractId: AppConfig.stellar.paymentEscrowContract!, method: 'pending_count', args: [addressScVal(pub), addressScVal(t)], source: pub,
+          }).catch(() => 0)
+          if (!Number(left)) break
+        }
       } catch (e: any) {
         const msg = String(e?.message ?? e)
         if (/NothingToClaim/.test(msg) || parseContractError('paymentEscrow', 'claim', msg)?.errorName === 'NothingToClaim') continue
@@ -1460,7 +1471,8 @@ export const x402 = {
     return nativeXlmSac()
   },
 
-  async getPendingBalance(merchantAddress: string, index: number = LEGACY_AGENT_INDEX): Promise<number> {
+  /** Pending tap payments for a merchant, in one token (default: the card token, USDC). */
+  async getPendingBalance(merchantAddress: string, index: number = LEGACY_AGENT_INDEX, token: string = tokenContractOf(defaultCardAsset())): Promise<number> {
     const contractId = AppConfig.stellar.paymentEscrowContract
     if (!contractId) return 0
 
@@ -1470,7 +1482,7 @@ export const x402 = {
     const result = await stellarService.readContract({
       contractId,
       method: 'pending_balance',
-      args: [addressScVal(merchantAddress)],
+      args: [addressScVal(merchantAddress), addressScVal(token)],
       source,
     })
     return Number(result)

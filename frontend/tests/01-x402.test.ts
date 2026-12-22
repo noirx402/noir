@@ -927,9 +927,9 @@ describe('x402 escrow safety (production paths)', () => {
 
     expect(order).toEqual(['revoke_agent', 'sweep_on_revoke', 'revoke'])
     expect(res).toEqual({ agentRevoked: true, sweptStroops: 70_000_000n, deviceRevoked: true })
-    // sweep must name the agent that was just revoked
+    // the sweep takes (token, device): the contract checks agent_registry itself
     const sweep = (stellarService.invokeContractAndWait as any).mock.calls.find(([p]: any) => p.method === 'sweep_on_revoke')[0]
-    expect(sdk.scValToNative(sweep.args[2])).toBe(agent)
+    expect(sweep.args).toHaveLength(2)
   })
 
   it('unlinkDevice skips steps already done and never sweeps an empty escrow', async () => {

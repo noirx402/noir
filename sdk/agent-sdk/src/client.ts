@@ -95,7 +95,8 @@ export type NoirOperation =
   | { kind: 'revokeAgent'; deviceHash: string }
   | { kind: 'fundEscrow'; deviceHash: string; token: string; amount: bigint }
   | { kind: 'defundEscrow'; deviceHash: string; token: string; amount: bigint }
-  | { kind: 'sweepOnRevoke'; deviceHash: string; token: string; agent: string }
+  /** Since the 2026-12-23 escrow the sweep takes no agent: it checks agent_registry itself. */
+  | { kind: 'sweepOnRevoke'; deviceHash: string; token: string }
 
 export type NoirOperationKind = NoirOperation['kind']
 
@@ -123,7 +124,7 @@ export function toCall(source: string, op: NoirOperation): { contract: keyof Noi
       case 'revokeDevice':
         return [a(source), deviceHashScVal(op.deviceHash)]
       case 'sweepOnRevoke':
-        return [a(op.token), deviceHashScVal(op.deviceHash), a(op.agent)]
+        return [a(op.token), deviceHashScVal(op.deviceHash)]
       case 'authorize':
         return [a(source), deviceHashScVal(op.deviceHash), a(op.merchant), a(op.asset), i128(op.amount), nativeToScVal(op.nonce, { type: 'u64' })]
       case 'pay':
@@ -236,10 +237,16 @@ export class NoirAgentClient {
     return token == null ? null : String(token)
   }
 
-  /** What a merchant can claim right now (smallest unit). */
-  async getPendingBalance(merchant: string): Promise<bigint> {
-    const val = await this.read('paymentEscrow', 'pending_balance', [new Address(merchant).toScVal()])
+  /** What a merchant can claim right now in `token` (smallest unit). */
+  async getPendingBalance(merchant: string, token: string): Promise<bigint> {
+    const val = await this.read('paymentEscrow', 'pending_balance', [new Address(merchant).toScVal(), new Address(token).toScVal()])
     return BigInt(scValToNative(val!))
+  }
+
+  /** How many authorized payments in `token` wait for the merchant's claim. */
+  async getPendingCount(merchant: string, token: string): Promise<number> {
+    const val = await this.read('paymentEscrow', 'pending_count', [new Address(merchant).toScVal(), new Address(token).toScVal()])
+    return Number(scValToNative(val!))
   }
 
   /**
@@ -299,9 +306,17 @@ export class NoirAgentClient {
     return { hash, nonce }
   }
 
-  /** Merchant collects every pending payment in `token`. */
-  async claim(p: { merchant: NoirSigner; token: string }): Promise<{ hash: string }> {
-    return this.execute(p.merchant, { kind: 'claim', token: p.token })
+  /**
+   * Merchant collects every pending payment in `token`. The contract pays at
+   * most 25 per call, so this repeats until none are left (up to `maxCalls`).
+   */
+  async claim(p: { merchant: NoirSigner; token: string; maxCalls?: number }): Promise<{ hash: string; hashes: string[] }> {
+    const hashes: string[] = []
+    for (let i = 0; i < (p.maxCalls ?? 20); i++) {
+      hashes.push((await this.execute(p.merchant, { kind: 'claim', token: p.token })).hash)
+      if ((await this.getPendingCount(p.merchant.publicKey, p.token)) === 0) break
+    }
+    return { hash: hashes[hashes.length - 1], hashes }
   }
 
   /**
@@ -323,10 +338,7 @@ export class NoirAgentClient {
     const hashes: string[] = []
     if (policy) hashes.push((await this.execute(owner, { kind: 'revokeAgent', deviceHash })).hash)
     if (escrow > 0n && token) {
-      // sweep_on_revoke takes the agent that was revoked; fall back to the device record's agent.
-      const agent = policy?.agent ?? (await this.getDeviceAgent(deviceHash))
-      if (!agent) throw new Error('unlinkDevice: cannot resolve the device agent to sweep')
-      hashes.push((await this.execute(owner, { kind: 'sweepOnRevoke', deviceHash, token, agent })).hash)
+      hashes.push((await this.execute(owner, { kind: 'sweepOnRevoke', deviceHash, token })).hash)
     }
     if (current) hashes.push((await this.execute(owner, { kind: 'revokeDevice', deviceHash })).hash)
     return { hashes, escrowReturned: escrow }

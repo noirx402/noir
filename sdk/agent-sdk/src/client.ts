@@ -83,6 +83,7 @@ export type NoirOperation =
   | { kind: 'registerDevice'; deviceHash: string; agent: string }
   | { kind: 'revokeDevice'; deviceHash: string }
   | { kind: 'authorize'; deviceHash: string; merchant: string; asset: string; amount: bigint; nonce: bigint }
+  | { kind: 'pay'; deviceHash: string; recipient: string; asset: string; amount: bigint; nonce: bigint }
   | { kind: 'claim'; token: string }
   | {
     kind: 'registerAgent'; deviceHash: string; agent: string; asset: string; maxAmount: bigint; expiresAt?: Date | null
@@ -100,13 +101,13 @@ export type NoirOperationKind = NoirOperation['kind']
 
 const OP_CONTRACT: Record<NoirOperationKind, keyof NoirContracts> = {
   registerDevice: 'deviceRegistry', revokeDevice: 'deviceRegistry',
-  authorize: 'paymentEscrow', claim: 'paymentEscrow', fundEscrow: 'paymentEscrow', defundEscrow: 'paymentEscrow',
+  authorize: 'paymentEscrow', pay: 'paymentEscrow', claim: 'paymentEscrow', fundEscrow: 'paymentEscrow', defundEscrow: 'paymentEscrow',
   sweepOnRevoke: 'paymentEscrow',
   registerAgent: 'agentRegistry', revokeAgent: 'agentRegistry',
 }
 const OP_METHOD: Record<NoirOperationKind, string> = {
   registerDevice: 'register', revokeDevice: 'revoke',
-  authorize: 'authorize', claim: 'claim', fundEscrow: 'fund_escrow', defundEscrow: 'defund_escrow',
+  authorize: 'authorize', pay: 'pay', claim: 'claim', fundEscrow: 'fund_escrow', defundEscrow: 'defund_escrow',
   sweepOnRevoke: 'sweep_on_revoke',
   registerAgent: 'register_agent', revokeAgent: 'revoke_agent',
 }
@@ -125,6 +126,8 @@ export function toCall(source: string, op: NoirOperation): { contract: keyof Noi
         return [a(op.token), deviceHashScVal(op.deviceHash), a(op.agent)]
       case 'authorize':
         return [a(source), deviceHashScVal(op.deviceHash), a(op.merchant), a(op.asset), i128(op.amount), nativeToScVal(op.nonce, { type: 'u64' })]
+      case 'pay':
+        return [a(source), deviceHashScVal(op.deviceHash), a(op.recipient), a(op.asset), i128(op.amount), nativeToScVal(op.nonce, { type: 'u64' })]
       case 'claim':
         return [a(op.token), a(source)]
       case 'registerAgent': {
@@ -277,6 +280,22 @@ export class NoirAgentClient {
     const nonce = p.nonce ?? BigInt(Date.now())
     const { deviceHash, merchant, asset, amount } = p
     const { hash } = await this.execute(p.agent, { kind: 'authorize', deviceHash, merchant, asset, amount, nonce })
+    return { hash, nonce }
+  }
+
+  /**
+   * Tap-to-pay straight to the recipient (payment_escrow.pay): the same
+   * policy checks as `authorizePayment`, and the token lands in `recipient`
+   * in the same transaction, with no claim step. Any address can receive;
+   * it needs a trustline for a classic token such as USDC, or the call
+   * reverts and nothing is debited.
+   */
+  async pay(p: {
+    agent: NoirSigner; deviceHash: string; recipient: string; asset: string; amount: bigint; nonce?: bigint
+  }): Promise<{ hash: string; nonce: bigint }> {
+    const nonce = p.nonce ?? BigInt(Date.now())
+    const { deviceHash, recipient, asset, amount } = p
+    const { hash } = await this.execute(p.agent, { kind: 'pay', deviceHash, recipient, asset, amount, nonce })
     return { hash, nonce }
   }
 

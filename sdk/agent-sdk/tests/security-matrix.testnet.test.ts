@@ -86,6 +86,11 @@ async function refusal(p: Promise<unknown>): Promise<string> {
 }
 
 const device = () => randomBytes(32).toString('hex')
+async function xlmBalance(account: string): Promise<number> {
+  const r = await fetch(`https://horizon-testnet.stellar.org/accounts/${account}`)
+  const j = await r.json() as { balances: { asset_type: string; balance: string }[] }
+  return Number(j.balances.find((b) => b.asset_type === 'native')?.balance ?? 0)
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
@@ -159,6 +164,28 @@ describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
     expect(await noir.getEscrowBalance(d1)).toBe(18n * XLM)
   })
 
+  it('P7: agent pays 1 XLM straight to the recipient (pay), with no claim step', async () => {
+    const before = await xlmBalance(stranger.publicKey())
+    const { hash } = await noir.pay({
+      agent: keypairSigner(agent.secret()), deviceHash: d1, recipient: stranger.publicKey(), asset: NATIVE, amount: 1n * XLM,
+    })
+    pass('P7', 'payment_escrow.pay 1 XLM to any address (no claim)', hash)
+    expect(await xlmBalance(stranger.publicKey())).toBeCloseTo(before + 1, 5)
+    expect(await noir.getPendingBalance(stranger.publicKey())).toBe(0n)
+    expect(await noir.getEscrowBalance(d1)).toBe(17n * XLM)
+  })
+
+  it('N14: pay is held to the same policy: over the cap and replayed nonce refused', async () => {
+    const pay = (o: { amount?: bigint; nonce?: bigint }) => exec(agent, {
+      kind: 'pay', deviceHash: d1, recipient: stranger.publicKey(), asset: NATIVE, amount: o.amount ?? XLM, nonce: o.nonce ?? BigInt(Date.now()),
+    })
+    refused('N14a', 'pay 6 XLM (cap 5 XLM)', 'AgentNotAuthorized', await refusal(pay({ amount: 6n * XLM })))
+    refused('N14b', 'pay replaying the P4 nonce', 'DuplicateAuth', await refusal(pay({ nonce })))
+    refused('N14c', 'pay signed by a stranger', 'AgentNotAuthorized', await refusal(exec(stranger, {
+      kind: 'pay', deviceHash: d1, recipient: stranger.publicKey(), asset: NATIVE, amount: XLM, nonce: BigInt(Date.now()),
+    })))
+  })
+
   // ── Reject cases ───────────────────────────────────────────────────
 
   const authorize = (signer: Keypair, o: { device?: string; merchant?: string; asset?: string; amount?: bigint; nonce?: bigint }) =>
@@ -228,7 +255,7 @@ describe.runIf(LIVE).sequential('Week 4 security matrix (live Testnet)', () => {
   it('N10: revoked agent — refused, and the escrow sweeps back to the owner', async () => {
     pass('N10 setup', 'agent_registry.revoke_agent (owner)', await exec(owner, { kind: 'revokeAgent', deviceHash: d1 }))
     refused('N10', 'authorize by the revoked agent', 'AgentNotAuthorized', await refusal(authorize(agent, {})))
-    pass('P6', 'payment_escrow.sweep_on_revoke returns the 18 XLM balance',
+    pass('P6', 'payment_escrow.sweep_on_revoke returns the 17 XLM balance',
       await call(owner, 'paymentEscrow', 'sweep_on_revoke', [addr(NATIVE), deviceHashScVal(d1), addr(agent.publicKey())]))
     expect(await noir.getEscrowBalance(d1)).toBe(0n)
   })

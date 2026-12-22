@@ -17,6 +17,7 @@ export type NoirEvent = NoirEventBase & (
   | { type: 'escrow.swept'; deviceHash: string; amount: bigint }
   | { type: 'payment.authorized'; deviceHash: string; merchant: string; amount: bigint }
   | { type: 'payment.claimed'; merchant: string; amount: bigint }
+  | { type: 'payment.paid'; deviceHash: string; recipient: string; amount: bigint }
 )
 
 export type NoirEventType = NoirEvent['type']
@@ -34,7 +35,7 @@ export const NOIR_EVENT_TYPES: readonly NoirEventType[] = [
   'device.registered', 'device.revoked',
   'agent.registered', 'agent.revoked',
   'escrow.funded', 'escrow.defunded', 'escrow.swept',
-  'payment.authorized', 'payment.claimed',
+  'payment.authorized', 'payment.claimed', 'payment.paid',
 ]
 
 /** Contract event topic symbol → our event type, per contract. */
@@ -47,6 +48,7 @@ const TOPICS: Record<keyof NoirContracts, Record<string, NoirEventType>> = {
     sweep: 'escrow.swept',
     authorize: 'payment.authorized',
     claim: 'payment.claimed',
+    pay: 'payment.paid',
   },
 }
 
@@ -93,6 +95,8 @@ export function decodeEvent(raw: rpc.Api.EventResponse, contracts: NoirContracts
         return { ...base, type, deviceHash: hex(t1), merchant: addr(t2), amount: amount(raw.value) }
       case 'payment.claimed':
         return { ...base, type, merchant: addr(t1), amount: amount(raw.value) }
+      case 'payment.paid':
+        return { ...base, type, deviceHash: hex(t1), recipient: addr(t2), amount: amount(raw.value) }
     }
   } catch {
     return null // malformed payload: skip rather than break a watcher

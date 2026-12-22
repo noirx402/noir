@@ -41,6 +41,7 @@ describe('decodeEvent', () => {
       [C.paymentEscrow, [sym('sweep'), bytes(HASH)], i128(9n), { type: 'escrow.swept', deviceHash: HASH, amount: 9n }],
       [C.paymentEscrow, [sym('authorize'), bytes(HASH), addr(merchant)], i128(3n), { type: 'payment.authorized', deviceHash: HASH, merchant, amount: 3n }],
       [C.paymentEscrow, [sym('claim'), addr(merchant)], i128(3n), { type: 'payment.claimed', merchant, amount: 3n }],
+      [C.paymentEscrow, [sym('pay'), bytes(HASH), addr(merchant)], i128(4n), { type: 'payment.paid', deviceHash: HASH, recipient: merchant, amount: 4n }],
     ]
     for (const [cid, topic, value, want] of cases) {
       expect(decodeEvent(raw(cid, topic, value), C)).toMatchObject({ ...want, contractId: cid, ledger: 100 })
@@ -151,6 +152,11 @@ describe('toCall', () => {
     expect(who).toBe(agent)
     expect(toHex(device as Uint8Array)).toBe(HASH)
     expect(rest).toEqual([merchant, asset, 5n, 7n])
+
+    const pay = toCall(agent, { kind: 'pay', deviceHash: HASH, recipient: merchant, asset, amount: 5n, nonce: 8n })
+    expect([pay.contract, pay.method]).toEqual(['paymentEscrow', 'pay'])
+    expect(pay.args.map(native).slice(2)).toEqual([merchant, asset, 5n, 8n])
+    expect(pay.args.map(native)[0]).toBe(agent)
 
     const claim = toCall(merchant, { kind: 'claim', token: asset })
     expect(claim.args.map(native)).toEqual([asset, merchant])

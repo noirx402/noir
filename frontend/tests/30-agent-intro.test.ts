@@ -15,7 +15,7 @@ describe('card agent explainer', () => {
     expect(text).toMatch(/never holds your keys/)
     expect(text).toMatch(/100 USDC a payment and 500 a day/)
     expect(text).toMatch(/XLM: 250 and 1,000/)
-    expect(text).toMatch(/Change the limits or the token anytime/)
+    expect(text).toMatch(/Change the limits anytime.*token while its tap balance is empty/)
     expect(text).toMatch(/revoke the card/)
   })
 })

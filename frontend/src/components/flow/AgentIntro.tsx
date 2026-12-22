@@ -35,7 +35,7 @@ export const AGENT_INTRO_PAGES: Page[] = [
     title: 'Limits you choose, enforced on Stellar',
     body: 'You sign the agent’s limits when you link the card. The Stellar contract refuses any payment outside them, even if someone else has the card.',
     points: [
-      `Pays with USDC (default) or XLM.`,
+      `Pays with USDC (default), another dollar stablecoin, or XLM.`,
       `Starts at ${CARD_LIMITS.USDC.perPayment} USDC a payment and ${CARD_LIMITS.USDC.daily} a day (XLM: ${CARD_LIMITS.XLM.perPayment} and ${CARD_LIMITS.XLM.daily.toLocaleString()}).`,
       'The most a lost card can ever spend is its tap balance, within those limits.',
     ],
@@ -45,7 +45,7 @@ export const AGENT_INTRO_PAGES: Page[] = [
     title: 'You stay in control',
     body: 'When someone taps your card on their phone, the request comes to this phone. You approve it unless you’ve set auto-approve for small amounts.',
     points: [
-      'Change the limits or the token anytime on the card’s page.',
+      'Change the limits anytime on the card’s page, and the token while its tap balance is empty.',
       'Freeze the card in one tap; unfreeze when you find it.',
       'Withdraw the tap balance, or revoke the card: everything returns to your main wallet.',
     ],

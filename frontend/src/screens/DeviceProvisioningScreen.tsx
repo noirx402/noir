@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   View,
   Text,
@@ -27,6 +27,9 @@ import { Colors, Spacing, Fonts, Layout, Type } from '@/constants/theme'
 import { Group, GroupControl, GroupRow, GroupValueRow } from '@/components/ui/List'
 import { CardFace } from '@/components/ui/CardFace'
 import { Segmented } from '@/components/ui/Segmented'
+import { TokenIcon } from '@/components/TokenIcon'
+import { usdStablecoins } from '@/domain/assets'
+import type { TokenBalance } from '@/types'
 import { AgentIntro, agentIntroSeen } from '@/components/flow/AgentIntro'
 import { Sheet } from '@/components/popup/Popup'
 import { Button } from '@/components/Button'
@@ -122,11 +125,30 @@ export function DeviceProvisioningScreen() {
   const [step, setStep] = useState<Step>('intro')
   // What the card holds and pays with. USDC by default: it is what QR and
   // shop payments are priced in. XLM stays available.
-  const [cardToken, setCardToken] = useState<CardTokenChoice>('USDC')
+  // Like MetaMask Card's token list: every verified dollar stablecoin on this
+  // network, then XLM. On-chain a card's policy allows exactly one token.
+  const tokenOptions = useMemo(() => [
+    ...usdStablecoins(network === 'mainnet' ? 'mainnet' : 'testnet').map((a) => ({ code: a.code, issuer: a.issuer as string | undefined, name: a.name.replace(' (testnet)', '') })),
+    { code: 'XLM', issuer: undefined as string | undefined, name: 'Stellar Lumens' },
+  ], [network])
+  const [cardToken, setCardToken] = useState<string>('USDC')
+  // Dollar stablecoins share the USDC limits; XLM has its own.
+  const limitKind: CardTokenChoice = cardToken === 'XLM' ? 'XLM' : 'USDC'
   // The limits the owner signs; they start at the token's defaults.
   const [perPayment, setPerPayment] = useState<number>(CARD_LIMITS.USDC.perPayment)
   const [daily, setDaily] = useState<number>(CARD_LIMITS.USDC.daily)
-  const chooseToken = (t: CardTokenChoice) => { setCardToken(t); setPerPayment(CARD_LIMITS[t].perPayment); setDaily(CARD_LIMITS[t].daily) }
+  const chooseToken = (code: string) => {
+    const kind: CardTokenChoice = code === 'XLM' ? 'XLM' : 'USDC'
+    if (kind !== limitKind) { setPerPayment(CARD_LIMITS[kind].perPayment); setDaily(CARD_LIMITS[kind].daily) }
+    setCardToken(code)
+  }
+  const chosen = tokenOptions.find((t) => t.code === cardToken) ?? tokenOptions[0]
+  const [walletTokens, setWalletTokens] = useState<TokenBalance[] | null>(null)
+  const walletHas = (t: { code: string; issuer?: string }): string | null => {
+    if (t.code === 'XLM') return balanceXlm && balanceXlm !== '—' ? Number(balanceXlm).toLocaleString('en-US', { maximumFractionDigits: 2 }) : null
+    const b = walletTokens?.find((x) => x.code === t.code && x.issuer === t.issuer)
+    return b ? Number(b.balance).toLocaleString('en-US', { maximumFractionDigits: 2 }) : null
+  }
   // The card-agent explainer: shown before the first link, reopenable.
   const [showIntro, setShowIntro] = useState(false)
   useEffect(() => { agentIntroSeen().then((seen) => { if (!seen) setShowIntro(true) }).catch(() => {}) }, [])
@@ -182,8 +204,9 @@ export function DeviceProvisioningScreen() {
         setFunding(false)
       }
       try {
-        const bal = await stellarService.getBalance(user.stellarPublicKey)
+        const bal = await stellarService.getBalanceStrict(user.stellarPublicKey)
         setBalanceXlm(bal.xlm.toFixed(2))
+        setWalletTokens(bal.tokens)
       } catch {
         setBalanceXlm('—')
       }
@@ -282,7 +305,7 @@ export function DeviceProvisioningScreen() {
           walletSecret: keys.stellarSecret,
           deviceHashHex: hashHex,
           agentPublicKey: _agentPubKey,
-          policy: { ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 }), token: defaultCardPolicy(cardToken).token },
+          policy: { ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 }), token: defaultCardPolicy(chosen.issuer ? { code: chosen.code, issuer: chosen.issuer } : 'XLM').token },
         })
       } catch (e: any) {
         if (e instanceof DeviceOwnedByOtherWalletError) {
@@ -540,28 +563,36 @@ export function DeviceProvisioningScreen() {
       >
         {/* Scrolls when a small phone or a large font makes the sheet taller than the screen. */}
         <ScrollView style={{ maxHeight: Math.round(screenH * 0.5) }} bounces={false} showsVerticalScrollIndicator={false}>
-          <Group raised style={styles.sheetGroupFirst}>
-            <GroupValueRow label="Card" value={displayLabel} />
-            <GroupControl label="Card pays with" value={cardToken === 'USDC' ? 'USD Coin' : 'Stellar Lumens'} last>
-              <Segmented
-                value={cardToken}
-                options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
-                onChange={chooseToken}
-              />
-            </GroupControl>
+          <Group raised style={styles.sheetGroupFirst} header="Card pays with" footer="The card holds and spends only this token. You can switch it later while its tap balance is empty.">
+            {tokenOptions.map((t, i) => {
+              const has = walletHas(t)
+              const on = t.code === cardToken
+              return (
+                <GroupRow
+                  key={t.code}
+                  iconNode={<TokenIcon asset={t.issuer ? { code: t.code, issuer: t.issuer } : 'XLM'} size={32} />}
+                  title={t.code}
+                  subtitle={has != null ? `${t.name} · ${has} in wallet` : `${t.name} · none in wallet yet`}
+                  right={on ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : undefined}
+                  last={i === tokenOptions.length - 1}
+                  onPress={() => chooseToken(t.code)}
+                  accessibilityLabel={`${t.name}${on ? ', selected' : ''}`}
+                />
+              )
+            })}
           </Group>
-          <Group raised header="Limits" footer={`In ${cardToken}, the token the card spends. Enforced on Stellar; change them anytime on the card’s page.`}>
+          <Group raised header="Limits" footer="Enforced on Stellar. Change them anytime on the card’s page.">
             <GroupControl label="Most per payment" value={`${perPayment.toLocaleString()} ${cardToken}`}>
               <Segmented
                 value={String(perPayment)}
-                options={LIMIT_PRESETS[cardToken].perPayment.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
+                options={LIMIT_PRESETS[limitKind].perPayment.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
                 onChange={(v) => { const n = Number(v); setPerPayment(n); if (n > daily) setDaily(n) }}
               />
             </GroupControl>
             <GroupControl label="Most per day" value={`${daily.toLocaleString()} ${cardToken}`} last>
               <Segmented
                 value={String(daily)}
-                options={LIMIT_PRESETS[cardToken].daily.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
+                options={LIMIT_PRESETS[limitKind].daily.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
                 onChange={(v) => { const n = Number(v); setDaily(n); if (perPayment > n) setPerPayment(n) }}
               />
             </GroupControl>
@@ -590,7 +621,7 @@ const styles = StyleSheet.create({
   textCenter: { textAlign: 'center' },
   lead: { marginTop: Spacing.sm, alignSelf: 'center', maxWidth: 320 },
   inputRow: { paddingHorizontal: Layout.gutter, paddingBottom: Layout.gutter },
-  sheetGroupFirst: { marginTop: 0 },
+  sheetGroupFirst: { marginTop: Spacing.sm },
   flex: { flex: 1 },
   header: { height: Layout.navBarHeight + Spacing.sm, paddingHorizontal: Spacing.sm, justifyContent: 'center' },
   close: { width: Layout.navBarHeight, height: Layout.navBarHeight, alignItems: 'center', justifyContent: 'center' },

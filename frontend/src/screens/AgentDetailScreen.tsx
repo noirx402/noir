@@ -13,6 +13,7 @@ import { x402, buildAgentPolicy, tokenLabel, defaultCardPolicy, CARD_LIMITS, Dev
 import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/services/paymentRelay'
 import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
+import { usdStablecoins } from '@/domain/assets'
 import { describeContractError } from '@/domain/contractErrors'
 import { Colors, FontScaleCap, Layout, Spacing, Type } from '@/constants/theme'
 import { Group, GroupControl, GroupRow, GroupValueRow } from '@/components/ui/List'
@@ -302,8 +303,13 @@ export function AgentDetailScreen() {
   const [autoChoice, setAutoChoice] = useState<string>('keep')
   // Switching what the card pays with needs an empty tap balance (the
   // escrow holds one token); the new token starts on its default limits.
-  const [tokenChoice, setTokenChoice] = useState<'keep' | CardTokenChoice>('keep')
+  // Same list as the link sheet: the verified dollar stablecoins, then XLM.
+  const tokenChoices = usdStablecoins(storeNetwork === 'mainnet' ? 'mainnet' : 'testnet')
+    .map((a) => ({ code: a.code, issuer: a.issuer as string | undefined }))
+    .concat([{ code: 'XLM', issuer: undefined }])
+  const [tokenChoice, setTokenChoice] = useState<string>('keep')
   const switching = tokenChoice !== 'keep' && tokenChoice !== unit
+  const switchTo = tokenChoices.find((t) => t.code === tokenChoice)
 
   /** New limits (or unfreeze): revoke the current policy and register the new one. */
   const handleSaveLimits = useCallback(async () => {
@@ -311,21 +317,22 @@ export function AgentDetailScreen() {
     const agentPub = agent?.publicKey ?? device.agentPublicKey
     if (!agentPub) return
     const daily = dailyChoice === 'keep' ? Number((policy?.dailyCapStroops ?? 0n) / 100_000n) / 100 : Number(dailyChoice)
-    const choice: CardTokenChoice = switching ? (tokenChoice as CardTokenChoice) : unit === 'XLM' ? 'XLM' : 'USDC'
+    // Dollar stablecoins share the USDC limits; XLM has its own.
+    const choice: CardTokenChoice = (switching ? tokenChoice : unit) === 'XLM' ? 'XLM' : 'USDC'
     const perPayment = perChoice !== 'keep' ? Number(perChoice)
       : policy && !switching ? Number(policy.maxAmountStroops / 100_000n) / 100 : CARD_LIMITS[choice].perPayment
     const dailyFinal = switching && dailyChoice === 'keep' ? CARD_LIMITS[choice].daily : daily
     const next = {
       ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: dailyFinal, expiryDays: 0 }),
-      ...(switching ? { token: defaultCardPolicy(choice).token } : {}),
+      ...(switching && switchTo ? { token: defaultCardPolicy(switchTo.issuer ? { code: switchTo.code, issuer: switchTo.issuer } : 'XLM').token } : {}),
     }
-    const shownUnit = switching ? choice : unit
+    const shownUnit = switching ? tokenChoice : unit
     const ok = await popup.sign({
       title: frozen ? `Unfreeze ${device.label}?` : 'Save new limits?',
       message: 'Signs on Stellar. Taps are refused for the few seconds the limits are being replaced.',
       icon: 'shield-checkmark-outline',
       details: [
-        ...(switching ? [{ label: 'Pays with', value: `${unit} → ${choice}` }] : []),
+        ...(switching ? [{ label: 'Pays with', value: `${unit} → ${tokenChoice}` }] : []),
         { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(next.maxAmountStroops)} ${shownUnit}` },
         { label: 'Daily limit', value: next.dailyCapStroops ? `${xlmOf(next.dailyCapStroops)} ${shownUnit}` : 'None', emphasis: true },
       ],
@@ -570,10 +577,10 @@ export function AgentDetailScreen() {
               {escrowBalance === 0n && (
                 <GroupControl label="Pays with" value={tokenChoice === 'keep' ? unit : tokenChoice}>
                   <Segmented
-                    value={tokenChoice === 'keep' ? (unit === 'XLM' ? 'XLM' : 'USDC') : tokenChoice}
+                    value={tokenChoice === 'keep' ? unit : tokenChoice}
                     // Limits picked for one token make no sense in the other.
-                    onChange={(v) => { setTokenChoice(v as CardTokenChoice); setPerChoice('keep'); setDailyChoice('keep') }}
-                    options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
+                    onChange={(v) => { setTokenChoice(v); setPerChoice('keep'); setDailyChoice('keep') }}
+                    options={[...(tokenChoices.some((t) => t.code === unit) ? [] : [{ code: unit }]), ...tokenChoices].map((t) => ({ value: t.code, label: t.code }))}
                   />
                 </GroupControl>
               )}

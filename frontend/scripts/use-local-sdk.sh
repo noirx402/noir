@@ -5,7 +5,8 @@
 #
 # The app imports SDK 0.4.0 (payment requests, NTAG 424 checks), which is not
 # on npm yet, so CI and local checks test against the SDK in this repo.
-# Release builds (EAS) still need 0.4.0 published and the dependency bumped.
+# EAS builds run it too (the eas-build-post-install script in package.json),
+# so release builds ship this SDK without an npm publish.
 #
 # Run from frontend/ after `yarn install`.
 set -euo pipefail

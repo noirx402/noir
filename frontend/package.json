@@ -11,7 +11,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:testnet": "vitest run --config vitest.testnet.config.ts",
-    "stellar": "tsx scripts/stellar-cli.ts"
+    "stellar": "tsx scripts/stellar-cli.ts",
+    "eas-build-post-install": "bash scripts/use-local-sdk.sh"
   },
   "dependencies": {
     "@expo/metro-runtime": "~57.0.3",

@@ -12,13 +12,13 @@ class SubmitError extends Error {
  * Stellar refused it: Failed. No answer: keep it Pending with its hash and let
  * txMonitor find out, so Activity never says "failed" about money that moved.
  */
-function settleFailure(localId: string, e: any): void {
-  if (e instanceof SubmitError && e.unconfirmedHash) {
+export function settleFailure(localId: string, e: any, message?: string): void {
+  if (e?.unconfirmedHash) {
     settleLocalTx(localId, { stellarTxHash: e.unconfirmedHash })
     useAppStore.getState().addPendingTxHash(e.unconfirmedHash)
     return
   }
-  settleLocalTx(localId, { status: 'failed', errorMessage: e?.message ?? 'Transaction failed' })
+  settleLocalTx(localId, { status: 'failed', errorMessage: message ?? e?.message ?? 'Transaction failed' })
 }
 
 /**

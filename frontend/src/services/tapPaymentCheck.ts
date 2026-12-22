@@ -151,7 +151,7 @@ export async function verifyTapPayment(
 
 /** Words for the merchant when a reported payment doesn't hold up. */
 export function tapRefusalMessage(reason: TapRefusal): string {
-  if (reason === 'not_found') return 'The payer’s phone said it paid, but the payment never showed up on Stellar. Nothing was received.'
+  if (reason === 'not_found') return 'The payer’s phone sent the payment, but it hasn’t shown up on Stellar. Check your balance before you charge again.'
   if (reason === 'failed') return 'The payment failed on Stellar. Nothing was received.'
   return 'The payer’s phone reported a payment that doesn’t match this sale. Nothing was received.'
 }

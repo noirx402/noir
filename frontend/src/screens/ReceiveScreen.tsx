@@ -14,16 +14,14 @@ import { Colors, Spacing, Fonts, Type, Layout } from '@/constants/theme'
 import { Toast } from '@/components/Toast'
 import { useAppStore } from '@/store/useAppStore'
 import { nfcService } from '@/services/nfc'
-import { x402 } from '@/domain/x402'
 import { stellarService } from '@/services/stellar-service'
-import { AppConfig } from '@/constants/config'
 import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { AmountEntry } from '@/components/flow/AmountEntry'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { keypadValueToNumber } from '@/lib/keypadInput'
 import { openReceipt } from '@/lib/receipt'
-import { startLocalTx, settleLocalTx } from '@/lib/localTx'
+import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, payFromLinkedCard, toStroops, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
 import { exactAmount, shortAddr, groupAddress } from '@/screens/SendScreen'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { ScreenHeader } from '@/components/ScreenHeader'
@@ -50,8 +48,10 @@ export function ReceiveScreen() {
   const [nfcState, setNfcState] = useState<'idle' | 'scanning' | 'processing'>('idle')
   const [nfcError, setNfcError] = useState('')
   const [notLinked, setNotLinked] = useState(false)
-  // Set when the tap failed because the card is short — offers "Top up".
-  const [fundCardId, setFundCardId] = useState<string | null>(null)
+  /** What the card is charged in. Picked before the tap; a card that pays in the other token is refused. */
+  const [unit, setUnit] = useState<ChargeUnit>('USDC')
+  // Set when the card is short of money or fee XLM: offers the screen that fixes it.
+  const [cardFix, setCardFix] = useState<{ id: string; mode: CardFix } | null>(null)
   const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'info'; title: string; message?: string }>({
     visible: false,
     type: 'success',
@@ -76,21 +76,20 @@ export function ReceiveScreen() {
 
   const handleNfcReceive = useCallback(async () => {
     if (amountUnits <= 0) return
-    const fail = (msg: string, linkHint = false, fundCardId: string | null = null) => {
+    const fail = (msg: string, linkHint = false, fix: typeof cardFix = null) => {
       setNfcState('idle')
       setNfcError(msg)
       setNotLinked(linkHint)
-      setFundCardId(fundCardId)
+      setCardFix(fix)
       if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
     }
 
     setNfcState('scanning')
     setNfcError('')
     setNotLinked(false)
-    setFundCardId(null)
+    setCardFix(null)
     if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
 
-    let localId: string | null = null
     try {
       const tag = await nfcService.readTag(10000)
 
@@ -105,52 +104,21 @@ export function ReceiveScreen() {
       const hashBytes = sha256(new TextEncoder().encode(tag.uid))
       const scannedHash = Buffer.from(hashBytes).toString('hex')
 
-      // Look up the card, then its agent key on this phone. Never fall back to
-      // agent 1: on a phone with several cards that paid from the wrong (often
-      // empty) agent wallet and failed.
       const linkedDevice = devices.find((d) => d.deviceUidHash === scannedHash)
       if (!linkedDevice?.agentPublicKey) {
         fail('This card isn’t linked to an agent on this phone yet.', true)
         return
       }
-      const agentIndex = await x402.resolveAgentIndex(scannedHash, linkedDevice.agentPublicKey)
-      if (agentIndex == null) {
-        fail(`${linkedDevice.label}’s agent key isn’t on this phone, so it can’t pay from here.`)
-        return
-      }
-
-      // Pay directly from the agent wallet to your address
-      const merchantAddr = user?.stellarPublicKey
-      if (!merchantAddr) throw new Error('No wallet configured')
-
-      const amountXLM = amountUnits.toFixed(7)
-      if (__DEV__) logger.debug('[Receive NFC] paying', amountXLM, 'XLM from agent to', merchantAddr.slice(0, 8))
-      // Pending in Activity (wallet and the card) while the agent pays.
-      localId = startLocalTx({
-        merchantName: `Tap · ${linkedDevice.label}`,
-        merchantId: linkedDevice.agentPublicKey,
-        amountCents: Math.round(amountUnits * 100),
-        direction: 'in',
-        deviceId: scannedHash,
+      const paid = await payFromLinkedCard({
+        device: linkedDevice,
+        unit,
+        amountStroops: toStroops(amountUnits),
+        receiptTitle: 'NFC payment received',
+      }).catch((e: any) => {
+        fail(e.message, false, e instanceof CardRefusedError && e.fix ? { id: linkedDevice.id, mode: e.fix } : null)
+        return null
       })
-      const payResult = await x402.payWithAgent({
-        agentIndex,
-        destination: merchantAddr,
-        amount: amountXLM,
-      })
-      if ('error' in payResult) {
-        settleLocalTx(localId, { status: 'failed', errorMessage: humanizeStellarError(payResult.error) })
-        const short = /balance|not enough|underfunded|budget/i.test(payResult.error)
-        fail(humanizeStellarError(payResult.error), false, short ? linkedDevice.id : null)
-        return
-      }
-      const txHash = payResult.hash
-
-      if (__DEV__) logger.debug('[Receive NFC] queued:', txHash)
-
-      // Hash attached; txMonitor flips it to confirmed when the ledger closes.
-      settleLocalTx(localId, { stellarTxHash: txHash })
-      useAppStore.getState().addPendingTxHash(txHash)
+      if (!paid) return
 
       // Refresh the wallet balance in the background — the receipt shouldn't wait on it.
       if (user?.stellarPublicKey) {
@@ -163,31 +131,18 @@ export function ReceiveScreen() {
 
       setNfcState('idle')
       setAmount('')
-      openReceipt(router, {
-        title: 'NFC payment received',
-        amountCents: amountUnits * 100, // unrounded: the receipt shows every decimal
-        assetCode: 'XLM',
-        direction: 'in',
-        // Submitted, not yet final — the receipt says so honestly.
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-        counterpartyLabel: 'From',
-        counterparty: linkedDevice.agentPublicKey,
-        hash: txHash,
-        note: `Paid by ${linkedDevice.label}`,
-      }, 'push')
+      openReceipt(router, paid.receipt, 'push')
     } catch (e: any) {
       logger.error('[Receive NFC] error:', e?.message)
-      if (localId) settleLocalTx(localId, { status: 'failed', errorMessage: humanizeStellarError(e) })
       fail(humanizeStellarError(e) || 'NFC receive failed')
     }
-  }, [amountUnits, devices, user, router])
+  }, [amountUnits, unit, devices, user, router])
 
   const resetNfc = () => {
     setNfcState('idle')
     setNfcError('')
     setNotLinked(false)
-    setFundCardId(null)
+    setCardFix(null)
   }
 
   const name = user?.displayName?.trim() || 'My wallet'
@@ -290,10 +245,17 @@ export function ReceiveScreen() {
       {mode === 'nfc' && (
         <>
           <Text style={styles.nfcPrompt}>Enter the amount, then have the payer tap their card on your phone.</Text>
+          <Segmented
+            value={unit}
+            onChange={(u) => { resetNfc(); setUnit(u) }}
+            options={CHARGE_UNITS}
+            style={styles.unit}
+          />
           <AmountEntry
             value={amount}
-            onChangeValue={(v) => { setNfcError(''); setNotLinked(false); setFundCardId(null); setAmount(v) }}
-            caption="Paid in XLM from the card’s own wallet, not its tap balance"
+            onChangeValue={(v) => { setNfcError(''); setNotLinked(false); setCardFix(null); setAmount(v) }}
+            assetCode={unit}
+            caption="Paid from the card’s tap balance"
             error={nfcError || null}
             quickAmounts={[5, 10, 25, 50]}
             ctaLabel="Tap card to receive"
@@ -303,8 +265,8 @@ export function ReceiveScreen() {
           {notLinked && (
             <TextAction label="Link this card" icon="link-outline" onPress={() => router.push('/link-device')} />
           )}
-          {fundCardId && (
-            <TextAction label="Top up this card" icon="add" onPress={() => router.push({ pathname: '/agent-fund/[id]', params: { id: fundCardId } })} />
+          {cardFix && (
+            <TextAction label={CARD_FIX_LABEL[cardFix.mode]} icon="add" onPress={() => router.push({ pathname: '/agent-fund/[id]', params: cardFix })} />
           )}
         </>
       )}
@@ -313,7 +275,7 @@ export function ReceiveScreen() {
         visible={nfcState !== 'idle'}
         variant={nfcState === 'scanning' ? 'nfc' : 'verify'}
         title={nfcState === 'scanning' ? 'Hold the card to your phone' : 'Authorizing payment'}
-        subtitle={`Receiving ${exactAmount(amountUnits)} XLM`}
+        subtitle={`Receiving ${exactAmount(amountUnits)} ${unit}`}
         steps={[
           { label: nfcState === 'scanning' ? 'Waiting for card' : 'Card detected', state: nfcState === 'scanning' ? 'active' : 'done' },
           { label: 'Agent signs the payment', state: nfcState === 'processing' ? 'active' : 'pending' },
@@ -336,6 +298,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex1: { flex: 1 },
   segment: { marginHorizontal: Layout.gutter, marginBottom: Spacing.xs },
+  unit: { marginHorizontal: Layout.gutter, marginTop: Spacing.sm },
   addressArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.lg },
   walletName: { ...Type.headline, maxWidth: '100%' },
   // QR on white, in a rounded card (like Wallet's pass barcode).

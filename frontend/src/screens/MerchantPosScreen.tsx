@@ -8,8 +8,9 @@ import { Buffer } from 'buffer'
 import { useAppStore } from '@/store/useAppStore'
 import { NFCTag } from '@/types'
 import { nfcService } from '@/services/nfc'
-import { x402, tokenLabel, assetOfToken } from '@/domain/x402'
-import { stellarService } from '@/services/stellar-service'
+import { x402 } from '@/domain/x402'
+import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, assertCardPaysIn, ensureCanReceive, payFromLinkedCard, pendingToClaim, toStroops, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
+import { keypadValueToNumber } from '@/lib/keypadInput'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
@@ -46,14 +47,19 @@ export function MerchantPosScreen() {
   const [agentMode, setAgentMode] = useState(false)
   // Waiting for a card's owner to approve on their own phone (relay).
   const [awaitingOwner, setAwaitingOwner] = useState(false)
-  const [claimable, setClaimable] = useState(0)
+  /** Waiting in the payment escrow, e.g. '25.00 USDC and 3.00 XLM'; null when nothing is. */
+  const [claimable, setClaimable] = useState<string | null>(null)
   const [claiming, setClaiming] = useState(false)
   const refreshClaimable = useCallback(async () => {
     if (!user?.stellarPublicKey) return
-    try { setClaimable(await x402.getPendingBalance(user.stellarPublicKey)) } catch { /* offline: keep the last value */ }
+    try { setClaimable(await pendingToClaim(user.stellarPublicKey)) } catch { /* offline: keep the last value */ }
   }, [user?.stellarPublicKey])
   useEffect(() => { void refreshClaimable() }, [refreshClaimable])
   const [lastError, setLastError] = useState<string | null>(null)
+  /** What the card is charged in. Picked before the tap; a card that pays in the other token is refused. */
+  const [unit, setUnit] = useState<ChargeUnit>('USDC')
+  // Set when a card linked here is short of money or fee XLM: offers the screen that fixes it.
+  const [cardFix, setCardFix] = useState<{ id: string; mode: CardFix } | null>(null)
   // Receive = tap the payer's card; Send = tap the recipient's card;
   // QR = show a payment-request QR for the amount.
   const [mode, setMode] = useState<TapMode>('receive')
@@ -61,11 +67,13 @@ export function MerchantPosScreen() {
   const [sendState, setSendState] = useState<'idle' | 'scanning' | 'resolving' | 'sending'>('idle')
   const balance = useAppStore((st) => st.balance)
 
-  const amountCents = Math.round(parseFloat(amount) * 100) || 0
+  const value = keypadValueToNumber(amount)
+  const amountCents = Math.round(value * 100)
+  const amountStroops = toStroops(value)
   const isActive = amount !== '' && parseFloat(amount) > 0
 
   const handleTap = useCallback(async () => {
-    if (amountCents <= 0) {
+    if (amountStroops <= 0n) {
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
       }
@@ -75,6 +83,7 @@ export function MerchantPosScreen() {
 
     setPaymentState('processing')
     setLastError(null)
+    setCardFix(null)
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
     }
@@ -107,29 +116,19 @@ export function MerchantPosScreen() {
 
       const linkedDevice = user ? devices.find((d) => d.deviceUidHash === scannedHash) : undefined
       let txHash: string | null = null
-      let chargedUnit = 'XLM'
-      // Pending in Activity (wallet and the card) while the payment goes through.
-      localId = startLocalTx({
-        merchantName: linkedDevice ? `Tap · ${linkedDevice.label}` : 'Tap Pay',
-        merchantId: linkedDevice?.agentPublicKey,
-        amountCents,
-        direction: 'in',
-        deviceId: scannedHash,
-      })
 
       if (linkedDevice?.agentPublicKey) {
-        logger.debug('Paying from agent wallet')
         setAgentMode(true)
-        // Never fall back to agent 1 — that paid from the wrong card.
-        const agentIndex = await x402.resolveAgentIndex(scannedHash, linkedDevice.agentPublicKey)
-        if (agentIndex == null) throw new Error(`${linkedDevice.label}’s agent key isn’t on this phone, so it can’t pay from here.`)
-        const result = await x402.payWithAgent({
-          agentIndex,
-          destination: user?.stellarPublicKey || '',
-          amount: (parseFloat(amount)).toFixed(7),
-        })
-        if ('error' in result) throw new Error(result.error)
-        txHash = result.hash
+        const paid = await payFromLinkedCard({ device: linkedDevice, unit, amountStroops, receiptTitle: 'Tap payment received' })
+          .catch((e: any) => {
+            if (e instanceof CardRefusedError && e.fix) setCardFix({ id: linkedDevice.id, mode: e.fix })
+            throw e
+          })
+        if (Platform.OS !== 'web') Haptics.notificationAsync(paid.unconfirmed ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success)
+        setPaymentState('idle')
+        setAmount('')
+        openReceipt(router, paid.receipt, 'push')
+        return
       } else {
         // Noir never signs for a card. A card linked on another phone pays
         // when its owner's phone signs: this phone sends a request signed
@@ -144,23 +143,21 @@ export function MerchantPosScreen() {
         const { walletService } = await import('@/services/wallet')
         const keys = await walletService.loadKeys()
         if (!keys?.stellarSecret) throw new Error('Unlock your wallet to take card payments.')
-        setAwaitingOwner(true)
-        // Charge in the card's own token (USDC for new cards): its contract
-        // refuses any other.
+        // Charged only in the unit shown next to the amount: a card that pays
+        // in another token is refused here, before any request goes out.
         const cardToken = await x402.cardToken(scannedHash, keys.stellarPublic)
-        chargedUnit = tokenLabel(cardToken)
-        // The card pays straight into this wallet, so it must be able to hold
-        // the token: a USDC card needs a USDC trustline here, or the payment
-        // reverts. Add it now (0.5 XLM reserve) rather than fail the tap.
-        const asset = assetOfToken(cardToken)
-        if (asset && asset !== 'native') {
-          const bal = await stellarService.getBalance(keys.stellarPublic)
-          if (!bal.tokens?.some((t) => t.code === asset.code && t.issuer === asset.issuer)) {
-            const added = await stellarService.changeTrust({ sourceSecret: keys.stellarSecret, code: asset.code, issuer: asset.issuer })
-            if ('error' in added) throw new Error(`This card pays in ${asset.code}. Add ${asset.code} to your wallet to receive it (${added.error}).`)
-          }
-        }
-        const amountStroops = BigInt(Math.round(parseFloat(amount) * 10_000_000))
+        assertCardPaysIn(cardToken, unit)
+        // The card pays straight into this wallet, so it must be able to hold the token.
+        await ensureCanReceive(cardToken, keys)
+        setAwaitingOwner(true)
+        // Pending in Activity while the owner answers.
+        localId = startLocalTx({
+          merchantName: linkedDevice ? `Tap · ${linkedDevice.label}` : 'Tap Pay',
+          amountCents,
+          direction: 'in',
+          deviceId: scannedHash,
+          assetCode: unit,
+        })
         const { id, signed } = await requestPayment({
           merchantSecret: keys.stellarSecret,
           deviceHash: scannedHash,
@@ -196,30 +193,27 @@ export function MerchantPosScreen() {
       if (txHash) {
         logger.debug('Payment queued:', txHash)
         // Hash attached; txMonitor flips it to confirmed when the ledger closes.
-        settleLocalTx(localId, { stellarTxHash: txHash })
+        if (localId) settleLocalTx(localId, { stellarTxHash: txHash })
         useAppStore.getState().addPendingTxHash(txHash)
         if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
 
         setPaymentState('idle')
         setAmount('')
-        setAgentMode(false)
         openReceipt(router, {
           title: 'Tap payment received',
-          amountCents,
-          assetCode: chargedUnit,
+          amountCents: Number(amountStroops) / 100_000, // unrounded: the receipt shows every decimal
+          assetCode: unit,
           direction: 'in',
           // Submitted, not yet final — the receipt says so honestly.
           status: 'pending',
           createdAt: new Date().toISOString(),
-          counterpartyLabel: 'From',
-          counterparty: linkedDevice?.agentPublicKey,
           hash: txHash,
           note: linkedDevice ? `Paid by ${linkedDevice.label}` : 'Paid by NFC card',
         }, 'push')
       }
     } catch (err: any) {
       logger.error('Payment error:', err)
-      // Nothing was submitted, so drop the in-flight entry rather than show it as failed.
+      // Relay only: this phone submitted nothing and can't vouch for the payer's hash, so no entry stays.
       if (localId) dropLocalTx(localId)
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
@@ -228,17 +222,18 @@ export function MerchantPosScreen() {
       setPaymentState('idle')
     } finally {
       setAwaitingOwner(false)
+      setAgentMode(false)
     }
-  }, [amount, amountCents, user, devices, router, refreshClaimable])
+  }, [amountCents, amountStroops, unit, user, devices, router, refreshClaimable])
 
   /** Collect tap payments the card owners' phones authorized into payment_escrow. */
   const handleClaim = useCallback(async () => {
-    if (claiming || claimable <= 0) return
+    if (claiming || !claimable) return
     const ok = await popup.sign({
-      title: `Claim ${formatAmount(Math.round(claimable * 100))} XLM?`,
+      title: `Claim ${claimable}?`,
       message: 'Moves card payments waiting in the payment escrow to your wallet.',
       icon: 'download-outline',
-      details: [{ label: 'Amount', value: `${formatAmount(Math.round(claimable * 100))} XLM`, emphasis: true }],
+      details: [{ label: 'Amount', value: claimable, emphasis: true }],
       confirmLabel: 'Claim',
     })
     if (!ok) return
@@ -247,19 +242,19 @@ export function MerchantPosScreen() {
       const { walletService } = await import('@/services/wallet')
       const keys = await walletService.loadKeys()
       if (!keys?.stellarSecret) throw new Error('Unlock your wallet first.')
-      const hash = await x402.claimPayments(keys.stellarSecret)
-      useAppStore.getState().addPendingTxHash(hash)
-      setClaimable(0)
+      const hashes = await x402.claimPayments(keys.stellarSecret)
+      hashes.split(',').forEach((h) => useAppStore.getState().addPendingTxHash(h))
+      setClaimable(null)
+      void refreshClaimable()
     } catch (e: any) {
       setLastError(humanizeStellarError(e))
     } finally {
       setClaiming(false)
     }
-  }, [claiming, claimable])
+  }, [claiming, claimable, refreshClaimable])
 
   /** Send mode: tap the recipient's card, sign in a sheet, pay its owner. */
   const handleTapSend = async () => {
-    const value = parseFloat(amount) || 0
     if (value <= 0 || !user?.stellarPublicKey) return
     const spendable = spendableBalance(balance.xlm, balance.subentryCount ?? 0)
     if (value > spendable) {
@@ -317,16 +312,15 @@ export function MerchantPosScreen() {
     setMode(m)
     setShowQr(false)
     setLastError(null)
+    setCardFix(null)
   }
 
-  const value = parseFloat(amount) || 0
   const { width: screenW, height: screenH } = useWindowDimensions()
   // Fits between the amount and the keypad on a 360×785 phone; bigger phones get up to 160.
   const pulseSize = Math.round(Math.min(160, screenW * 0.4, screenH * 0.18))
   const waitingForCard = mode === 'receive' && paymentState === 'processing'
   const hint = mode === 'receive'
-    // The amount is entered as XLM, but a card linked elsewhere is charged in its own token.
-    ? `Tap the payer’s card to take this amount.${relayConfigured() ? ' A card from another wallet may pay it in USDC.' : ''}`
+    ? 'Tap the payer’s card to take this amount from its tap balance.'
     : mode === 'send'
       ? 'Tap the recipient’s card to pay its owner.'
       : 'Show a QR code the payer scans with any Stellar wallet.'
@@ -371,15 +365,21 @@ export function MerchantPosScreen() {
           <View style={styles.amountArea}>
             {/* While the phone waits for the card, the radar sits centred above the amount. */}
             {waitingForCard ? <NfcScanPulse size={pulseSize} /> : null}
-            <AmountText value={amount} size={waitingForCard ? 40 : 52} />
+            <AmountText value={amount} size={waitingForCard ? 40 : 52} asset={mode === 'receive' ? unit : 'XLM'} />
+            {mode === 'receive' && !waitingForCard ? (
+              <Segmented value={unit} onChange={(u) => { setLastError(null); setCardFix(null); setUnit(u) }} options={CHARGE_UNITS} style={styles.unit} />
+            ) : null}
             <Text style={styles.hint} accessibilityLiveRegion="polite">{waitingForCard ? (awaitingOwner ? 'Waiting for the card’s owner to approve' : 'Hold the card to the back of the phone') : hint}</Text>
             {lastError ? <ErrorMessage message={lastError} variant="inline" /> : null}
+            {cardFix ? (
+              <TextAction label={CARD_FIX_LABEL[cardFix.mode]} icon="add" onPress={() => router.push({ pathname: '/agent-fund/[id]', params: cardFix })} />
+            ) : null}
           </View>
-          {claimable > 0 ? (
+          {claimable ? (
             <Group style={styles.claim}>
               <GroupRow
                 icon="download-outline"
-                title={`${formatAmount(Math.round(claimable * 100))} XLM to claim`}
+                title={`${claimable} to claim`}
                 subtitle={claiming ? 'Claiming…' : 'Card payments held in the payment escrow'}
                 chevron
                 last
@@ -387,7 +387,8 @@ export function MerchantPosScreen() {
               />
             </Group>
           ) : null}
-          <NumericKeypad value={amount} onChangeValue={(v) => { setLastError(null); setAmount(v) }} maxDigits={8} />
+          <NumericKeypad value={amount} // The amount can't change once the card is being charged.
+            onChangeValue={(v) => { if (waitingForCard) return; setLastError(null); setCardFix(null); setAmount(v) }} maxDigits={8} />
           <View style={styles.footer}>
             {mode === 'receive' ? (
               <Button
@@ -428,6 +429,7 @@ const styles = StyleSheet.create({
   amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter },
   segment: { marginHorizontal: Layout.gutter, marginTop: Spacing.xs },
   qrArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingVertical: Spacing.lg, paddingHorizontal: Layout.gutter },
+  unit: { alignSelf: 'stretch' },
   hint: { ...Type.subhead, textAlign: 'center', maxWidth: 320 },
   claim: { marginTop: 0, marginHorizontal: Layout.gutter, marginBottom: Spacing.sm },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },

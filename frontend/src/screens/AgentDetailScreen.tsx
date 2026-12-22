@@ -24,6 +24,9 @@ import { useHorizonPayments } from '@/hooks/useHorizonPayments'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { openReceipt } from '@/lib/receipt'
 import { formatAmount, shortAddress } from '@/lib/txFormat'
+import { humanizeStellarError } from '@/lib/stellarErrors'
+import { spendableBalance } from '@/lib/stellarAccount'
+import { stellarService } from '@/services/stellar-service'
 import { cardTotalCents } from '@/lib/cardBalances'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { ErrorState } from '@/components/ui/ErrorState'
@@ -40,13 +43,18 @@ function describeExpiry(expiresAt: bigint): string {
   return ms <= Date.now() ? `Expired ${label}` : label
 }
 
+/** Left in the card's account for fees when its spare XLM is returned. */
+const KEEP_FEE_XLM = 1
+
+/** The card is revoked on Stellar, but its agent's own XLM isn't back yet. */
+class SweepFailedError extends Error {}
+
 export function AgentDetailScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const { id } = useLocalSearchParams<{ id: string }>()
   const { user, devices, transactions, removeDevice, network: storeNetwork } = useAppStore()
   const [agent, setAgent] = useState<AgentWallet | null>(null)
-  const [agentIndex, setAgentIndex] = useState<number | null>(null)
   const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'info' | 'error'; title: string; message?: string }>({
     visible: false, type: 'success', title: '',
   })
@@ -89,10 +97,10 @@ export function AgentDetailScreen() {
       // Fall back: match a live agent by the device's stored agentPublicKey.
       const all = await x402.listAgents()
       const match = all.find((a) => a.publicKey === device.agentPublicKey)
-      idx = match?.index ?? 1
+      // Agent 1 only for a card saved before cards recorded their agent key.
+      idx = match?.index ?? (device.agentPublicKey ? null : 1)
     }
-    setAgentIndex(idx)
-    const a = await x402.getAgent(idx)
+    const a = idx == null ? null : await x402.getAgent(idx)
     setAgent(a)
 
     // On-chain escrow balance + delegation policy. Simulated from the owner
@@ -213,8 +221,8 @@ export function AgentDetailScreen() {
       if (!keys?.stellarSecret) throw new Error('No wallet configured')
       const mainWallet = Keypair.fromSecret(keys.stellarSecret).publicKey()
 
-      let idx = agentIndex ?? (await x402.getAgentIndexForDevice(device.deviceUidHash))
-      if (idx == null) idx = 1
+      // Never fall back to agent 1 here: retiring wipes keys, and those would be another card's.
+      const idx = await x402.resolveAgentIndex(device.deviceUidHash, device.agentPublicKey)
 
       // 1. On-chain: revoke agent → return escrow → revoke device. Throws
       //    (and we stop here, keeping the device + agent keys) if any step
@@ -226,12 +234,14 @@ export function AgentDetailScreen() {
       })
 
       // 2. PERMANENT retire: sweep the agent wallet's own XLM back to the
-      //    owner, wipe its keys, and retire its HD index.
-      try {
+      //    owner, wipe its keys, and retire its HD index. If the XLM couldn't
+      //    be returned, stop: the card and its key stay, so it can be retried.
+      if (idx != null) {
         const result = await x402.retireAgent(idx, mainWallet)
-        if ('error' in result) logger.warn('Agent retire/sweep reported:', result.error)
-      } catch (e: any) {
-        logger.warn('Agent retire error:', e?.message)
+        if ('error' in result) {
+          if (!('empty' in result && result.empty)) throw new SweepFailedError(result.error)
+          logger.debug('Agent retire: nothing to return', result.error)
+        }
       }
 
       // 3. Local cleanup.
@@ -252,12 +262,12 @@ export function AgentDetailScreen() {
         visible: true,
         type: 'error',
         title: 'Couldn’t revoke the card',
-        message: `${describeContractError('payment_escrow', e)} The card stays here until every step is done, so you can safely try again.`,
+        message: `${e instanceof SweepFailedError ? `Its XLM for fees couldn’t be returned yet: ${e.message}` : describeContractError('payment_escrow', e)} The card stays here until every step is done, so you can safely try again.`,
       })
     } finally {
       setRemoving(false)
     }
-  }, [device, agent, agentIndex, removing, removeDevice, router])
+  }, [device, agent, removing, removeDevice, router, unit])
 
   /** Freeze (issue #H): revoke the agent on-chain so the next tap fails. The tap balance stays. */
   const handleFreeze = useCallback(async () => {
@@ -368,7 +378,7 @@ export function AgentDetailScreen() {
     } finally {
       setWithdrawing(false)
     }
-  }, [device, router])
+  }, [device, router, unit])
 
   const handleWithdraw = useCallback(() => {
     if (!device || withdrawing || !escrowBalance || escrowBalance <= 0n) return
@@ -384,7 +394,42 @@ export function AgentDetailScreen() {
       ],
       confirmLabel: 'Withdraw',
     }).then((ok) => { if (ok) runWithdraw(amount) })
-  }, [device, withdrawing, escrowBalance, runWithdraw])
+  }, [device, withdrawing, escrowBalance, runWithdraw, unit])
+
+  // XLM in the agent's own account only pays fees. Anything beyond that (say,
+  // an older top-up) can go back without revoking the card.
+  const [returningXlm, setReturningXlm] = useState(false)
+  const handleReturnXlm = useCallback(async () => {
+    if (!device || returningXlm) return
+    const ok = await popup.sign({
+      title: 'Return spare XLM?',
+      message: `Moves this card’s XLM to your main wallet and leaves ${KEEP_FEE_XLM} XLM for network fees, plus the 1 XLM Stellar keeps in the account.`,
+      icon: 'arrow-undo-outline',
+      details: [
+        { label: 'From', value: `${device.label} · XLM for fees` },
+        { label: 'To', value: 'Main wallet' },
+      ],
+      confirmLabel: 'Return XLM',
+    })
+    if (!ok) return
+    setReturningXlm(true)
+    try {
+      const idx = await x402.resolveAgentIndex(device.deviceUidHash, device.agentPublicKey)
+      if (idx == null || !user?.stellarPublicKey) throw new Error('This card’s agent key isn’t on this phone.')
+      const r = await x402.sweepAgentFunds(user.stellarPublicKey, idx, KEEP_FEE_XLM)
+      if ('error' in r) throw Object.assign(new Error(r.error), { unconfirmedHash: r.unconfirmedHash })
+      stellarService.invalidateBalance(user.stellarPublicKey)
+      if (device.agentPublicKey) stellarService.invalidateBalance(device.agentPublicKey)
+      setToast({ visible: true, type: 'success', title: 'XLM returned', message: 'It’s back in your main wallet.' })
+      await loadAgentRef.current()
+    } catch (e: any) {
+      setToast(e?.unconfirmedHash
+        ? { visible: true, type: 'info', title: 'Not confirmed yet', message: 'Stellar didn’t answer in time. Check your balance before you try again.' }
+        : { visible: true, type: 'error', title: 'Couldn’t return the XLM', message: humanizeStellarError(e) })
+    } finally {
+      setReturningXlm(false)
+    }
+  }, [device, returningXlm, user?.stellarPublicKey])
 
   // Live: any payment touching the agent account (top-up, tap, payout)
   // refreshes balances without pull-to-refresh. Bursts are coalesced.
@@ -418,8 +463,10 @@ export function AgentDetailScreen() {
     : chainStatus === 'mismatch' ? 'Different agent on Stellar'
     : registering ? 'Syncing to Stellar…' : 'Not authorized'
   const statusColor = authorized ? Colors.success : chainStatus === null || registering ? Colors.labelSecondary : Colors.warning
-  // One funding action: "Top up" funds the agent wallet, which taps pay from.
-  const openFund = () => router.push({ pathname: '/agent-fund/[id]', params: { id: device!.id } })
+  // Taps pay from the tap balance, so "Top up" adds to that. Fee XLM has its own row.
+  const openFund = () => router.push({ pathname: '/agent-fund/[id]', params: { id: device!.id, mode: 'escrow' } })
+  const openFees = () => router.push({ pathname: '/agent-fund/[id]', params: { id: device!.id, mode: 'topup' } })
+  const agentXlm = agent ? agent.balanceStroops / 10_000_000 : 0
   const explorer = (pub: string) =>
     Linking.openURL(`https://stellar.expert/explorer/${storeNetwork === 'testnet' ? 'testnet' : 'public'}/account/${pub}`)
 
@@ -432,6 +479,7 @@ export function AgentDetailScreen() {
     )
   }
 
+  const canReturnXlm = spendableBalance(agentXlm, 0, KEEP_FEE_XLM) >= 0.01
   const canWithdraw = !withdrawing && !!escrowBalance && escrowBalance > 0n
 
   return (
@@ -455,7 +503,7 @@ export function AgentDetailScreen() {
         {/* Wallet-style card: name, balance with its unit, on-chain status. */}
         <CardFace
           label={device.label}
-          caption="Card balance"
+          caption="Tap balance"
           amount={balanceXlm}
           unit={unit}
           status={statusText}
@@ -486,11 +534,19 @@ export function AgentDetailScreen() {
         <Group header="Card">
           <GroupValueRow label="Status" value={device.status.charAt(0).toUpperCase() + device.status.slice(1)} valueStyle={{ color: device.status === 'active' ? Colors.success : Colors.warning }} />
           <GroupValueRow label="Agent" value={shortAddress(agent?.publicKey ?? device.agentPublicKey) || 'None'} mono />
-          {unit !== 'XLM' && agent && <GroupValueRow label="XLM for fees" value={formatAmount(Math.round(agent.balanceStroops / 100_000))} />}
           <GroupValueRow label="Tag" value={tagSummary(device.tagModel)} />
           <GroupValueRow label="Linked" value={new Date(device.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} last={!device.lastTapAt} />
           {device.lastTapAt && <GroupValueRow label="Last tap" value={new Date(device.lastTapAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} last />}
         </Group>
+
+        {agent && (
+          <Group header="Network fees" footer="Taps pay from the tap balance. This XLM only pays Stellar’s network fees, and Stellar keeps 1 XLM of it in the card’s account.">
+            <GroupRow icon="flash-outline" title="XLM for fees" subtitle="Add more" value={`${formatAmount(Math.floor(agentXlm * 100))} XLM`} chevron onPress={openFees} last={!canReturnXlm} />
+            {canReturnXlm && (
+              <GroupRow icon="arrow-undo-outline" title={returningXlm ? 'Returning…' : 'Return spare XLM'} subtitle="To your main wallet" chevron last onPress={returningXlm ? undefined : handleReturnXlm} />
+            )}
+          </Group>
+        )}
 
         <Group header="Spending limits">
           <GroupValueRow label="Per payment" value={limitText} />

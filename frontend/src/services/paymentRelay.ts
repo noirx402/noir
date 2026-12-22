@@ -266,7 +266,14 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
     await finishSun().catch(() => {})
     await deps.report(id, card, { status: 'paid', txHash }).catch(() => {})
     return { outcome: 'paid', txHash }
-  } catch (e) {
+  } catch (e: any) {
+    // Submitted, but Stellar never answered: it may still be paid, so don't
+    // say it failed. The payee checks this hash on-chain before accepting it.
+    if (e?.unconfirmedHash) {
+      await finishSun().catch(() => {})
+      await deps.report(id, card, { status: 'paid', txHash: e.unconfirmedHash }).catch(() => {})
+      return { outcome: 'paid', txHash: e.unconfirmedHash }
+    }
     return decline(`Payment failed: ${(e as Error)?.message ?? e}`.slice(0, 120))
   }
 }

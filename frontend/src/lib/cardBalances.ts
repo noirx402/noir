@@ -5,7 +5,7 @@ import type { Device } from '@/types'
 
 /** On-chain money behind one linked card, in cents (2-dp display units). null = not loaded. */
 export interface CardBalance {
-  /** XLM held by the card's agent wallet. On a card that pays in another token it only covers fees. */
+  /** XLM held by the card's agent wallet. It only covers network fees; taps never spend it. */
   agentCents: number | null
   /** Tap balance locked in the payment escrow, in the card's own token. */
   tapCents: number | null
@@ -14,15 +14,13 @@ export interface CardBalance {
 }
 
 /**
- * The one balance shown for a card everywhere, in the card's own token. The
- * agent wallet holds XLM, so it counts only on an XLM card: adding it to a
- * USDC balance would mix two currencies. null = not loaded.
+ * The one balance shown for a card everywhere: what a tap can spend, in the
+ * card's own token. The agent wallet's XLM only pays fees, so it is shown
+ * apart, on the card's page. null = not loaded.
  */
 export function cardTotalCents(b: CardBalance | null | undefined): number | null {
   if (!b || !b.unit) return null
-  if (b.unit !== 'XLM') return b.tapCents
-  if (b.agentCents == null && b.tapCents == null) return null
-  return (b.agentCents ?? 0) + (b.tapCents ?? 0)
+  return b.tapCents
 }
 
 /** Sum of all cards, kept apart per token, largest first. Never adds two currencies. */

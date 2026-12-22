@@ -161,7 +161,7 @@ export function DashboardScreen() {
     }, [onRefresh])
   )
 
-  // Real money on each card (agent wallet + tap balance), not its spending limit.
+  // Real money on each card (its tap balance), not its spending limit.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false

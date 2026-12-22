@@ -133,6 +133,11 @@ function noAnswer(err: any): boolean {
   return status === undefined || status === 504
 }
 
+/** An error for a submitted transaction whose outcome isn't known: callers keep it pending, not failed. */
+function unconfirmed(message: string, unconfirmedHash: string): Error {
+  return Object.assign(new Error(message), { unconfirmedHash })
+}
+
 /**
  * Fail fast instead of hanging forever. Horizon and Soroban RPC calls on the
  * public testnet regularly stall without an HTTP error, and the SDK configures
@@ -929,10 +934,14 @@ export class StellarService {
         error: errMsg,
         source: sourcePub.slice(0, 8) + '...',
       })
-      throw new Error(`Failed to submit transaction: ${errMsg}`)
+      // No answer is not a refusal: the transaction may still be applied.
+      throw unconfirmed(`Failed to submit transaction: ${errMsg}`, Buffer.from(prepared.hash()).toString('hex'))
     }
 
     const hash = sendResult.hash
+
+    // Not queued by the network, so it can't be applied.
+    if (sendResult.status === 'TRY_AGAIN_LATER') throw new Error('The Stellar network is busy. Nothing was sent. Try again in a moment.')
 
     if (sendResult.status === 'ERROR') {
       const errXdr = sendResult.errorResultXdr
@@ -940,6 +949,11 @@ export class StellarService {
         hash,
         errorResultXdr: errXdr,
       })
+      // Refused as a whole (fee, sequence, signature): it never ran and can't be applied.
+      const txCode = sendResult.errorResult?.result?.()?.switch?.()?.name
+      if (txCode && txCode !== 'txFailed') {
+        throw Object.assign(new Error(`Transaction error: ${txCode}`), txCode === 'txInsufficientBalance' ? { feeNeededXlm: Number(prepared.fee) / 1e7 } : {})
+      }
       // Network rejected at submission stage. Decode the rejection so the
       // caller can distinguish already-registered (#3/#4) from real failures
       // instead of silently proceeding.
@@ -995,6 +1009,7 @@ export class StellarService {
 
     for (let i = 0; i < 60; i++) {
       const result: any = await withTimeout(this.soroban.getTransaction(hash), '[invokeContractAndWait getTransaction]', 15000)
+        .catch((e: any) => { throw unconfirmed(e?.message ?? String(e), hash) })
       if (result.status === 'SUCCESS') {
         return hash
       }
@@ -1019,7 +1034,7 @@ export class StellarService {
       await new Promise(r => setTimeout(r, 1000))
     }
 
-    throw new Error('Transaction timed out after 60s')
+    throw unconfirmed('Transaction timed out after 60s', hash)
   }
 
   async getTransactionStatus(hash: string): Promise<{

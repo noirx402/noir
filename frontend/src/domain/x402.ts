@@ -707,7 +707,7 @@ export const x402 = {
         destination: agentPub,
         amount: amountXlm.toFixed(7),
       })
-      if ('error' in created) throw new Error(created.error)
+      if ('error' in created) throw Object.assign(new Error(created.error), { unconfirmedHash: created.unconfirmedHash })
       return created.hash
     }
 
@@ -717,7 +717,7 @@ export const x402 = {
       amount: amountXlm.toFixed(7),
       assetCode: 'XLM',
     })
-    if ('error' in result) throw new Error(result.error)
+    if ('error' in result) throw Object.assign(new Error(result.error), { unconfirmedHash: result.unconfirmedHash })
     return result.hash
   },
 
@@ -731,27 +731,36 @@ export const x402 = {
    * the sweep must leave the reserve (plus a small fee buffer) behind. The
    * reserve stays locked in the agent account — which is fine: retire does not
    * merge/delete the account, it just stops the app from using it.
+   *
+   * `keepXlm` stays behind on top of the reserve (default: enough for this
+   * payment's fee). `empty` marks "nothing to return", as opposed to a sweep
+   * that failed and must be tried again.
    */
-  async sweepAgentFunds(destination: string, index: number = LEGACY_AGENT_INDEX): Promise<{ hash: string } | { error: string }> {
+  async sweepAgentFunds(destination: string, index: number = LEGACY_AGENT_INDEX, keepXlm = 0.01): Promise<{ hash: string } | { error: string; empty?: true; unconfirmedHash?: string }> {
     const secret = await SecureStore.getItemAsync(legacySecretKey(index))
     if (!secret) return { error: 'No agent wallet' }
 
     const agentPub = Keypair.fromSecret(secret).publicKey()
-    const exists = await stellarService.accountExists(agentPub)
-    if (!exists) return { error: 'Agent wallet is empty — nothing to recover' }
-
-    const bal = await stellarService.getBalance(agentPub)
+    // Strict: a network failure must not read as "empty", or a revoke would
+    // wipe the key while the account still holds XLM.
+    stellarService.invalidateBalance?.(agentPub)
+    let bal: { xlm: number; subentryCount?: number }
+    try {
+      bal = await stellarService.getBalanceStrict(agentPub)
+    } catch (e: any) {
+      return { error: humanizeStellarError(e) }
+    }
+    if (bal.xlm <= 0) return { error: 'Agent wallet is empty — nothing to recover', empty: true }
 
     // A Stellar account can never spend below its minimum balance. Use the
     // shared account rules so the reserve math lives in one place, and hold
     // back a comfortable fee cushion so the sweep never hits op_underfunded.
-    const FEE_BUFFER_XLM = 0.01
-    const sweepable = spendableBalance(bal.xlm, bal.subentryCount ?? 0, FEE_BUFFER_XLM)
+    const sweepable = spendableBalance(bal.xlm, bal.subentryCount ?? 0, keepXlm)
     if (sweepable <= 0) {
       logger.debug(
         `[x402] agent ${agentPub} below reserve: xlm=${bal.xlm} min=${minimumBalance(bal.subentryCount ?? 0)}`,
       )
-      return { error: 'Agent wallet has no recoverable funds above the reserve' }
+      return { error: 'Agent wallet has no recoverable funds above the reserve', empty: true }
     }
 
     return stellarService.submitPayment({
@@ -770,6 +779,7 @@ export const x402 = {
    * device hash and wallet secret.
    *
    * Returns the sweep result so the caller can surface the recovery tx hash.
+   * If the XLM couldn't be returned, nothing is wiped, so it can be retried.
    */
   async retireAgent(index: number, ownerAddress: string): Promise<{ hash: string } | { error: string } | { skipped: true }> {
     const secret = await SecureStore.getItemAsync(legacySecretKey(index))
@@ -788,6 +798,7 @@ export const x402 = {
       logger.warn(`[x402] sweep during retire failed: ${e?.message ?? e}`)
       sweep = { error: e?.message ?? 'sweep failed' }
     }
+    if ('error' in sweep && !('empty' in sweep && sweep.empty)) return sweep
 
     // Wipe local keys/metadata.
     await SecureStore.deleteItemAsync(legacySecretKey(index))
@@ -1474,13 +1485,13 @@ export const x402 = {
     return nativeXlmSac()
   },
 
-  /** Pending tap payments for a merchant, in one token (default: the card token, USDC). */
+  /** Pending tap payments for a merchant, in one token's smallest units (default: the card token, USDC). */
   async getPendingBalance(merchantAddress: string, index: number = LEGACY_AGENT_INDEX, token: string = tokenContractOf(defaultCardAsset())): Promise<number> {
     const contractId = AppConfig.stellar.paymentEscrowContract
     if (!contractId) return 0
 
-    const source = await SecureStore.getItemAsync(legacyPublicKey(index))
-    if (!source) return 0
+    // A merchant without any card of their own can still have payments waiting.
+    const source = await SecureStore.getItemAsync(legacyPublicKey(index)) ?? merchantAddress
 
     const result = await stellarService.readContract({
       contractId,

@@ -16,8 +16,9 @@ import { openReceipt } from '@/lib/receipt'
 import { startLocalTx, settleLocalTx, dropLocalTx } from '@/lib/localTx'
 import { describeContractError } from '@/domain/contractErrors'
 import { Colors, Spacing, Layout, Type } from '@/constants/theme'
-import { Group, GroupValueRow } from '@/components/ui/List'
+import { Group, GroupValueRow, TextAction } from '@/components/ui/List'
 import { logger } from '@/lib/logger'
+import { settleFailure } from '@/lib/sendPayment'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
@@ -32,19 +33,19 @@ interface AgentLookup {
   pub: string | null
 }
 
-/** Stellar needs 1 XLM (2 × 0.5 base reserve) to open a brand-new account. */
-const MIN_CREATE_ACCOUNT_XLM = 1
+/** A new account locks 1 XLM (2 × 0.5 base reserve), so 1 more is left for fees. */
+const MIN_CREATE_ACCOUNT_XLM = 2
 
 const COPY: Record<Mode, { title: string; explainer: string; cta: string; receiptTitle: string; note: string }> = {
-  // "Top up" — the one funding action in the UI. It funds the card's
-  // agent wallet, which is what a tap pays from.
+  // XLM for the card's agent wallet. It only pays network fees: a tap never spends it.
   topup: {
-    title: 'Top up',
-    explainer: 'Moves XLM from your main wallet to this card. If you revoke the card, what’s left comes back to your main wallet.',
+    title: 'Add XLM for fees',
+    explainer: 'Pays Stellar’s network fees when this card is tapped. The payments themselves come from the tap balance. If you revoke the card, what’s left returns to your main wallet, except the 1 XLM Stellar keeps in its account.',
     cta: 'Review',
-    receiptTitle: 'Card top-up',
-    note: 'Balance for',
+    receiptTitle: 'XLM for card fees',
+    note: 'Network fees for',
   },
+  // The main funding action and the default: taps pay from this.
   escrow: {
     title: 'Add to tap balance',
     explainer: 'Holds funds in a Stellar contract for this card. Taps are paid from it, within the card’s limits. You can withdraw what’s left at any time.',
@@ -57,7 +58,7 @@ const COPY: Record<Mode, { title: string; explainer: string; cta: string; receip
 export function AgentFundScreen() {
   const router = useRouter()
   const { id, mode: modeParam } = useLocalSearchParams<{ id: string; mode?: string }>()
-  const mode: Mode = modeParam === 'escrow' ? 'escrow' : 'topup'
+  const mode: Mode = modeParam === 'topup' ? 'topup' : 'escrow'
   const copy = COPY[mode]
   const { devices, user, balance } = useAppStore()
   const device = devices.find((d) => d.id === id) ?? null
@@ -66,7 +67,7 @@ export function AgentFundScreen() {
   const [step, setStep] = useState<'amount' | 'review'>('amount')
   // Seed from the cached dashboard balance so the screen is usable instantly; refreshed below.
   const [spendable, setSpendable] = useState<number | null>(
-    balance.xlm > 0 ? spendableBalance(balance.xlm, balance.subentryCount ?? 0) : null,
+    mode === 'topup' && balance.xlm > 0 ? spendableBalance(balance.xlm, balance.subentryCount ?? 0) : null,
   )
   const [balanceFailed, setBalanceFailed] = useState(false)
   const [agentPub, setAgentPub] = useState<string | null>(null)
@@ -85,10 +86,12 @@ export function AgentFundScreen() {
   // The tap balance is held in the card's token (USDC by default); a top-up
   // of the card's agent wallet is always XLM, which pays its network fees.
   const [token, setToken] = useState<string | null>(null)
-  const unit = mode === 'escrow' && token ? tokenLabel(token) : 'XLM'
+  const [tokenFailed, setTokenFailed] = useState(false)
+  // Until the card's token is known, no unit is shown and nothing can be sent.
+  const unit = mode === 'topup' ? 'XLM' : token ? tokenLabel(token) : ''
   useEffect(() => {
     if (mode !== 'escrow' || !device || !user?.stellarPublicKey) return
-    x402.cardToken(device.deviceUidHash, user.stellarPublicKey).then(setToken).catch(() => {})
+    x402.cardToken(device.deviceUidHash, user.stellarPublicKey).then(setToken).catch(() => setTokenFailed(true))
   }, [mode, device?.id, user?.stellarPublicKey])
 
   // Main-wallet balance in that unit, refreshed in the background.
@@ -148,13 +151,15 @@ export function AgentFundScreen() {
     return null
   })()
 
-  const caption = spendable != null
+  const caption = tokenFailed
+    ? 'Couldn’t check which token this card uses. Check your connection and open this screen again.'
+    : spendable != null
     ? `Available ${formatAmount(Math.floor(spendable * 100))} ${unit} in your main wallet`
     : balanceFailed ? 'Couldn’t check your balance. Check your connection.' : 'Checking your balance…'
   const cardLabel = device?.label ?? 'this card'
 
   const submit = async () => {
-    if (!device || processing) return
+    if (!device || processing || !unit) return
     setError(null)
     const steps = (active: number) => stepsAt(
       ['Finding your card', 'Signing with your wallet', mode === 'topup' ? 'Sending to your card' : 'Adding to the tap balance', 'Confirming on Stellar'],
@@ -164,8 +169,9 @@ export function AgentFundScreen() {
     setProcessing(steps(0))
     // Shows in Activity (wallet and this card) as Pending straight away.
     const localId = startLocalTx({
-      merchantName: `Top up · ${cardLabel}`,
+      merchantName: `${mode === 'topup' ? 'Card fees' : 'Top up'} · ${cardLabel}`,
       amountCents: Math.round(value * 100),
+      assetCode: unit,
       direction: 'out',
       deviceId: device.deviceUidHash,
     })
@@ -174,7 +180,7 @@ export function AgentFundScreen() {
       const { walletService } = await import('@/services/wallet')
       const keysP = walletService.loadKeys()
       const lookup = await (lookupRef.current ?? startLookup())
-      if (mode === 'topup' && lookup.index == null) throw new Error('This card’s agent key isn’t on this phone, so it can’t be topped up from here.')
+      if (mode === 'topup' && lookup.index == null) throw new Error('This card’s agent key isn’t on this phone, so it can’t get XLM for fees from here.')
       setProcessing(steps(1))
       const keys = await keysP
       if (!keys?.stellarSecret) throw new Error('This phone has no keys for your wallet. Import it again, then retry.')
@@ -204,14 +210,15 @@ export function AgentFundScreen() {
         note: `${copy.note} ${cardLabel}`,
       })
     } catch (e: any) {
-      // Failed before anything was sent → no activity entry; after → a failed one.
-      if (reachedNetwork) settleLocalTx(localId, { status: 'failed', errorMessage: e?.message ?? 'Transaction failed' })
+      // Failed before anything was sent → no activity entry; after → a failed one,
+      // or still pending when Stellar never answered.
+      if (reachedNetwork) settleFailure(localId, e)
       else dropLocalTx(localId)
       setProcessing(null)
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {})
       if (e instanceof InsufficientFundsError || e instanceof DeviceNotLinkedError || e instanceof DeviceOwnedByOtherWalletError) setError(e.message)
       // Escrow failures carry payment_escrow error codes; a top-up is a plain payment.
-      else setError(mode === 'escrow' ? describeContractError('payment_escrow', e) : humanizeStellarError(e))
+      else setError(mode === 'escrow' || e?.unconfirmedHash ? describeContractError('payment_escrow', e) : humanizeStellarError(e))
       setStep('amount')
     }
   }
@@ -237,11 +244,14 @@ export function AgentFundScreen() {
             caption={caption}
             assetCode={unit}
             error={error ?? validation}
-            quickAmounts={[10, 25, 50, 100]}
+            quickAmounts={mode === 'topup' ? [5, 10, 25, 50] : [10, 25, 50, 100]}
             ctaLabel="Review"
             onSubmit={() => setStep('review')}
-            ctaDisabled={value <= 0 || !!validation}
+            ctaDisabled={value <= 0 || !!validation || !unit}
           />
+          {mode === 'escrow' && unit && unit !== 'XLM' && spendable != null && (spendable <= 0 || value > spendable) ? (
+            <TextAction label={`Swap XLM to ${unit}`} icon="swap-horizontal-outline" onPress={() => router.push('/swap')} />
+          ) : null}
         </>
       ) : (
         <View style={styles.flex}>
@@ -253,14 +263,14 @@ export function AgentFundScreen() {
             </View>
             <Group footer={copy.explainer} style={styles.reviewGroup}>
               <GroupValueRow label="From" value="Main wallet" />
-              <GroupValueRow label="To" value={mode === 'topup' ? cardLabel : `${cardLabel} tap balance`} />
+              <GroupValueRow label="To" value={mode === 'topup' ? `${cardLabel} network fees` : `${cardLabel} tap balance`} />
               <GroupValueRow label="Network fee" value="~0.00001 XLM" last />
             </Group>
           </ScrollView>
           <View style={styles.reviewFooter}>
             {lookupMissing ? (
               <Text style={styles.lookupError} accessibilityLiveRegion="polite">
-                This card’s agent key isn’t on this phone, so it can’t be topped up from here.
+                This card’s agent key isn’t on this phone, so it can’t get XLM for fees from here.
               </Text>
             ) : null}
             <Button
@@ -276,7 +286,7 @@ export function AgentFundScreen() {
 
       <ProcessingOverlay
         visible={!!processing}
-        title={mode === 'topup' ? 'Topping up' : 'Adding to tap balance'}
+        title={mode === 'topup' ? 'Adding XLM for fees' : 'Adding to tap balance'}
         subtitle={`${formatAmount(Math.round(value * 100))} ${unit} for ${cardLabel}`}
         steps={processing ?? undefined}
       />

@@ -26,7 +26,7 @@ const MESSAGES: Record<ContractName, Record<number, string>> = {
   },
   payment_escrow: {
     1: 'The escrow contract is already initialized.',
-    2: 'Not enough XLM in escrow for this request.',
+    2: 'Not enough in the card’s tap balance.',
     3: 'This payment agent is not authorized, has expired, or is over its limit.',
     4: 'Only the owner of this tag can do that.',
     5: 'There is nothing to claim.',
@@ -36,6 +36,8 @@ const MESSAGES: Record<ContractName, Record<number, string>> = {
     9: 'This escrow is held in a different asset.',
     10: 'Payments cannot be sent to the escrow contract itself.',
     11: 'Enter an amount greater than zero.',
+    12: 'This is over the card’s daily limit.',
+    14: 'This phone’s clock is wrong. Set the date and time to automatic, then try again.',
   },
 }
 
@@ -55,14 +57,16 @@ export function contractErrorCode(err: unknown): number | null {
  * Network/timeout failures get a generic retry message instead of RPC noise.
  */
 export function describeContractError(contract: ContractName, err: unknown): string {
+  if ((err as any)?.unconfirmedHash) return 'Stellar hasn’t confirmed this yet, so it may still go through. Check Activity before you try again.'
   const code = contractErrorCode(err)
   if (code != null && MESSAGES[contract][code]) return MESSAGES[contract][code]
 
   const msg = messageOf(err)
+  if (/network is busy/i.test(msg)) return msg
   if (/insufficient|underfunded|txINSUFFICIENT_BALANCE/i.test(msg)) {
     return 'Your wallet does not have enough XLM for this transaction and its network fee.'
   }
-  if (/txBAD_SEQ/i.test(msg)) {
+  if (/txBAD_?SEQ/i.test(msg)) {
     return 'Another transaction from this wallet was in progress. Please try again.'
   }
   if (/timed? ?out|network|ECONN|fetch failed|Could not load source account/i.test(msg)) {

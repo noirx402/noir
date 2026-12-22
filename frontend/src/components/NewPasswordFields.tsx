@@ -40,7 +40,7 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
     <>
       <View style={[styles.field, !!pw && (problem ? styles.fieldWarn : styles.fieldActive)]}>
         <Ionicons name="lock-closed-outline" size={18} color={pw && !problem ? Colors.gold : Colors.mutedWhite} />
-        <TextInput
+        <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
           key={`pw-${showPw}`}
           style={styles.input}
           value={pw}
@@ -76,7 +76,7 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
           size={18}
           color={matched ? Colors.success : Colors.mutedWhite}
         />
-        <TextInput
+        <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
           key={`confirm-${showPw}`}
           ref={confirmRef}
           style={styles.input}

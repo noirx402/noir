@@ -11,10 +11,10 @@ row height in a screen.
 
 ## 1. Brand in one line
 
-A calm Stellar wallet that feels like a first-party iPhone app: pure black,
-grouped #1C1C1E surfaces, the system font, white/60%/30% labels, hairline
-separators, and gold only where the eye should go. The Noir cat and the Jost
-wordmark appear only at brand moments.
+A calm Stellar wallet with Apple's layout discipline (grouped lists, clear
+hierarchy, generous spacing) in **Noir's own colours and type**: warm
+near-black, neutral greys, gold where the eye should go, Jost for titles and
+balances. Never swap in iOS system colours.
 
 ## 2. Logo
 
@@ -22,51 +22,51 @@ wordmark appear only at brand moments.
   lock ("Welcome back"), loading (`VerifyingPulse`), empty brand states, 404.
 - Always **flat on the background** — no ring, frame or glow.
 - The **NOIR wordmark** (Jost, `Fonts.brand`) only on splash and Welcome
-  (`brand/BrandMark`). Jost is never used for UI text.
+  (`brand/BrandMark`).
 - Coins use their **real logos** via `TokenIcon` (issuer's stellar.toml logo;
   XLM = Stellar's mark white on black). Never draw a monogram or tinted glyph
   for a coin.
 
-## 3. Color (iOS dark semantics)
+## 3. Color (Noir palette)
 
 | Role | Token | Value | Use |
 |---|---|---|---|
-| Background | `Colors.surfaceBg` | `#000000` | Every screen (systemBackground) |
-| Grouped surface | `Colors.groupedBg` (= `cardBg`, `midGrey`) | `#1C1C1E` | List sections, cards, text fields on black |
-| Elevated | `Colors.elevatedBg` (= `Gradient.elevated`, `lightGrey`) | `#2C2C2E` | Menus, sections inside a sheet, tiles inside a section |
-| Fills | `Colors.fill` / `fillSecondary` / `fillTertiary` / `fillQuaternary` | rgba grey 36–18% | Controls that must read on any surface: chips, segmented track, inputs inside sheets, switch off-track |
-| Separator | `Colors.separator` | `rgba(84,84,88,0.65)` | **Hairline** (`Layout.hairline`), inset to the text start |
+| Background | `Colors.surfaceBg` | `#0A0A0A` | Every screen |
+| Grouped surface | `Colors.groupedBg` (= `cardBg`) | `#141414` | List sections, cards. Inputs and chips use `midGrey` `#1E1E1E` |
+| Elevated | `Colors.elevatedBg` (= `Gradient.elevated`) | `#1E1E1E` | Menus, sections inside a sheet, tiles inside a section |
+| Fills | `Colors.fill` / `fillSecondary` / `fillTertiary` / `fillQuaternary` | white at 16 / 12 / 8 / 5% | Controls that must read on any surface: chips, segmented track, inputs inside sheets, switch off-track |
+| Separator | `Colors.separator` | `#3A3A3A` | **Hairline** (`Layout.hairline`), inset to the text start |
 | Label | `Colors.white` | `#FFFFFF` | Titles, row titles, values |
-| Secondary label | `Colors.labelSecondary` (= `mutedWhite`) | `#8E8E93` | Subtitles, captions, trailing values, inactive tab |
-| Tertiary label | `Colors.labelTertiary` | `#5A5A5F` | Chevrons, placeholders, page dots |
+| Secondary label | `Colors.labelSecondary` (= `mutedWhite`) | `#A9A9A9` | Subtitles, captions, trailing values, inactive tab |
+| Tertiary label | `Colors.labelTertiary` | `#808080` | Chevrons, placeholders, page dots |
 | Tint | `Colors.gold` | `#C6A15B` | Primary button fill, active tab, selected state, switch on |
-| Tint text | `Colors.goldText` | `#D4B271` | Links, back chevron, plain/tinted button labels |
+| Tint text | `Colors.goldText` | `#D4A964` | Links, back chevron, plain/tinted button labels |
 | Tint fill | `Colors.goldTint` | gold @ 16% | Tinted buttons, quick-action discs, selected chips, avatars |
 | On gold | `Colors.onGold` | `#151107` | Text/glyphs on a gold fill |
-| Status | `success` / `warning` / `danger` / `info` | `#30D158` / `#FF9F0A` / `#FF453A` / `#0A84FF` | iOS system colours: status text and Settings icon tiles |
-| Network | `testnet` / `mainnet` | `#7C93B5` / `#30D158` | **Only** in the network chip & menu |
+| Status | `success` / `warning` / `danger` / `info` | `#3ED598` / `#F0B429` / `#FF5A5F` / `#4A90E2` | Status only, never decoration |
+| Network | `testnet` / `mainnet` | `#7C93B5` / `#3ED598` | **Only** in the network chip & menu |
 
 `cream` and `silver` are legacy brand tints — don't use them for UI text.
 Roughly 70/20/10: black + grouped surfaces, white/secondary text, gold.
 
-## 4. Typography — `Type` (system font: SF on iOS, Roboto on Android)
+## 4. Typography — `Type` (Jost titles, system-font body)
 
 Spread a style, then override colour if needed: `{ ...Type.headline, color: Colors.goldText }`.
 Styles carry a default colour (white; `subhead`/`footnote`/`caption*` secondary).
 
 | Style | Size/line | Weight | Use |
 |---|---|---|---|
-| `largeTitle` | 34/41 | bold | Tab-root titles (`PageTitle`), onboarding titles |
-| `title1` | 28/34 | bold | Lock / hero titles |
-| `title2` | 22/28 | bold | Error / empty / processing titles |
-| `title3` | 20/25 | semibold | Dialog titles, account name |
+| `largeTitle` | 32/40 | Jost SemiBold | Tab-root titles (`PageTitle`), onboarding titles |
+| `title1` | 28/36 | Jost SemiBold | Lock / hero titles |
+| `title2` | 22/29 | Jost SemiBold | Error / empty / processing titles |
+| `title3` | 20/27 | Jost SemiBold | Dialog titles, account name |
 | `headline` | 17/22 | semibold | Nav-bar title, buttons, emphasised rows |
 | `body` | 17/22 | regular | Row titles, values, paragraphs |
 | `callout` | 16/21 | regular | Secondary paragraphs |
 | `subhead` | 15/20 | regular | Descriptions, small buttons, segmented labels |
 | `footnote` | 13/18 | regular | Section headers/footers, row subtitles |
 | `caption1` / `caption2` | 12/16, 11/13 | regular | Quick-action and tab labels |
-| `display` | 48/56 | **light** | Hero balance (Apple Wallet/Stocks); amount entry uses 56 |
+| `display` | 48/58 | Jost Medium | Hero balance; amount entry uses 56 |
 | `amount` | 17/22 | medium, tabular | Amounts in rows |
 
 Sentence case everywhere. All numbers use tabular figures (`Type.num`).
@@ -76,7 +76,7 @@ else scales freely (check at font scale 1.3).
 ## 5. Layout — `Layout`
 
 - 16dp side margins (`Layout.gutter`), 8-pt grid (`Spacing`).
-- **Inset-grouped lists**: sections are rounded 12dp `#1C1C1E` blocks, 24dp
+- **Inset-grouped lists**: sections are rounded 12dp `groupedBg` blocks, 24dp
   apart, header/footer in footnote secondary, inset 16dp.
 - Rows: 52dp (44 min, 60 with a subtitle); leading 30dp rounded-square icon
   tile (8dp radius); trailing value + 16dp chevron in tertiary label.
@@ -90,7 +90,7 @@ else scales freely (check at font scale 1.3).
 | Need | Component |
 |---|---|
 | Buttons | `Button` — 50dp, radius 14. `primary` gold fill + dark label · `secondary`/`tinted` gold 16% + gold label · `gray` neutral fill · `ghost`/`plain` text · `danger` red · `success`. `size="small"` = 36dp. Spring press. |
-| Lists | `ui/List`: `ListSection` (header/footer/`raised`/`first`), `ListRow` (icon tile — `tileColor` Settings-style or `iconColor` tint — subtitle, `value`/`valueSub`, chevron, switch via `right`), `KeyValueRow` (wraps; `mono`, `copy`, `emphasis`), `ListControl` (label + control), `IconTile`, `PageTitle`, `SectionLabel`, `TextAction`. Legacy aliases: `Group`, `GroupedSection`, `GroupRow`, `GroupValueRow`, `GroupedRow`, `GroupControl`. |
+| Lists | `ui/List`: `ListSection` (header/footer/`raised`/`first`), `ListRow` (icon tile — `iconColor` tint, gold by default — subtitle, `value`/`valueSub`, chevron, switch via `right`), `KeyValueRow` (wraps; `mono`, `copy`, `emphasis`), `ListControl` (label + control), `IconTile`, `PageTitle`, `SectionLabel`, `TextAction`. Legacy aliases: `Group`, `GroupedSection`, `GroupRow`, `GroupValueRow`, `GroupedRow`, `GroupControl`. |
 | Card face | `ui/CardFace` — Wallet-style card (ISO ratio, fits 360dp) |
 | Coins | `TokenIcon` (`tokenLogo()`); `brand/CurrencyToken` delegates to it |
 | Mode pickers | `ui/Segmented` — iOS segmented control (fill track, `Colors.thumb`) |
@@ -109,7 +109,7 @@ rows, icons sit in a rounded-square tile; quick actions are circles.
 
 ### Popups & sheets
 
-Dialog: `#1C1C1E`, 14dp corners, title3 question, subhead context, one button +
+Dialog: `cardBg`, 14dp corners, title3 question, subhead context, one button +
 plain "Cancel". Sheets: grabber 36×5, 14dp top corners, close by swipe/backdrop.
 **Signing is always a bottom sheet** (`SignSheet` / `popup.sign()`).
 
@@ -120,7 +120,7 @@ plain "Cancel". Sheets: grabber 36×5, 14dp top corners, close by swipe/backdrop
   five tinted circular quick actions (Send solid gold) → segmented
   Assets/Activity/Cards → one grouped section.
 - **Settings**: large title, Apple-ID-style account row, sections with
-  coloured icon tiles, destructive action alone in the last section.
+  gold-tinted icon tiles, destructive action alone in the last section.
 - **Money screens**: asset chip (with `TokenIcon`) → big amount → Available/Max
   → chips → keypad → one button. **Review**: grouped `KeyValueRow`s → Confirm.
 - **Errors** (`ErrorState`): glyph · title · one sentence · one primary · plain
@@ -131,8 +131,8 @@ plain "Cancel". Sheets: grabber 36×5, 14dp top corners, close by swipe/backdrop
 
 - Do use `ListSection` for anything list-shaped; don't draw boxes, borders or 1px dividers.
 - Do keep gold for the primary button, selection and links; not for decoration, headings or borders.
-- Do use `Type.*`; don't use Jost (`Fonts.display*`) outside the wordmark.
-- Do use translucent fills for controls inside sheets; `midGrey` on `#1C1C1E` disappears.
+- Do use `Type.*`; Jost comes only through `largeTitle`, `title*` and `display`, with no `fontWeight` on top.
+- Do use translucent fills for controls inside sheets; `midGrey` on a sheet disappears.
 - Don't add shadows/glows to cards; elevation comes from surface colour.
 
 ## 8. Motion

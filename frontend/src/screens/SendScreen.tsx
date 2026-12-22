@@ -346,7 +346,7 @@ export function SendScreen() {
           <>
           <View style={[styles.field, recipientError && styles.fieldError]}>
             <Text style={styles.fieldLabel}>To</Text>
-            <TextInput
+            <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.addressInput}
               value={recipient}
               onChangeText={(text) => { setError(null); setRecipientLabel(null); setRecipient(text) }}
@@ -434,7 +434,7 @@ export function SendScreen() {
         </GroupedSection>
         <GroupedSection header="Note" footer="Optional. Sent as a Stellar memo, which anyone can read.">
           <View style={[styles.noteField, !memoValid && styles.fieldError]}>
-            <TextInput
+            <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.noteInput}
               value={note}
               onChangeText={setNote}
@@ -551,7 +551,7 @@ const styles = StyleSheet.create({
   amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6, maxWidth: '100%' },
   amountBig: { fontWeight: '300', color: Colors.white, letterSpacing: -1, fontVariant: ['tabular-nums'], flexShrink: 1 },
   amountEmpty: { color: Colors.labelTertiary },
-  amountAsset: { ...Type.title2, fontWeight: '400', flexShrink: 0, color: Colors.labelSecondary },
+  amountAsset: { ...Type.title2, fontFamily: Fonts.displayRg, flexShrink: 0, color: Colors.labelSecondary },
   availRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, maxWidth: '100%' },
   avail: { ...Type.subhead, flexShrink: 1, color: Colors.labelSecondary, fontVariant: ['tabular-nums'] },
   maxPill: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, backgroundColor: Colors.groupedBg },

@@ -4,7 +4,7 @@ import { View, Text, StyleSheet, TextInput, ScrollView, KeyboardAvoidingView, Pl
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type } from '@/constants/theme'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { addImportedWallet } from '@/services/accounts'
@@ -70,7 +70,7 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
         <Text style={styles.subtitle}>Enter your 12 or 24-word recovery phrase.</Text>
 
         <View style={styles.inputBox}>
-          <TextInput
+          <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
             style={styles.input}
             value={input}
             onChangeText={(t) => { setInput(t); setError(null) }}
@@ -119,7 +119,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   scrollContent: { padding: Spacing.lg, paddingTop: Spacing.md, flexGrow: 1 },
   backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
-  title: { fontWeight: '700', fontSize: 28, lineHeight: 34, color: Colors.white, marginTop: Spacing.md },
+  title: { ...Type.title1, marginTop: Spacing.md },
   subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
   inputBox: { backgroundColor: Colors.midGrey, borderRadius: 12, marginTop: Spacing.xl, overflow: 'hidden' },
   input: { padding: Spacing.md, fontSize: 17, color: Colors.white, minHeight: 120, fontFamily: 'monospace', lineHeight: 24 },

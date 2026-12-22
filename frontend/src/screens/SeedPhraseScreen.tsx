@@ -4,7 +4,7 @@ import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type } from '@/constants/theme'
 import { Button } from '@/components/Button'
 import { addImportedWallet } from '@/services/accounts'
 import { walletService, WalletKeys } from '@/services/wallet'
@@ -130,7 +130,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scrollContent: { padding: Spacing.lg, paddingTop: Spacing.md, flexGrow: 1 },
   backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
-  title: { fontWeight: '700', fontSize: 28, lineHeight: 34, color: Colors.white, marginTop: Spacing.md },
+  title: { ...Type.title1, marginTop: Spacing.md },
   subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
   warningBox: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.lg },
   warningText: { flex: 1, fontSize: 13, color: Colors.labelSecondary, lineHeight: 19 },

@@ -4,7 +4,7 @@ import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type } from '@/constants/theme'
 import { Button } from '@/components/Button'
 import { usePreventScreenCapture } from 'expo-screen-capture'
 
@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
   backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: Spacing.md, marginTop: Spacing.sm },
   scrollContent: { padding: Spacing.lg, paddingBottom: Spacing.xxl },
 
-  title: { fontWeight: '700', fontSize: 28, lineHeight: 34, color: Colors.white, marginTop: Spacing.md },
+  title: { ...Type.title1, marginTop: Spacing.md },
   subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
   prompts: { gap: Spacing.sm, marginVertical: Spacing.xl },
   promptRow: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: 1, borderBottomColor: Colors.midGrey, gap: Spacing.md },

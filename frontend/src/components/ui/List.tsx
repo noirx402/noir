@@ -9,10 +9,10 @@ import { Colors, Spacing, Fonts, Type, Layout, FontScaleCap } from '@/constants/
 /**
  * THE list primitives for the whole app, in the iOS idiom (DESIGN.md §6).
  *
- * - `ListSection` — inset-grouped section: rounded #1C1C1E block with an
+ * - `ListSection` — inset-grouped section: rounded block with an
  *   optional header above and footer below. Rows inside get 16dp insets and
  *   hairline separators that start at the text, like iOS Settings.
- *   (`raised` = #2C2C2E, for sections inside a sheet.)
+ *   (`raised` = lighter fill, for sections inside a sheet.)
  * - `ListRow` — icon tile · title/subtitle · value(/valueSub) · chevron.
  * - `KeyValueRow` — label left / value right; value wraps (mono values stay on
  *   one line, shortened in the middle); `copy` adds tap-to-copy.
@@ -70,7 +70,7 @@ export function ListSection({ header, headerRight, footer, children, style, firs
   style?: StyleProp<ViewStyle>
   /** Drop the top margin (first section on a screen). */
   first?: boolean
-  /** Lighter #2C2C2E fill — for a section inside a #1C1C1E sheet. */
+  /** Lighter fill — for a section inside a sheet. */
   raised?: boolean
 }) {
   const items = Children.toArray(children).filter(isValidElement) as ReactElement<{ last?: boolean }>[]

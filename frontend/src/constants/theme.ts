@@ -47,20 +47,20 @@ export const Colors = {
   // Text/glyphs on a gold fill
   onGold: DesignTokens.colors.special.onGold,
 
-  // Apple-style additions (iOS dark semantics) — prefer these in new code
+  // Semantic names over the same palette
   /** Gold at ~16%: tinted-button and selected-row background. */
   goldTint: DesignTokens.colors.brand.goldTint,
   /** Gold for links / text labels on dark. */
   goldText: DesignTokens.colors.brand.goldText,
   info: DesignTokens.colors.semantic.info,
-  /** iOS secondaryLabel (same value as mutedWhite). */
+  /** Secondary label (same value as mutedWhite). */
   labelSecondary: DesignTokens.colors.label.secondary,
-  /** iOS tertiaryLabel — chevrons, placeholders, hints. */
+  /** Tertiary label — chevrons, placeholders, hints. */
   labelTertiary: DesignTokens.colors.label.tertiary,
   labelQuaternary: DesignTokens.colors.label.quaternary,
-  /** Grouped section / card surface (#1C1C1E). */
+  /** Grouped section / card surface. */
   groupedBg: DesignTokens.colors.surface.card,
-  /** Elevated surface: sheets, popups, menus, segmented thumb (#2C2C2E). */
+  /** Elevated surface: sheets, popups, menus, segmented thumb. */
   elevatedBg: DesignTokens.colors.gradient.elevated,
   /** Hairline separator colour — use with StyleSheet.hairlineWidth. */
   separator: DesignTokens.colors.separator.hairline,
@@ -148,7 +148,7 @@ export const BorderRadius = {
 }
 
 /**
- * Apple text styles (system font). Spread into a style:
+ * Text styles (Jost titles, system-font body). Spread into a style:
  *   title: { ...Type.headline, color: Colors.white }
  * See DESIGN.md §4.
  */
@@ -163,8 +163,8 @@ export const Layout = {
 
 /**
  * Brand font families (Jost geometric sans; loaded in app/_layout via expo-font).
- * Brand moments only: the NOIR wordmark, splash/Welcome. UI text uses the
- * system font via `Type` (DESIGN.md §4).
+ * Titles and balances get it through `Type` (DESIGN.md §4); body text stays on
+ * the system font.
  */
 export const Fonts = {
   /** The wordmark face. Same as `display`. */

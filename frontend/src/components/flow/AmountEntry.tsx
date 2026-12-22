@@ -1,7 +1,7 @@
 import { View, Text, StyleSheet } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NumericKeypad } from '@/components/NumericKeypad'
-import { Colors, Spacing, Type, Layout, FontScaleCap } from '@/constants/theme'
+import { Colors, Spacing, Type, Layout, FontScaleCap, Fonts } from '@/constants/theme'
 import { formatAmount } from '@/lib/txFormat'
 import { Button } from '@/components/Button'
 
@@ -83,7 +83,7 @@ const styles = StyleSheet.create({
   // Large and light, like the Apple Cash amount entry.
   amount: { ...Type.display, fontSize: 56, lineHeight: 64, flexShrink: 1 },
   amountEmpty: { color: Colors.labelTertiary },
-  asset: { ...Type.title3, fontWeight: '400', color: Colors.labelSecondary },
+  asset: { ...Type.title3, fontFamily: Fonts.displayRg, color: Colors.labelSecondary },
   caption: { ...Type.subhead, marginTop: 4, textAlign: 'center' },
   error: { ...Type.subhead, marginTop: 4, color: Colors.danger, textAlign: 'center' },
   chips: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.sm, marginBottom: Spacing.sm, paddingHorizontal: Layout.gutter },

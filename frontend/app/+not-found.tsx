@@ -2,7 +2,7 @@ import { View, Text, StyleSheet, Image } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { Button } from '@/components/Button'
-import { Colors, Spacing, FontSize, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, Fonts, Type } from '@/constants/theme'
 
 const NOIR_MARK = require('../assets/noir-mark.png')
 
@@ -24,7 +24,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   content: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl, gap: 12 },
   mark: { width: 72, height: 76, opacity: 0.9, marginBottom: Spacing.sm },
-  title: { fontWeight: '700', fontSize: 26, color: Colors.white },
+  title: { ...Type.title1 },
   description: { fontSize: FontSize.md - 1, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 22 },
   button: { marginTop: Spacing.md, paddingHorizontal: Spacing.xl },
 })

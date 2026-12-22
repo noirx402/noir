@@ -395,10 +395,12 @@ export function AgentDetailScreen() {
   })
   useEffect(() => () => { if (liveRefresh.current) clearTimeout(liveRefresh.current) }, [])
 
-  // One balance per card: agent wallet + tap balance, same as the Agents list and Dashboard.
+  // One balance per card, in its own token, same as the Agents list and Dashboard.
+  const limitUnit = switching ? tokenChoice : unit
   const totalCents = cardTotalCents({
-    agentCents: agent ? Math.round(agent.balanceStroops / 100_000) : null,
+    agentCents: agent && escrowBalance !== null ? Math.round(agent.balanceStroops / 100_000) : null,
     tapCents: escrowBalance === null ? null : Number(escrowBalance / 100_000n),
+    unit,
   })
   const balanceXlm = totalCents == null ? '—' : formatAmount(totalCents)
   const limitText = policy === null ? '—'
@@ -482,6 +484,7 @@ export function AgentDetailScreen() {
         <Group header="Card">
           <GroupValueRow label="Status" value={device.status.charAt(0).toUpperCase() + device.status.slice(1)} valueStyle={{ color: device.status === 'active' ? Colors.success : Colors.warning }} />
           <GroupValueRow label="Agent" value={shortAddress(agent?.publicKey ?? device.agentPublicKey) || 'None'} mono />
+          {unit !== 'XLM' && agent && <GroupValueRow label="XLM for fees" value={formatAmount(Math.round(agent.balanceStroops / 100_000))} />}
           <GroupValueRow label="Tag" value={tagSummary(device.tagModel)} />
           <GroupValueRow label="Linked" value={new Date(device.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} last={!device.lastTapAt} />
           {device.lastTapAt && <GroupValueRow label="Last tap" value={new Date(device.lastTapAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} last />}
@@ -510,7 +513,8 @@ export function AgentDetailScreen() {
                 <GroupControl label="Pays with" value={tokenChoice === 'keep' ? unit : tokenChoice}>
                   <Segmented
                     value={tokenChoice === 'keep' ? (unit === 'XLM' ? 'XLM' : 'USDC') : tokenChoice}
-                    onChange={(v) => setTokenChoice(v as CardTokenChoice)}
+                    // Limits picked for one token make no sense in the other.
+                    onChange={(v) => { setTokenChoice(v as CardTokenChoice); setPerChoice('keep'); setDailyChoice('keep') }}
                     options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
                   />
                 </GroupControl>
@@ -519,14 +523,14 @@ export function AgentDetailScreen() {
                 <Segmented
                   value={perChoice}
                   onChange={setPerChoice}
-                  options={[{ value: 'keep', label: 'Keep' }, ...(unit === 'XLM' ? [100, 250, 500, 1_000] : [25, 50, 100, 250]).map((v) => ({ value: String(v), label: v.toLocaleString() }))]}
+                  options={[{ value: 'keep', label: 'Keep' }, ...(limitUnit === 'XLM' ? [100, 250, 500, 1_000] : [25, 50, 100, 250]).map((v) => ({ value: String(v), label: v.toLocaleString() }))]}
                 />
               </GroupControl>
               <GroupControl label="Daily limit" value={dailyChoice === 'keep' ? (policy ? (policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} ${unit}`) : '—') : dailyChoice === '0' ? 'None' : `${Number(dailyChoice).toLocaleString()} ${switching ? tokenChoice : unit}`} last={!relayConfigured()}>
                 <Segmented
                   value={dailyChoice}
                   onChange={setDailyChoice}
-                  options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'None' }, { value: '50', label: '50' }, { value: '200', label: '200' }, { value: '1000', label: '1,000' }]}
+                  options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'None' }, ...(limitUnit === 'XLM' ? [500, 1_000, 2_500] : [100, 250, 500]).map((v) => ({ value: String(v), label: v.toLocaleString() }))]}
                 />
               </GroupControl>
               {relayConfigured() && (

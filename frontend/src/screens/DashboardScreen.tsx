@@ -26,7 +26,7 @@ import { isIncomingTx, formatSignedAmount } from '@/lib/txFormat'
 import { NetworkPicker } from '@/components/NetworkPicker'
 import { WalletSwitcher } from '@/components/WalletSwitcher'
 import { spendableBalance } from '@/lib/stellarAccount'
-import { cardTotalCents, loadCardBalances, type CardBalance } from '@/lib/cardBalances'
+import { cardTotalCents, cardTotalsByUnit, formatCardTotals, loadCardBalances, type CardBalance } from '@/lib/cardBalances'
 
 
 const DEVICE_STATUS: Record<string, { color: string; label: string }> = {
@@ -203,7 +203,7 @@ export function DashboardScreen() {
   const accountName = activeAccount?.label || 'Account 1'
   const spendable = spendableBalance(balance.xlm, balance.subentryCount ?? 0)
   const cardCents = (id: string) => cardTotalCents(cardBalances[id])
-  const cardsTotal = devices.reduce((sum, d) => sum + (cardCents(d.id) ?? 0), 0) / 100
+  const [cardsMain, ...cardsOther] = cardTotalsByUnit(devices.map((d) => cardBalances[d.id]))
   const recent = Array.isArray(transactions) ? transactions.filter(Boolean).slice(0, 5) : []
 
   return (
@@ -299,9 +299,9 @@ export function DashboardScreen() {
               iconNode={<View style={styles.coin}><TapGlyph size={17} color={Colors.gold} /></View>}
               title="On your cards"
               subtitle={`${devices.length} ${devices.length === 1 ? 'card' : 'cards'}`}
-              value={cardsTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              value={cardsMain ? (cardsMain.cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : devices.length ? '…' : '0.00'}
               valueColor={Colors.white}
-              valueSub="XLM"
+              valueSub={cardsMain ? `${cardsMain.unit}${cardsOther.length ? ` + ${formatCardTotals(cardsOther)}` : ''}` : undefined}
               onPress={() => setTab('cards')}
             />
             {(balance.tokens ?? []).map((t) => (
@@ -351,7 +351,7 @@ export function DashboardScreen() {
                   subtitleColor={st.color}
                   value={cardCents(d.id) == null ? '…' : (cardCents(d.id)! / 100).toFixed(2)}
                   valueColor={Colors.white}
-                  valueSub="XLM"
+                  valueSub={cardBalances[d.id]?.unit ?? undefined}
                   onPress={() => router.push(`/agent/${d.id}`)}
                   onLongPress={() => { setRenameTarget({ id: d.id, label: d.label }); setRenameValue(d.label) }}
                 />
@@ -382,14 +382,13 @@ export function DashboardScreen() {
         confirmDisabled={!renameValue.trim()}
       >
         <View style={styles.renameField}>
-          <TextInput
+          <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
             ref={renameInputRef}
             style={styles.renameInput}
             value={renameValue}
             onChangeText={setRenameValue}
             placeholder="Card name"
             placeholderTextColor={Colors.labelTertiary}
-            selectionColor={Colors.gold}
             autoFocus
             maxLength={32}
             returnKeyType="done"
@@ -457,7 +456,7 @@ const styles = StyleSheet.create({
   balanceLabel: { ...Type.subhead, marginBottom: 2 },
   balanceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, maxWidth: '100%' },
   balance: { ...Type.display, flexShrink: 1 },
-  balanceAsset: { ...Type.title3, fontWeight: '400', color: Colors.labelSecondary },
+  balanceAsset: { ...Type.title3, fontFamily: Fonts.displayRg, color: Colors.labelSecondary },
   fresh: { ...Type.footnote, marginTop: 4, textAlign: 'center' },
   freshWarn: { ...Type.footnote, color: Colors.warning, marginTop: 4, textAlign: 'center' },
   addrRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 32, marginTop: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: Colors.groupedBg },

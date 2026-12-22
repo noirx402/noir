@@ -8,7 +8,7 @@ interface CardProps {
   active?: boolean
 }
 
-/** Grouped surface (iOS secondarySystemGroupedBackground): #1C1C1E, radius 12, no border. */
+/** Grouped surface (Colors.groupedBg): radius 12, no border. */
 export function Card({ children, style, active }: CardProps) {
   return (
     <View style={[styles.card, active && styles.active, style]}>{children}</View>

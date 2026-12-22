@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Ionicons } from '@expo/vector-icons'
 import { Button } from '@/components/Button'
 import { TextAction } from '@/components/ui/List'
-import { Colors } from '@/constants/theme'
+import { Colors, Type } from '@/constants/theme'
 import { CARD_LIMITS } from '@/domain/x402'
 
 const SEEN_KEY = 'noir.agentIntroSeen'
@@ -126,7 +126,7 @@ const styles = StyleSheet.create({
   body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 16 },
   art: { alignSelf: 'center', marginBottom: 16 },
   step: { fontSize: 13, color: Colors.gold, fontWeight: '600', textAlign: 'center', marginBottom: 6, fontVariant: ['tabular-nums'] },
-  title: { fontSize: 28, lineHeight: 34, fontWeight: '700', color: Colors.white, textAlign: 'center' },
+  title: { ...Type.title1, textAlign: 'center' },
   text: { fontSize: 17, lineHeight: 22, color: LABEL2, textAlign: 'center', marginTop: 8 },
   points: { marginTop: 24, gap: 14, padding: 16, borderRadius: 12, backgroundColor: GROUPED },
   point: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },

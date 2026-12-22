@@ -4,7 +4,7 @@ import { Colors, Type } from '@/constants/theme'
 
 /**
  * iOS segmented control — Receive / Send / Tap to Pay mode pickers.
- * Translucent fill track, raised #2C2C2E-ish thumb on the selected segment.
+ * Translucent fill track, raised thumb on the selected segment.
  */
 export function Segmented<T extends string>({ value, options, onChange, style }: {
   value: T

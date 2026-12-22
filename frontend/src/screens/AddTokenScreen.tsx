@@ -88,14 +88,14 @@ export function AddTokenScreen() {
 
           <SectionLabel title="Any Stellar token" />
           <View style={styles.field}>
-            <TextInput
+            <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.input} value={code} onChangeText={(v) => setCode(v.replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase())}
               placeholder="Code (e.g. USDC)" placeholderTextColor={Colors.mutedWhite} autoCapitalize="characters" autoCorrect={false}
               accessibilityLabel="Token code"
             />
           </View>
           <View style={styles.field}>
-            <TextInput
+            <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={[styles.input, styles.mono]} value={issuer} onChangeText={(v) => setIssuer(v.trim().toUpperCase())}
               placeholder="Issuer address (G…)" placeholderTextColor={Colors.mutedWhite} autoCapitalize="characters" autoCorrect={false}
               accessibilityLabel="Issuer address"

@@ -120,7 +120,7 @@ const styles = StyleSheet.create({
   hero: { alignItems: 'center', gap: 6, paddingVertical: Spacing.lg },
   amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6, maxWidth: '100%' },
   amount: { flexShrink: 1, fontWeight: '300', letterSpacing: -0.5, color: Colors.white, fontVariant: ['tabular-nums'] },
-  code: { ...Type.title2, fontWeight: '400', flexShrink: 0, color: Colors.labelSecondary },
+  code: { ...Type.title2, fontFamily: Fonts.displayRg, flexShrink: 0, color: Colors.labelSecondary },
   warn: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
   actions: { flexDirection: 'row', gap: Spacing.sm },
   remove: { marginTop: Spacing.lg, alignItems: 'center' },

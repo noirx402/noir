@@ -420,7 +420,7 @@ export function DeviceProvisioningScreen() {
             ))}
             {label === OTHER && (
               <View style={styles.inputRow}>
-                <TextInput ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.labelTertiary} value={customName} onChangeText={setCustomName} maxLength={32} accessibilityLabel="Card name" returnKeyType="done" />
+                <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold} ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.labelTertiary} value={customName} onChangeText={setCustomName} maxLength={32} accessibilityLabel="Card name" returnKeyType="done" />
               </View>
             )}
           </Group>
@@ -621,7 +621,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   header: { height: 56, paddingHorizontal: Spacing.md, justifyContent: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter, gap: 10 },
-  title: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: Colors.white, textAlign: 'center', marginTop: 12 },
+  title: { ...Type.title2, textAlign: 'center', marginTop: 12 },
   body: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 20, maxWidth: 320 },
   customInput: { height: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: Colors.elevatedBg, color: Colors.white, fontSize: 17 },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, paddingBottom: Spacing.lg, gap: 4 },

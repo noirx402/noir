@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, Fonts, Layout } from '@/constants/theme'
+import { Colors, Spacing, FontSize, Fonts, Layout, Type } from '@/constants/theme'
 import { Group, GroupValueRow } from '@/components/ui/List'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { ScreenHeader } from '@/components/ScreenHeader'
@@ -129,7 +129,7 @@ function KeyField({ label, value, onChange }: { label: string; value: string; on
     <View style={styles.fieldWrap}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <View style={[styles.field, value.length > 0 && styles.fieldActive]}>
-        <TextInput
+        <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
           style={styles.input}
           value={value}
           onChangeText={(v) => onChange(v.replace(/[^0-9a-fA-F]/g, '').slice(0, 32))}
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   body: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.sm },
   icon: { alignSelf: 'center', marginBottom: Spacing.sm },
-  title: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: Colors.white, textAlign: 'center' },
+  title: { ...Type.title2, textAlign: 'center' },
   group: { marginTop: 0 },
   subtitle: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 21, marginBottom: Spacing.md },
   fieldWrap: { gap: 6 },

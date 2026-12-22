@@ -8,20 +8,15 @@ import { useAppStore } from '@/store/useAppStore'
 import { x402 } from '@/domain/x402'
 import type { Device } from '@/types'
 import { formatAmount, shortAddress } from '@/lib/txFormat'
-import { cardTotalCents } from '@/lib/cardBalances'
-import { logger } from '@/lib/logger'
+import { cardTotalCents, cardTotalsByUnit, formatCardTotals, loadCardBalances, type CardBalance } from '@/lib/cardBalances'
 import { Colors, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
 import { Group, GroupRow } from '@/components/ui/List'
 import { CardFace } from '@/components/ui/CardFace'
 import { Button } from '@/components/Button'
 
-interface AgentRow {
+interface AgentRow extends CardBalance {
   device: Device
   agentPub?: string
-  /** Agent wallet XLM, in cents (2-dp display units). null = not loaded. */
-  agentCents: number | null
-  /** Escrow tap balance, in cents. null = not loaded / unavailable. */
-  tapCents: number | null
 }
 
 /** Agents tab: one row per linked card's payment agent. */
@@ -36,7 +31,7 @@ export function AgentListScreen() {
   const load = useCallback(async () => {
     const linked = devices.filter((d) => !!d.agentPublicKey)
     // Show the cards immediately; balances fill in when the reads return.
-    setRows((prev) => linked.map((d) => prev.find((r) => r.device.id === d.id) ?? { device: d, agentPub: d.agentPublicKey, agentCents: null, tapCents: null }))
+    setRows((prev) => linked.map((d) => prev.find((r) => r.device.id === d.id) ?? { device: d, agentPub: d.agentPublicKey, agentCents: null, tapCents: null, unit: null }))
     try {
       // Self-heal local agent metadata from the persisted device list.
       await x402.syncAgentsFromDevices(linked.map((d) => ({
@@ -44,24 +39,8 @@ export function AgentListScreen() {
       })))
     } catch { /* non-critical */ }
 
-    const agents = await x402.listAgents().catch(() => [])
-    const next = await Promise.all(linked.map(async (d): Promise<AgentRow> => {
-      const agent = agents.find((a) => a.deviceHash === d.deviceUidHash) ?? agents.find((a) => a.publicKey === d.agentPublicKey)
-      let tapCents: number | null = null
-      if (user?.stellarPublicKey) {
-        try {
-          tapCents = Number((await x402.getEscrowBalance(d.deviceUidHash, user.stellarPublicKey)) / 100_000n)
-        } catch (e: any) {
-          logger.debug('agents: escrow read failed', e?.message)
-        }
-      }
-      return {
-        device: d,
-        agentPub: agent?.publicKey ?? d.agentPublicKey,
-        agentCents: agent ? Math.round(agent.balanceStroops / 100_000) : null,
-        tapCents,
-      }
-    }))
+    const balances = await loadCardBalances(linked, user?.stellarPublicKey)
+    const next = linked.map((d): AgentRow => ({ device: d, agentPub: d.agentPublicKey, ...balances[d.id] }))
     setRows(next)
     setLoading(false)
   }, [devices, user?.stellarPublicKey])
@@ -74,7 +53,8 @@ export function AgentListScreen() {
     setRefreshing(false)
   }
 
-  const totalCards = rows.reduce((s, r) => s + (cardTotalCents(r) ?? 0), 0)
+  const totals = cardTotalsByUnit(rows)
+  const [mainTotal, ...otherTotals] = totals
   const linkDevice = () => router.push('/link-device')
 
   const statusLabel = (st: string) => st.charAt(0).toUpperCase() + st.slice(1)
@@ -94,13 +74,13 @@ export function AgentListScreen() {
           <>
             <Text style={Type.subhead}>Each card pays through its own agent.</Text>
             {/* Summary: what's on all cards, amount and unit on one baseline. */}
-            <View style={styles.summary} accessibilityLabel={`${formatAmount(totalCards)} XLM on ${rows.length} ${rows.length === 1 ? 'card' : 'cards'}`}>
+            <View style={styles.summary} accessibilityLabel={`${formatCardTotals(totals)} on ${rows.length} ${rows.length === 1 ? 'card' : 'cards'}`}>
               <Text style={Type.footnote}>On your cards</Text>
               <View style={styles.summaryRow}>
-                <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={FontScaleCap.display}>{formatAmount(totalCards)}</Text>
-                <Text style={styles.summaryUnit} maxFontSizeMultiplier={FontScaleCap.display}>XLM</Text>
+                <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={FontScaleCap.display}>{mainTotal ? formatAmount(mainTotal.cents) : loading ? '…' : '—'}</Text>
+                <Text style={styles.summaryUnit} maxFontSizeMultiplier={FontScaleCap.display}>{mainTotal?.unit ?? ''}</Text>
               </View>
-              <Text style={Type.footnote}>{rows.length} {rows.length === 1 ? 'card' : 'cards'}</Text>
+              <Text style={Type.footnote}>{otherTotals.length ? `+ ${formatCardTotals(otherTotals)} · ` : ''}{rows.length} {rows.length === 1 ? 'card' : 'cards'}</Text>
             </View>
             <Group header="Your cards">
               {rows.map((r) => {
@@ -116,11 +96,11 @@ export function AgentListScreen() {
                     subtitleColor={r.device.status !== 'active' ? statusColor(r.device.status) : undefined}
                     value={pending ? '…' : total == null ? '—' : formatAmount(total)}
                     valueColor={Colors.white}
-                    valueSub="XLM"
+                    valueSub={r.unit ?? undefined}
                     chevron
                     last={false}
                     onPress={() => router.push(`/agent/${r.device.id}`)}
-                    accessibilityLabel={`${r.device.label}, balance ${total == null ? 'unknown' : formatAmount(total)} XLM`}
+                    accessibilityLabel={`${r.device.label}, balance ${total == null ? 'unknown' : `${formatAmount(total)} ${r.unit}`}`}
                   />
                 )
               })}
@@ -166,7 +146,7 @@ const styles = StyleSheet.create({
   largeTitle: { paddingTop: 8, paddingBottom: 4 },
   summary: { marginTop: 24, gap: 2 },
   summaryRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-  summaryValue: { flexShrink: 1, fontWeight: '700', fontSize: 34, color: Colors.white, fontVariant: ['tabular-nums'] },
+  summaryValue: { flexShrink: 1, ...Type.display, fontSize: 34, lineHeight: 42 },
   summaryUnit: { fontSize: 17, fontWeight: '600', color: Colors.labelSecondary },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: 8 },
   empty: { flex: 1, justifyContent: 'center', paddingVertical: 16 },

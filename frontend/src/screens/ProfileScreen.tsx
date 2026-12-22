@@ -6,7 +6,7 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Layout } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Layout, Type } from '@/constants/theme'
 import { Button } from '@/components/Button'
 import { Avatar } from '@/components/Avatar'
 import { Card } from '@/components/Card'
@@ -70,7 +70,7 @@ export function ProfileScreen() {
           <SectionLabel title="Profile" />
           {editing ? (
             <View style={styles.edit}>
-              <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Display name" placeholderTextColor={Colors.mutedWhite} maxLength={32} autoFocus accessibilityLabel="Display name" />
+              <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold} style={styles.input} value={name} onChangeText={setName} placeholder="Display name" placeholderTextColor={Colors.mutedWhite} maxLength={32} autoFocus accessibilityLabel="Display name" />
               <Button label="Save" onPress={handleSave} fullWidth />
               <TextAction label="Cancel" onPress={() => { setEditing(false); setName(user?.displayName || '') }} />
             </View>
@@ -101,7 +101,7 @@ const styles = StyleSheet.create({
   hero: { alignItems: 'center', gap: 8, paddingVertical: Spacing.md },
   avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: Colors.goldTint, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontWeight: '600', fontSize: 30, color: Colors.goldText },
-  name: { fontWeight: '700', fontSize: 20, color: Colors.white, marginTop: 6 },
+  name: { ...Type.title3, marginTop: 6 },
   addr: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   addrText: { fontFamily: Fonts.mono, fontSize: 13, color: Colors.mutedWhite },
   edit: { gap: Spacing.sm, paddingTop: Spacing.sm },

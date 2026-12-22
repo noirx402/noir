@@ -127,13 +127,12 @@ export default function LockScreen() {
 
           <View style={[styles.field, !!error && styles.fieldError]}>
             <Ionicons name="lock-closed-outline" size={18} color={Colors.mutedWhite} />
-            <TextInput
+            <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.input}
               value={pw}
               onChangeText={(v) => { setError(''); setPw(v) }}
               placeholder="Password"
               placeholderTextColor={Colors.labelTertiary}
-              selectionColor={Colors.gold}
               secureTextEntry={!showPw}
               autoFocus={!options.device}
               autoCapitalize="none"

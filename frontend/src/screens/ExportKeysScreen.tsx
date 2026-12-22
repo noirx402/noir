@@ -28,7 +28,7 @@ import { authenticateWithDevice } from '@/services/biometrics'
 import { verifyPassword } from '@/services/appPassword'
 import { getUnlockOptions } from '@/services/appLock'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 import type { ToastType } from '@/types'
 import { ScreenHeader } from '@/components/ScreenHeader'
@@ -223,7 +223,7 @@ export function ExportKeysScreen() {
             </Text>
             {needsPassword && (
               <>
-                <TextInput
+                <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
                   style={styles.pwInput}
                   value={pw}
                   onChangeText={(v) => { setPwError(''); setPw(v) }}
@@ -324,7 +324,7 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: 20 },
   gateWrap: { flex: 1 },
   gate: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 20 },
-  gateTitle: { fontWeight: '700', fontSize: 22, color: Colors.white, marginTop: 8 },
+  gateTitle: { ...Type.title2, marginTop: 8 },
   gateBody: { fontSize: 15, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 22, maxWidth: 300 },
   pwInput: { alignSelf: 'stretch', height: 52, paddingHorizontal: Spacing.md, borderRadius: 12, backgroundColor: Colors.midGrey, color: Colors.white, fontSize: 17, marginTop: Spacing.sm },
   pwError: { fontSize: 15, color: Colors.danger },

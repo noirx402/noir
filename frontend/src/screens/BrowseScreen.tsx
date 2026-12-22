@@ -130,7 +130,7 @@ export function BrowseScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={styles.search}>
           <Ionicons name="search" size={18} color={Colors.mutedWhite} />
-          <TextInput
+          <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
@@ -368,7 +368,7 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
           {!editing && (loading
             ? <VerifyingPulse size={14} />
             : <Ionicons name={nav.url.startsWith('https://') ? 'lock-closed' : 'warning-outline'} size={12} color={nav.url.startsWith('https://') ? Colors.mutedWhite : Colors.warning} />)}
-          <TextInput
+          <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
             style={[styles.urlText, styles.urlInput, editing && styles.urlInputEditing]}
             value={editing ? draft : host(nav.url)}
             onChangeText={setDraft}

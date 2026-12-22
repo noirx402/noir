@@ -92,7 +92,7 @@ export function SecurityScreen() {
         <ListSection header="Unlock" first>
           <ListRow
             icon="lock-closed"
-            tileColor={Colors.info}
+            iconColor={Colors.gold}
             title="Wallet password"
             subtitle={passwordSet ? 'Used to unlock Noir' : 'Not set — create one to protect your wallet'}
             subtitleColor={passwordSet ? undefined : Colors.danger}
@@ -102,7 +102,7 @@ export function SecurityScreen() {
           />
           <ListRow
             icon={device.biometric ? 'finger-print' : 'phone-portrait-outline'}
-            tileColor={Colors.success}
+            iconColor={Colors.gold}
             title="Phone unlock"
             subtitle={device.secured ? unlockCopy.securitySubtitle : unlockCopy.securityUnavailable}
             disabled={!device.secured}
@@ -127,8 +127,8 @@ export function SecurityScreen() {
         </ListSection>
 
         <ListSection header="Keys">
-          <ListRow icon="key" tileColor={Colors.warning} title="Recovery phrase" chevron onPress={handleShowRecoveryPhrase} />
-          <ListRow icon="download-outline" tileColor={Colors.thumb} title="Export keys" subtitle="Phrase, wallet secret & card agents" chevron onPress={() => router.push('/settings/export-keys')} />
+          <ListRow icon="key" iconColor={Colors.gold} title="Recovery phrase" chevron onPress={handleShowRecoveryPhrase} />
+          <ListRow icon="download-outline" iconColor={Colors.gold} title="Export keys" subtitle="Phrase, wallet secret & card agents" chevron onPress={() => router.push('/settings/export-keys')} />
         </ListSection>
 
         <ListSection>

@@ -52,6 +52,6 @@ export function TokenIcon({ asset, size = 40 }: { asset: TokenIconAsset; size?: 
 
 const styles = StyleSheet.create({
   xlm: { backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.28)' },
-  badge: { backgroundColor: '#2C2C2E', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  badge: { backgroundColor: '#2C2C2C', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   badgeText: { color: 'rgba(255,255,255,0.75)', fontWeight: '600' },
 })

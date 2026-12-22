@@ -19,7 +19,7 @@ export function SearchBar({
   return (
     <View style={styles.container}>
       <Ionicons name="search-outline" size={18} color={Colors.mutedWhite} />
-      <TextInput
+      <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
         style={styles.input}
         value={value}
         onChangeText={onChangeText}

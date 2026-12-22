@@ -72,22 +72,22 @@ export default function SettingsScreen() {
         </ListSection>
 
         <ListSection header="Security">
-          <ListRow icon="finger-print" tileColor={Colors.success} title="Phone lock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
-          <ListRow icon="key" tileColor={Colors.warning} title="Recovery phrase & keys" chevron onPress={() => router.push('/settings/export-keys')} />
+          <ListRow icon="finger-print" iconColor={Colors.gold} title="Phone lock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
+          <ListRow icon="key" iconColor={Colors.gold} title="Recovery phrase & keys" chevron onPress={() => router.push('/settings/export-keys')} />
         </ListSection>
 
         <ListSection header="Network">
-          <ListRow icon="globe-outline" tileColor={Colors.info} title="Stellar network" right={<View style={styles.pickerSlot}><NetworkPicker align="right" /></View>} />
-          <ListRow icon="radio-outline" tileColor={Colors.testnet} title="NFC" value={nfcSupported ? 'Available' : nfcUnavailableCopy(nfcUnavailableReason ?? 'no-hardware').status} valueColor={nfcSupported ? Colors.labelSecondary : Colors.danger} />
+          <ListRow icon="globe-outline" iconColor={Colors.gold} title="Stellar network" right={<View style={styles.pickerSlot}><NetworkPicker align="right" /></View>} />
+          <ListRow icon="radio-outline" iconColor={Colors.gold} title="NFC" value={nfcSupported ? 'Available' : nfcUnavailableCopy(nfcUnavailableReason ?? 'no-hardware').status} valueColor={nfcSupported ? Colors.labelSecondary : Colors.danger} />
         </ListSection>
 
         <ListSection header="Cards & alerts" footer="Each card gets its own agent key with a spending limit you set.">
-          <ListRow icon="card" tileColor={Colors.goldDeep} title="Link a card" chevron onPress={() => router.push('/link-device')} />
-          <ListRow icon="notifications" tileColor={Colors.danger} title="Notifications" chevron onPress={() => router.push('/settings/notifications')} />
+          <ListRow icon="card" iconColor={Colors.gold} title="Link a card" chevron onPress={() => router.push('/link-device')} />
+          <ListRow icon="notifications" iconColor={Colors.gold} title="Notifications" chevron onPress={() => router.push('/settings/notifications')} />
         </ListSection>
 
         <ListSection header="About">
-          <ListRow icon="information-circle" tileColor={Colors.thumb} title="Noir" value="v1.0.0" />
+          <ListRow icon="information-circle" iconColor={Colors.gold} title="Noir" value="v1.0.0" />
         </ListSection>
 
         <ListSection>

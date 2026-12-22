@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
   headline: { ...Type.title2, color: Colors.white, textAlign: 'center' },
   amount: { maxWidth: '100%', fontWeight: '300', color: Colors.white, marginTop: 4, letterSpacing: -0.5, fontVariant: ['tabular-nums'], textAlign: 'center' },
   amountFailed: { color: Colors.labelSecondary, textDecorationLine: 'line-through' },
-  asset: { ...Type.title3, fontWeight: '400', color: Colors.labelSecondary },
+  asset: { ...Type.title3, fontFamily: Fonts.displayRg, color: Colors.labelSecondary },
   note: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', marginTop: Spacing.sm },
   rows: { alignSelf: 'stretch' },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Spacing.lg, opacity: 0.8 },

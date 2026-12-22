@@ -12,7 +12,7 @@ import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
 import { useAppStore } from '@/store/useAppStore'
 import { setPassword } from '@/services/appPassword'
 import { NewPasswordFields, isNewPasswordReady } from '@/components/NewPasswordFields'
-import { Colors, Spacing, FontSize, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, BorderRadius, Fonts, Type } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { Button } from '@/components/Button'
 import { ProcessingOverlay, afterOverlayPaints, stepsAt } from '@/components/flow/ProcessingOverlay'
@@ -92,7 +92,7 @@ export function ProfileSetupScreen() {
 
               <View style={[styles.field, !!trimmed && styles.fieldActive]}>
                 <Ionicons name="person-outline" size={18} color={trimmed ? Colors.gold : Colors.mutedWhite} />
-                <TextInput
+                <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
                   style={styles.input}
                   value={name}
                   onChangeText={setName}
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 20, paddingTop: Spacing.lg, paddingBottom: Spacing.xl },
   avatarStage: { alignItems: 'center', marginBottom: Spacing.lg },
   keyIcon: { alignSelf: 'center', marginBottom: Spacing.lg },
-  title: { fontWeight: '700', fontSize: 28, lineHeight: 34, color: Colors.white, textAlign: 'center' },
+  title: { ...Type.title1, textAlign: 'center' },
   subtitle: { fontSize: 15, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 21, marginTop: Spacing.sm, marginBottom: Spacing.xl },
   field: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,

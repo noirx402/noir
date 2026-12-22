@@ -5,7 +5,7 @@ extension, and the payment relay / Gaian gateway (`sdk/noir-api`). Written in th
 used by the [Stellar security docs](https://developers.stellar.org/docs/build/security-docs/).
 Current deployment: [`deploy-evidence/deploy-testnet-20261222T070907Z.md`](../deploy-evidence/deploy-testnet-20261222T070907Z.md).
 
-The contracts have not had a third-party audit. Their defences are the checks below, the 77
+The contracts have not had a third-party audit. Their defences are the checks below, the 88
 contract tests (`cargo test` in `backend/`) and the live security matrix
 (`sdk/agent-sdk/tests/security-matrix.testnet.test.ts`).
 

@@ -9,7 +9,7 @@ Tap any NFC tag, RFID sticker, or wearable to pay — no app opens, no confirmat
 
 [![Stellar](https://img.shields.io/badge/Stellar-testnet-blue?logo=stellar&logoColor=white)](https://stellar.expert/explorer/testnet)
 [![Soroban](https://img.shields.io/badge/Soroban-3%20contracts-blueviolet)](backend/contracts/)
-[![Tests](https://img.shields.io/badge/tests-70%20contract%20%7C%20350%20app-brightgreen)](#run-tests)
+[![Tests](https://img.shields.io/badge/tests-88%20contract%20%7C%20431%20app-brightgreen)](#run-tests)
 [![React Native](https://img.shields.io/badge/React%20Native-Expo%2057-61DAFB?logo=expo&logoColor=white)](frontend/)
 [![Rust](https://img.shields.io/badge/Rust-nightly-orange?logo=rust&logoColor=white)](backend/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](frontend/)
@@ -142,7 +142,7 @@ Mobile App / POS Terminal
 > Full deployment evidence (admin, init args, WASM hashes): [`deploy-evidence/`](deploy-evidence/).
 
 > [!NOTE]
-> These IDs run the Week 4 security fixes (cross-asset drain, agent hijack, revoked-device payment, expiring pending payments, unregistered-device funding). The guarded [live security matrix](docs/testing.md#live-security-matrix) passed all 20 outcomes against them, and the app's [live Testnet flow](deploy-evidence/week2-testnet-flow-20261024T131654Z.md) was re-run on them. The 2026-10-07 IDs are retired: they run pre-fix code, and old device links, policies and balances do not carry over. Details: [`docs/contracts.md`](docs/contracts.md#week-4-security-fixes) · [Week 4 evidence package](docs/evidence-package.md).
+> These IDs run the Week 4 security fixes, the daily limit, `pay`, and the 2026-12-22 escrow hardening ([details](docs/contracts.md#escrow-hardening-2026-12-22)). On 2026-12-22 the guarded [live security matrix](docs/testing.md#live-security-matrix) passed 19/19 against them ([report](deploy-evidence/week4-security-matrix-20261222T071955Z.md)), and the app's live Testnet suites passed: [USDC card](deploy-evidence/usdc-card-testnet-20261222T072521Z.md) 6/6, [Week 2 flow](deploy-evidence/week2-testnet-flow-20261222T073024Z.md) 5/5, [tokens](deploy-evidence/tokens-testnet-20261222T073208Z.md) 7/7. Older IDs are retired: old device links, policies and balances do not carry over. Details: [`docs/contracts.md`](docs/contracts.md#week-4-security-fixes) · [Week 4 evidence package](docs/evidence-package.md).
 
 **Mainnet Contract IDs** (deployed 2026-07-18):
 
@@ -364,7 +364,7 @@ cd frontend
 npm test
 ```
 
-Contract, SDK and live Testnet tests: see [Testing](docs/testing.md).
+Current counts (2026-12-22): contracts 88, app 431, agent SDK 92, REST gateway 56, extension 32, all passing. Contract, SDK and live Testnet tests: see [Testing](docs/testing.md).
 
 ## User Feedback
 

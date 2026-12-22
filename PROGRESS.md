@@ -128,8 +128,8 @@ Workflows live in `.github/workflows/`. Both now run on the Instaward branches (
 
 | Workflow | Scope | Status |
 |----------|-------|--------|
-| `contracts.yml` | Builds all three contracts to `wasm32v1-none`, runs the 41 contract tests on the host target, then prints a WASM SHA-256 reproducibility report (informational) | ✅ Passing |
-| `frontend.yml` | `tsc --noEmit` + Vitest (306 tests) on Node 22 | ✅ Passing |
+| `contracts.yml` | Builds all three contracts to `wasm32v1-none`, runs the 88 contract tests on the host target, then prints a WASM SHA-256 reproducibility report (informational) | ✅ Passing |
+| `frontend.yml` | `tsc --noEmit` + Vitest (431 tests, 2026-12-22) on Node 22 | ✅ Passing |
 | `sdk.yml` | Agent SDK + REST gateway: typecheck, tests, build (added 2026-10-21) | ⏳ first run on the Week 4 PR |
 
 **Contract tests in CI: passing.** Run [`37019373910`](https://github.com/noirx402/noir/actions/runs/37019373910) executed 17 + 8 + 16 = 41 tests, 0 failures. This satisfies the SOW metric "automated contract tests passing in CI".
@@ -197,7 +197,7 @@ Reject (all verified by contract tests):
 ### Testnet (redeployed 2026-12-22, second run — escrow security-review fixes, clean state)
 Admin / deployer: `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (identity `deployer`; new key, the previous one was lost — the admin has no powers over funds, see docs/custody.md#contract-admins)
 Full evidence (tx links, init args, WASM hashes): `deploy-evidence/deploy-testnet-20261222T070907Z.md`
-Live security matrix / app Week 2 flow against these IDs: not yet recorded (last PASS runs were on the 2026-12-21 IDs).
+Live security matrix against these IDs: **PASS 19/19** (`deploy-evidence/week4-security-matrix-20261222T071955Z.md`). App live suites: usdc-card 6/6, week2 5/5, tokens 7/7 (evidence in `deploy-evidence/*-20261222T07*.md`).
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
@@ -256,7 +256,13 @@ Redeploy script: `scripts/redeploy-contracts.sh` (build → hash → deploy → 
 - Redeployed to Testnet (`deploy-evidence/deploy-testnet-20261222T070907Z.md`): device
   `CBL6535T…NWQH`, agent `CAVZY6LC…REBOQ`, escrow `CDGWVPYS…RH5S`. IDs propagated to README,
   `frontend/.env(.example)`, `frontend/eas.json`, docs, Noir notes, landing, SDK `networks.ts`, extension.
-- Still to do on these IDs: live security matrix, `npm run test:testnet`, APK rebuild.
+- Live on these IDs (2026-12-22): security matrix PASS 19/19
+  (`deploy-evidence/week4-security-matrix-20261222T071955Z.md`); `npm run test:testnet` usdc-card 6/6
+  (`usdc-card-testnet-20261222T072521Z.md`), week2 5/5 (`week2-testnet-flow-20261222T073024Z.md`),
+  tokens 7/7 (`tokens-testnet-20261222T073208Z.md`).
+- Offline counts: contracts 88, Vitest 431/431 (40 files), SDK 92 (+24 live, skipped), gateway 56,
+  extension 32 (+2 skipped). Release notes: `docs/release-notes/v0.5.0-testnet.md`.
+- Still to do: APK rebuild with these IDs, tag the release.
 
 ## Session Log — 2026-12-22 (USDC cards, direct pay, swaps, QR Ph)
 

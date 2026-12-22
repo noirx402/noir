@@ -89,9 +89,14 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
   The redeploy/propagate scripts need bash 4+ (`/opt/homebrew/bin/bash`). **Breaking:**
   `agent_registry.initialize(admin, device_registry_id)`. Details: `docs/contracts.md#week-4-security-fixes`.
 - Live security matrix: `cd sdk/agent-sdk && npm run test:security-matrix` (override IDs with
-  `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`; required). **PASS** on 2026-12-21
-  (`deploy-evidence/week4-security-matrix-20261221T131328Z.md`, 16/16 incl. daily limit).
-- Frontend: `tsc --noEmit` clean, Vitest 402/402 passing (as of 2026-12-22). SDK 37 unit, gateway 25
+  `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`; required). **PASS 19/19** on 2026-12-22
+  against the current IDs (`deploy-evidence/week4-security-matrix-20261222T071955Z.md`, incl. daily limit,
+  `pay`, and the re-registered-tag `NotDeviceOwner` case). Other live suites on the current IDs (2026-12-22,
+  `cd frontend && npm run test:testnet`): usdc-card 6/6 (`deploy-evidence/usdc-card-testnet-20261222T072521Z.md`),
+  week2 5/5 (`deploy-evidence/week2-testnet-flow-20261222T073024Z.md`), tokens 7/7
+  (`deploy-evidence/tokens-testnet-20261222T073208Z.md`).
+- Frontend: `tsc --noEmit` clean, Vitest 431/431 passing in 40 files (as of 2026-12-22). SDK 92 unit
+  (+24 live, skipped), gateway (`sdk/noir-api`) 56, extension 32 (+2 skipped)
   (gateway needs `npm run setup` first — it depends on the built SDK).
   `npm run test:testnet` (opt-in, live Testnet) runs the Week 2 path through the app's own
   `x402` code and writes tx evidence to `deploy-evidence/week2-testnet-flow-*.md` — passing.

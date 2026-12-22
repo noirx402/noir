@@ -54,14 +54,14 @@ device's full escrow balance to owner.
 Build order matters: `agent_registry` + `device_registry` WASM before `payment_escrow`
 (it `contractimport!`s them). See `Noir/_Redeploy Contracts.md` for the redeploy runbook.
 
-## Current state (as of 2026-12-21)
+## Current state (as of 2026-12-22)
 
 - **Deployed Testnet Contract IDs** (current — matches `frontend/.env`):
-  - device_registry: `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG`
-  - agent_registry: `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY`
-  - payment_escrow: `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E`
-  - Evidence: `deploy-evidence/deploy-testnet-20261221T130728Z.md` (redeployed
-    2026-12-21 with the daily limit; WASM SHA-256 hashes listed there). **New deployer/admin**
+  - device_registry: `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY`
+  - agent_registry: `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A`
+  - payment_escrow: `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI`
+  - Evidence: `deploy-evidence/deploy-testnet-20261222T000021Z.md` (redeployed
+    2026-12-22 with `payment_escrow.pay`; WASM SHA-256 hashes listed there). **New deployer/admin**
     `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (local identity `deployer`; the same
     key is the GitHub secret `STELLAR_DEPLOYER_SECRET`). The old deployer key was lost.
     Older screenshots: `docs/Evidence/week4-security/`.
@@ -72,7 +72,10 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
     `landing/lib/site.ts`, `sdk/agent-sdk/src/networks.ts`,
     PROGRESS.md). `scripts/redeploy-contracts.sh UPDATE_ENV=1` auto-patches `frontend/.env`
     only — the docs above are manual.
-- Contract tests: 70 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 34).
+- Contract tests: 77 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 41).
+  **`payment_escrow.pay` live since the 2026-12-22 redeploy**: same checks as `authorize`, pays the
+  recipient directly (no claim). New cards hold USDC by default (XLM optional); default limits
+  USDC 100/payment + 500/day, XLM 250 + 1,000 (`CARD_LIMITS` in `frontend/src/domain/x402.ts`).
   **Daily limit live since the 2026-12-21 redeploy** — `register_agent` takes 8 args
   (`period_secs`, `period_cap`), escrow error `PeriodCapExceeded = 12`, read `period_remaining`.
   Week 4 security fixes (2026-10-21) are live too.
@@ -82,7 +85,7 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
 - Live security matrix: `cd sdk/agent-sdk && npm run test:security-matrix` (override IDs with
   `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`; required). **PASS** on 2026-12-21
   (`deploy-evidence/week4-security-matrix-20261221T131328Z.md`, 16/16 incl. daily limit).
-- Frontend: `tsc --noEmit` clean, Vitest 363/363 passing (as of 2026-12-21; Sprint 2 Week 2: iOS Keychain + NTAG215/216 tests). SDK 37 unit, gateway 25
+- Frontend: `tsc --noEmit` clean, Vitest 402/402 passing (as of 2026-12-22). SDK 37 unit, gateway 25
   (gateway needs `npm run setup` first — it depends on the built SDK).
   `npm run test:testnet` (opt-in, live Testnet) runs the Week 2 path through the app's own
   `x402` code and writes tx evidence to `deploy-evidence/week2-testnet-flow-*.md` — passing.

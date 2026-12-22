@@ -274,9 +274,9 @@ stellar contract invoke --id <DEVICE_ID> --network testnet -- initialize --admin
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
-| device_registry | `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG` | `4a9eac1e…bde71a` |
-| agent_registry | `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY` | `29450fa9…40dad5` |
-| payment_escrow | `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E` | `7a0130b4…3d4173` |
+| device_registry | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` | `4a9eac1e…bde71a` |
+| agent_registry | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` | `29450fa9…40dad5` |
+| payment_escrow | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` | `ef7652f3…8399dc` |
 
 The on-chain WASM hash must match the local release build — recompute with
 `sha256sum` to verify the deployed code is exactly what's in this repo. On-chain

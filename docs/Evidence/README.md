@@ -19,9 +19,9 @@ the machine-readable record in
 
 | Contract | ID | Explorer |
 |----------|----|----------|
-| device_registry | `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG` | [view](https://stellar.expert/explorer/testnet/contract/CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG) |
-| agent_registry | `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY` | [view](https://stellar.expert/explorer/testnet/contract/CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY) |
-| payment_escrow | `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E` | [view](https://stellar.expert/explorer/testnet/contract/CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E) |
+| device_registry | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` | [view](https://stellar.expert/explorer/testnet/contract/CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY) |
+| agent_registry | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` | [view](https://stellar.expert/explorer/testnet/contract/CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A) |
+| payment_escrow | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` | [view](https://stellar.expert/explorer/testnet/contract/CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI) |
 
 ### WASM SHA-256 hashes
 
@@ -33,7 +33,7 @@ this repo.
 |----------|---------|
 | device_registry.wasm | `4a9eac1e4ee51cc0477b4134c1d4f5e4efc39d014881e58ff4a6a532c7bde71a` |
 | agent_registry.wasm | `29450fa976f9e9520b4036b29df4933c2e5bc040cdbe84f42c1d8ff54540dad5` |
-| payment_escrow.wasm | `7a0130b45ca92a9e4fdc547dd3f10ba1aaa22fbbc569f534c41ca3b4313d4173` |
+| payment_escrow.wasm | `ef7652f355cb336f57619d72e5c4426b567d68b5c0a0989c017a8269b98399dc` |
 
 ## Wallet create / import (Android)
 

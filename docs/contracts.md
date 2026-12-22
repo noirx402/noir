@@ -4,9 +4,9 @@ The three Soroban contracts in [`backend/contracts/`](../backend/contracts/). Th
 
 | Contract | Source | Tests | Testnet ID (2026-10-07 deploy) |
 |----------|--------|-------|--------------------------------|
-| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG`](https://stellar.expert/explorer/testnet/contract/CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG) |
-| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 21 | [`CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY`](https://stellar.expert/explorer/testnet/contract/CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY) |
-| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 29 | [`CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E`](https://stellar.expert/explorer/testnet/contract/CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E) |
+| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY`](https://stellar.expert/explorer/testnet/contract/CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY) |
+| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 21 | [`CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A`](https://stellar.expert/explorer/testnet/contract/CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A) |
+| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 29 | [`CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI`](https://stellar.expert/explorer/testnet/contract/CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI) |
 
 WASM hashes and deploy transactions: [`deploy-evidence/deploy-testnet-20261221T130728Z.md`](../deploy-evidence/deploy-testnet-20261221T130728Z.md).
 
@@ -152,6 +152,7 @@ enum DataKey {
 | `initialize(admin, agent_registry_id: Address, device_registry_id: Address)` | `admin` | Stores the admin and both registry IDs once. | `AlreadyInitialized` |
 | `fund_escrow(token, wallet, device_hash, amount: i128)` | `wallet` | `amount > 0`; `device_registry.get_owner(device_hash)` must succeed; a funded escrow only takes more of the token it already holds. Transfers `amount` from `wallet` into the contract, credits the device balance, records the token. Emits `fund`. | `InvalidAmount`, `DeviceNotRegistered`, `InvalidAsset` |
 | `authorize(agent, device_hash, merchant, asset, amount: i128, nonce: u64)` | `agent` | 1. `nonce > last_nonce(device, agent)` or `DuplicateAuth`; stores the nonce. 2. `merchant` is not the escrow contract or `InvalidRecipient`. 3. Device registered or `DeviceNotRegistered`. 4. `agent_registry.check_payment(...)` and the policy's `owner` is the device's current owner, or `AgentNotAuthorized`. 5. With a `period_cap`, the window resets once `now >= window_start + period_secs`, and `spent + amount <= period_cap` or `PeriodCapExceeded`. 6. `asset` is the escrow's token or `InvalidAsset`. 7. Balance `>= amount` or `InsufficientBalance`. Deducts the balance and records a pending `Payment` (with its asset) for `merchant`. Emits `authorize`. | `DuplicateAuth`, `InvalidRecipient`, `DeviceNotRegistered`, `AgentNotAuthorized`, `PeriodCapExceeded`, `InvalidAsset`, `InsufficientBalance` |
+| `pay(agent, device_hash, recipient, asset, amount: i128, nonce: u64)` | `agent` | The same checks 1–7 as `authorize` (one shared routine, one nonce sequence, one daily window), then transfers `amount` of the card's token from the escrow to `recipient` in the same call: no pending payment, no `claim`. Any address can receive; one that can't hold the token (no trustline) makes the transfer fail and the whole call revert. Emits `pay`. | as `authorize` |
 | `claim(token, merchant)` | `merchant` | Sums the pending payments for `merchant` made in `token`, clears them, and transfers the total in one token transfer. Payments in another token stay pending. Emits `claim`. | `NothingToClaim` |
 | `defund_escrow(token, device_hash, amount: i128)` | device owner | Owner (resolved from `device_registry`) withdraws part of the balance, in the escrow's token. Emits `defund`. | `InvalidAmount`, `InvalidAsset`, `InsufficientBalance` |
 | `sweep_on_revoke(token, device_hash, agent) -> i128` | device owner | Refuses while `agent_registry.is_auth(device_hash, agent)` is true. Otherwise transfers the **entire** balance (in the escrow's token) to the owner and returns it; returns `0` on an empty escrow. Emits `sweep` when it moves funds. | `AgentStillActive`, `InvalidAsset` |
@@ -183,6 +184,7 @@ enum DataKey {
 |--------|------|
 | `("fund", device_hash)` | `amount: i128` |
 | `("authorize", device_hash, merchant)` | `amount: i128` |
+| `("pay", device_hash, recipient)` | `amount: i128` |
 | `("claim", merchant)` | `total: i128` |
 | `("defund", device_hash)` | `amount: i128` |
 | `("sweep", device_hash)` | `balance: i128` |
@@ -235,21 +237,29 @@ Live check: rows N13, P7 and P8 in `sdk/agent-sdk/tests/security-matrix.testnet.
 > [!WARNING]
 > Never call `device_registry.revoke` while the escrow balance is above zero. `defund_escrow` and `sweep_on_revoke` resolve the owner through `device_registry`, so revoking the device first strands the funds. The app's `x402.unlinkDevice` runs the safe order shown above.
 
+## Direct payment: `pay` (added 2026-12-22)
+
+`authorize` leaves a tap payment pending until the merchant calls `claim`. `pay` runs exactly the same checks and debit, then pays the recipient in the same transaction. The app uses `pay` and falls back to `authorize` + `claim` only on an escrow deployed before it existed (the missing function fails at simulation, before anything is signed, so the fallback can't pay twice).
+
+There is no merchant registry: any address can receive. What bounds a payment is the owner-signed policy (per-payment cap, daily cap, expiry, token) and the escrow balance. On the owner's phone, auto-approve also needs a payee the owner approved by hand before, since the name in a payment request is typed by the requester.
+
+Live on Testnet since the 2026-12-22 redeploy ([record](../deploy-evidence/deploy-testnet-20261222T000021Z.md)). Tests: `test_pay_*` in `payment_escrow/tests/integration.rs` (7); live rows P9 and N14a–c of the security matrix.
+
 ## Invoking with the Stellar CLI
 
 ```bash
 # Read a policy (simulation only, no fee)
-stellar contract invoke --id CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY \
+stellar contract invoke --id CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A \
   --source <identity> --network testnet --send=no -- \
   get_policy --device_hash <64-hex-char hash>
 
 # Check whether a payment would pass (amount in stroops)
-stellar contract invoke --id CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY \
+stellar contract invoke --id CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A \
   --source <identity> --network testnet --send=no -- \
   check_payment --device_hash <hash> --agent <G…> --asset <SAC C…> --amount 10000000
 
 # Escrow balance
-stellar contract invoke --id CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E \
+stellar contract invoke --id CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI \
   --source <identity> --network testnet --send=no -- \
   balance_of --device_hash <hash>
 ```

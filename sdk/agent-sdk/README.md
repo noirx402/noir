@@ -338,9 +338,9 @@ The Testnet deployment is built in as `TESTNET`:
 
 | Contract | Testnet ID |
 |---|---|
-| `device_registry` | `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG` |
-| `agent_registry` | `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY` |
-| `payment_escrow` | `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E` |
+| `device_registry` | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` |
+| `agent_registry` | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` |
+| `payment_escrow` | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` |
 
 A contract redeploy mints new IDs, and a new SDK version ships them (see the
 [changelog](./CHANGELOG.md)). For your own deployment, or to pin IDs yourself:

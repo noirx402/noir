@@ -194,7 +194,7 @@ Reject (all verified by contract tests):
 
 ## Deployed Contract IDs
 
-### Testnet (redeployed 2026-12-21 — daily limit live, clean state; WASM hashes in deploy-evidence/deploy-testnet-20261221T130728Z.md)
+### Testnet (redeployed 2026-12-22 — `payment_escrow.pay` live, clean state; WASM hashes in deploy-evidence/deploy-testnet-20261222T000021Z.md)
 Admin / deployer: `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (identity `deployer`; new key, the previous one was lost — the admin has no powers over funds, see docs/custody.md#contract-admins)
 Full evidence (tx links, init args): `deploy-evidence/deploy-testnet-20261221T130728Z.md`
 Live security matrix against these IDs: `deploy-evidence/week4-security-matrix-20261221T131328Z.md` — **PASS** (16/16)
@@ -202,9 +202,9 @@ App Week 2 flow through the app's own code: `deploy-evidence/week2-testnet-flow-
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
-| device_registry | `CAGTCD6AFEOH3GIZCDLPJAJ2ZM3SYRXBL7T5NLN7ILXXK2GG626BMIUG` | `4a9eac1e4ee51cc0477b4134c1d4f5e4efc39d014881e58ff4a6a532c7bde71a` |
-| agent_registry | `CAPAUZPVXKYAKOVI5XJY6FOYKVKXA7SBTOIOQCKY6OIVJHNSMYWY2ZAY` | `29450fa976f9e9520b4036b29df4933c2e5bc040cdbe84f42c1d8ff54540dad5` |
-| payment_escrow | `CAEL4X5LNMY73AT7Z32VK7YEV6UOGDCLBPSXQVQVWBYE3LVL5X7WW54E` | `7a0130b45ca92a9e4fdc547dd3f10ba1aaa22fbbc569f534c41ca3b4313d4173` |
+| device_registry | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` | `4a9eac1e4ee51cc0477b4134c1d4f5e4efc39d014881e58ff4a6a532c7bde71a` |
+| agent_registry | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` | `29450fa976f9e9520b4036b29df4933c2e5bc040cdbe84f42c1d8ff54540dad5` |
+| payment_escrow | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` | `ef7652f355cb336f57619d72e5c4426b567d68b5c0a0989c017a8269b98399dc` |
 
 > Admin changed from `noir-deployer` (`GCDAAT6G…`) to `deployer` (`GA33JXYP…`) in this redeploy. README and `frontend/.env.example` still list the 2026-10-01 IDs.
 
@@ -223,6 +223,18 @@ Admin `GCDAAT6G6BUANDLY432YEAFY2MHUDP4PVEQ6ODMKWMUL6THLDY4GY2KD` · evidence `de
 Redeploy script: `scripts/redeploy-contracts.sh` (build → hash → deploy → initialize → write evidence).
 
 ---
+
+## Session Log — 2026-12-22 (USDC cards, direct pay, swaps, QR Ph)
+
+- Contracts redeployed with `payment_escrow.pay`: a tap pays the recipient directly, no `claim`
+  (same checks as `authorize`). Escrow tests 41/41; live security matrix adds P9 + N14a–c.
+- Cards: USDC by default, XLM optional; default limits USDC 100/payment + 500/day, XLM 250 + 1,000,
+  editable while linking and on the card page; token switch while the tap balance is empty.
+- Card agent intro (three pages) before the first link. Auto-approve now also needs a payee the
+  owner approved by hand before (no merchant registry exists; names in requests are unverified).
+- Wallet: Stellar DEX swaps (Swap screen), QR Ph scan → pay in USDC through Gaian (fees shown:
+  Gaian, Noir service, Stellar network). Chrome extension 0.2.1 built for the Web Store.
+- Vitest 402/402, SDK 91 (+21 live, skipped), extension 30.
 
 ## Session Log — 2026-12-21 (non-custodial review: issues C–H, NTAG 424)
 

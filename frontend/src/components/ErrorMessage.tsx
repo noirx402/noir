@@ -77,7 +77,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xs,
   },
   inlineText: {
-    fontSize: FontSize.xs,
+    fontSize: 13,
     color: Colors.danger,
     flex: 1,
   },
@@ -103,7 +103,7 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.sm,
   },
   fullMessage: {
-    fontSize: FontSize.sm,
+    fontSize: 15,
     color: Colors.mutedWhite,
     textAlign: 'center',
     lineHeight: 20,
@@ -114,12 +114,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: Colors.gold,
     paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: 20,
     borderRadius: BorderRadius.md,
     gap: Spacing.sm,
   },
   retryLabel: {
-    fontSize: FontSize.md,
+    fontSize: 17,
     fontWeight: FontWeight.bold,
     color: Colors.black,
   },
@@ -141,12 +141,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   cardTitle: {
-    fontSize: FontSize.sm,
+    fontSize: 15,
     fontWeight: FontWeight.semibold,
     color: Colors.white,
   },
   cardMessage: {
-    fontSize: FontSize.xs,
+    fontSize: 13,
     color: Colors.mutedWhite,
     marginTop: 2,
     lineHeight: 16,
@@ -162,7 +162,7 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.borderGrey,
   },
   cardRetryText: {
-    fontSize: FontSize.sm,
+    fontSize: 15,
     color: Colors.gold,
     fontWeight: FontWeight.semibold,
   },

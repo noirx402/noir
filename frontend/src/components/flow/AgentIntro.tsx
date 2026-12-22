@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { View, Text, StyleSheet } from 'react-native'
+import { View, Text, StyleSheet, ScrollView, useWindowDimensions } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Ionicons } from '@expo/vector-icons'
 import { Button } from '@/components/Button'
 import { TextAction } from '@/components/ui/List'
-import { Colors, Fonts, FontSize, Spacing } from '@/constants/theme'
+import { Colors } from '@/constants/theme'
 import { CARD_LIMITS } from '@/domain/x402'
 
 const SEEN_KEY = 'noir.agentIntroSeen'
@@ -55,18 +55,30 @@ export const AGENT_INTRO_PAGES: Page[] = [
 /**
  * A three-page explainer of card agents, shown before the first link and
  * whenever the owner opens "How card agents work".
+ *
+ * Layout: the page content scrolls (so a small phone or a large font never
+ * clips it) and the page dots + primary button stay pinned at the bottom.
+ * The parent screen already pads for the bottom safe area.
  */
 export function AgentIntro({ onDone }: { onDone: () => void }) {
   const [i, setI] = useState(0)
+  const { height } = useWindowDimensions()
   const page = AGENT_INTRO_PAGES[i]
   const last = i === AGENT_INTRO_PAGES.length - 1
   const finish = () => { void markAgentIntroSeen(); onDone() }
+  // Smaller art on short screens leaves room for the text.
+  const iconSize = height < 700 ? 48 : 60
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.body}>
-        <View style={styles.iconRing}>
-          <Ionicons name={page.icon} size={34} color={Colors.gold} />
+      <ScrollView
+        key={i}
+        style={styles.scroll}
+        contentContainerStyle={styles.body}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.art} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Ionicons name={page.icon} size={iconSize} color={Colors.gold} />
         </View>
         <Text style={styles.step} accessibilityLabel={`Step ${i + 1} of ${AGENT_INTRO_PAGES.length}`}>
           {i + 1} / {AGENT_INTRO_PAGES.length}
@@ -76,39 +88,52 @@ export function AgentIntro({ onDone }: { onDone: () => void }) {
         <View style={styles.points}>
           {page.points.map((p) => (
             <View key={p} style={styles.point}>
-              <Ionicons name="checkmark-circle" size={18} color={Colors.gold} />
+              <Ionicons name="checkmark-circle" size={20} color={Colors.gold} style={styles.pointIcon} />
               <Text style={styles.pointText}>{p}</Text>
             </View>
           ))}
         </View>
-      </View>
-      <View style={styles.dots}>
-        {AGENT_INTRO_PAGES.map((_, n) => <View key={n} style={[styles.dot, n === i && styles.dotOn]} />)}
-      </View>
+      </ScrollView>
       <View style={styles.footer}>
-        <Button label={last ? 'Got it, link a card' : 'Next'} onPress={last ? finish : () => setI(i + 1)} fullWidth />
-        {!last && <TextAction label="Skip" color={Colors.mutedWhite} onPress={finish} />}
-        {i > 0 && last && <TextAction label="Back" color={Colors.mutedWhite} onPress={() => setI(i - 1)} />}
+        <View style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {AGENT_INTRO_PAGES.map((_, n) => <View key={n} style={[styles.dot, n === i && styles.dotOn]} />)}
+        </View>
+        <Button
+          label={last ? 'Got it, link a card' : 'Next'}
+          icon={last ? undefined : 'arrow-forward'}
+          iconPosition="right"
+          onPress={last ? finish : () => setI(i + 1)}
+          fullWidth
+        />
+        {/* Exactly one quiet action per page, so the button never jumps. */}
+        {last
+          ? <TextAction label="Back" color={Colors.mutedWhite} onPress={() => setI(i - 1)} />
+          : <TextAction label="Skip" color={Colors.mutedWhite} onPress={finish} />}
       </View>
     </View>
   )
 }
 
+// TODO(design-tokens): iOS label colours; move to designTokens with the design-system pass.
+const LABEL2 = 'rgba(235,235,245,0.6)'
+const GROUPED = Colors.groupedBg
+
+// Apple "welcome" page: centred symbol, title and lead; feature points below
+// in a grouped panel; dots + filled button pinned at the bottom.
 const styles = StyleSheet.create({
   wrap: { flex: 1 },
-  body: { flex: 1, paddingHorizontal: 24, justifyContent: 'center', gap: 12 },
-  iconRing: {
-    width: 72, height: 72, borderRadius: 36, alignSelf: 'center', alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: Colors.goldDim, backgroundColor: Colors.cardBg,
-  },
-  step: { color: Colors.mutedWhite, fontSize: FontSize.sm, textAlign: 'center' },
-  title: { fontFamily: Fonts.display, fontSize: 24, color: Colors.cream, textAlign: 'center' },
-  text: { fontSize: FontSize.md - 1, color: Colors.offWhite, textAlign: 'center', lineHeight: 22 },
-  points: { marginTop: 8, gap: 12 },
-  point: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  pointText: { flex: 1, fontSize: FontSize.md - 1, color: Colors.offWhite, lineHeight: 21 },
-  dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, paddingVertical: 12 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.midGrey },
-  dotOn: { width: 18, backgroundColor: Colors.gold },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg, gap: 4 },
+  scroll: { flex: 1 },
+  body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 16 },
+  art: { alignSelf: 'center', marginBottom: 16 },
+  step: { fontSize: 13, color: Colors.gold, fontWeight: '600', textAlign: 'center', marginBottom: 6, fontVariant: ['tabular-nums'] },
+  title: { fontSize: 28, lineHeight: 34, fontWeight: '700', color: Colors.white, textAlign: 'center' },
+  text: { fontSize: 17, lineHeight: 22, color: LABEL2, textAlign: 'center', marginTop: 8 },
+  points: { marginTop: 24, gap: 14, padding: 16, borderRadius: 12, backgroundColor: GROUPED },
+  point: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
+  pointIcon: { marginTop: 1 },
+  pointText: { flex: 1, fontSize: 15, color: Colors.white, lineHeight: 20 },
+  footer: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, gap: 8 },
+  dots: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingBottom: 8 },
+  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: 'rgba(235,235,245,0.3)' },
+  dotOn: { backgroundColor: Colors.gold },
 })

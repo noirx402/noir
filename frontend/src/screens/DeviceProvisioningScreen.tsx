@@ -9,6 +9,7 @@ import {
   Easing,
   Linking,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
@@ -20,7 +21,9 @@ import { Buffer } from 'buffer'
 import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useNfc } from '@/hooks/useNfc'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient, Layout, Type } from '@/constants/theme'
+import { Group, GroupControl, GroupRow, GroupValueRow } from '@/components/ui/List'
+import { CardFace } from '@/components/ui/CardFace'
 import { Segmented } from '@/components/ui/Segmented'
 import { AgentIntro, agentIntroSeen } from '@/components/flow/AgentIntro'
 import { Sheet } from '@/components/popup/Popup'
@@ -125,6 +128,9 @@ function describeError(registerError: string, scanError: string | null) {
 
 export function DeviceProvisioningScreen() {
   const router = useRouter()
+  const { width: screenW, height: screenH } = useWindowDimensions()
+  // Illustrations scale with the phone: ~200 on a 390 dp phone, smaller on 360.
+  const artSize = Math.round(Math.min(200, screenW * 0.5))
   const { isSupported, unavailableReason, isEnabled, lastTag, error, scanTag, goToNfcSettings, clearTag } = useNfc()
   const { user, addDevice, network } = useAppStore()
   const [step, setStep] = useState<Step>('intro')
@@ -140,6 +146,7 @@ export function DeviceProvisioningScreen() {
   useEffect(() => { agentIntroSeen().then((seen) => { if (!seen) setShowIntro(true) }).catch(() => {}) }, [])
   const [label, setLabel] = useState('')
   const [customName, setCustomName] = useState('')
+  const previewLabel = (label === OTHER ? customName.trim() : label) || `${user?.displayName || 'My'} Card`
   const [agentCreated, setAgentCreated] = useState(false)
 
   const [displayLabel, setDisplayLabel] = useState('')
@@ -395,22 +402,29 @@ export function DeviceProvisioningScreen() {
   } else if (step === 'intro') {
     content = (
       <>
-        <View style={styles.center}>
-          <TapGlyph size={56} color={Colors.gold} />
-          <Text style={styles.title}>Link a card</Text>
-          <Text style={styles.body}>Any NFC card or sticker works. Give it a name, then tap it on your phone.</Text>
-        </View>
-        <Text style={styles.nameLabel}>Name</Text>
-        <View style={styles.chips}>
-          {[...LABELS, OTHER].map((l) => (
-            <PressableScale key={l} style={[styles.chip, label === l && styles.chipOn]} onPress={() => { setLabel(l); setCustomName(''); if (l === OTHER) inputRef.current?.focus() }} accessibilityRole="button" accessibilityState={{ selected: label === l }}>
-              <Text style={[styles.chipText, label === l && styles.chipTextOn]}>{l === OTHER ? 'Other' : l}</Text>
-            </PressableScale>
-          ))}
-        </View>
-        {label === OTHER && (
-          <TextInput ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.mutedWhite} value={customName} onChangeText={setCustomName} maxLength={32} accessibilityLabel="Card name" />
-        )}
+        <ScrollView style={styles.flex} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          {/* Live preview of the card being linked, Wallet style. */}
+          <CardFace label={previewLabel} caption="Tap to pay" status="Ready to link" maxWidth={320} style={styles.preview} />
+          <Text style={[Type.title2, styles.textCenter]} accessibilityRole="header">Link a card</Text>
+          <Text style={[Type.subhead, styles.textCenter, styles.lead]}>Any NFC card or sticker works. Give it a name, then tap it on your phone.</Text>
+          <Group header="Name">
+            {[...LABELS, OTHER].map((l, i, all) => (
+              <GroupRow
+                key={l}
+                title={l === OTHER ? 'Other…' : l}
+                right={label === l ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : undefined}
+                last={i === all.length - 1 && label !== OTHER}
+                onPress={() => { setLabel(l); setCustomName(''); if (l === OTHER) setTimeout(() => inputRef.current?.focus(), 50) }}
+                accessibilityLabel={`${l === OTHER ? 'Other name' : l}${label === l ? ', selected' : ''}`}
+              />
+            ))}
+            {label === OTHER && (
+              <View style={styles.inputRow}>
+                <TextInput ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.labelTertiary} value={customName} onChangeText={setCustomName} maxLength={32} accessibilityLabel="Card name" returnKeyType="done" />
+              </View>
+            )}
+          </Group>
+        </ScrollView>
         <View style={styles.footer}>
           <Button label="Scan card" icon="radio" onPress={handleScan} fullWidth />
           <TextAction label="How card agents work" icon="information-circle-outline" color={Colors.mutedWhite} onPress={() => setShowIntro(true)} />
@@ -421,7 +435,7 @@ export function DeviceProvisioningScreen() {
     content = (
       <>
         <View style={styles.center}>
-          {step === 'scanning' ? <NfcScanPulse size={200} /> : <VerifyingPulse size={160} />}
+          {step === 'scanning' ? <NfcScanPulse size={artSize} /> : <VerifyingPulse size={Math.round(artSize * 0.8)} />}
           <Text style={styles.title}>{step === 'scanning' ? 'Hold your card to the phone' : 'Checking the card'}</Text>
           <Text style={styles.body}>{step === 'scanning' ? 'Back of the phone, near the camera' : 'Making sure it isn’t linked to another wallet'}</Text>
         </View>
@@ -440,7 +454,7 @@ export function DeviceProvisioningScreen() {
     content = (
       <>
         <View style={styles.center}>
-          <VerifyingPulse size={150} />
+          <VerifyingPulse size={Math.round(artSize * 0.75)} />
           <Text style={styles.title}>Linking {displayLabel || 'your card'}</Text>
           {!!statusMessage && <Text style={styles.body}>{statusMessage}</Text>}
         </View>
@@ -453,13 +467,13 @@ export function DeviceProvisioningScreen() {
     content = (
       <>
         <View style={styles.center}>
-          <Ionicons name="checkmark-circle" size={64} color={Colors.success} />
-          <Text style={styles.title}>Card linked</Text>
+          <CardFace label={displayLabel || 'Your card'} caption="Tap to pay" status={agentCreated ? 'Linked · agent ready' : 'Linked on Stellar'} statusColor={Colors.success} maxWidth={320} />
+          <Text style={styles.title} accessibilityRole="header">Card linked</Text>
           <Text style={styles.body}>{displayLabel} is registered on Stellar{agentCreated ? ' and its agent is ready' : ''}. Top it up to start tapping.</Text>
         </View>
         <View style={styles.footer}>
           <Button label="Top up card" onPress={() => { const id = tagHash; reset(); router.replace(id ? `/agent-fund/${id}` : '/(tabs)/pos') }} fullWidth />
-          <TextAction label="Done" color={Colors.cream} onPress={() => { reset(); router.replace('/(tabs)/pos') }} />
+          <TextAction label="Done" color={Colors.white} onPress={() => { reset(); router.replace('/(tabs)/pos') }} />
         </View>
       </>
     )
@@ -499,7 +513,7 @@ export function DeviceProvisioningScreen() {
       content = (
         <ErrorState icon={errorInfo.icon} tone="brand" title="Add XLM to get started" message="Stellar needs at least 2 XLM in a new wallet before it can sign. Send XLM here from an exchange or another wallet." details={errorInfo.raw}
           primary={{ label: 'Copy address', icon: 'copy-outline', onPress: copyMyAddress }}
-          secondary={{ label: 'Show QR code', color: Colors.cream, onPress: () => router.push('/receive') }}>
+          secondary={{ label: 'Show QR code', color: Colors.white, onPress: () => router.push('/receive') }}>
           <NetworkTag network="mainnet" />
           <View style={styles.addrBox}>
             <Text style={styles.addrLabel}>Your address</Text>
@@ -530,40 +544,56 @@ export function DeviceProvisioningScreen() {
       </View>
       <View style={styles.flex}>{content}</View>
 
-      <Sheet visible={step === 'confirm'} onClose={reset} title={`Link ${displayLabel}`} subtitle="Sign once to link it. It works until you revoke it.">
-        <View style={styles.sheetPanel}>
-          <KeyValueRow label="Card" value={displayLabel} />
-          <Text style={styles.sheetLabel}>Card pays with</Text>
-          <Segmented
-            value={cardToken}
-            options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
-            onChange={chooseToken}
-          />
-          <Text style={styles.sheetLabel}>Most per payment ({cardToken})</Text>
-          <Segmented
-            value={String(perPayment)}
-            options={LIMIT_PRESETS[cardToken].perPayment.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
-            onChange={(v) => { const n = Number(v); setPerPayment(n); if (n > daily) setDaily(n) }}
-          />
-          <Text style={styles.sheetLabel}>Most per day ({cardToken})</Text>
-          <Segmented
-            value={String(daily)}
-            options={LIMIT_PRESETS[cardToken].daily.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
-            onChange={(v) => { const n = Number(v); setDaily(n); if (perPayment > n) setPerPayment(n) }}
-          />
-          <Text style={styles.sheetHint}>Enforced on Stellar. You can change them anytime on the card’s page.</Text>
-          <KeyValueRow label="Network fee" value={`~0.001 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} last />
-        </View>
-        {balanceXlm === '0' && <Text style={styles.sheetWarn}>Your wallet has no XLM yet — add some before linking.</Text>}
-        <View style={styles.sheetFooter}>
-          <Button
-            label={funding ? 'Funding…' : balanceXlm === '0' ? 'No XLM to sign with' : 'Sign & link'}
-            icon="finger-print-outline"
-            onPress={handleRegister}
-            disabled={balanceXlm === '0' || funding}
-            fullWidth
-          />
-        </View>
+      <Sheet
+        visible={step === 'confirm'}
+        onClose={reset}
+        title={`Link ${displayLabel}`}
+        subtitle="Sign once to link it. It works until you revoke it."
+        footer={
+          <>
+            {balanceXlm === '0' && <Text style={styles.sheetWarn}>Your wallet has no XLM yet — add some before linking.</Text>}
+            <Button
+              label={funding ? 'Funding…' : balanceXlm === '0' ? 'No XLM to sign with' : 'Sign & link'}
+              icon="finger-print-outline"
+              onPress={handleRegister}
+              disabled={balanceXlm === '0' || funding}
+              fullWidth
+            />
+          </>
+        }
+      >
+        {/* Scrolls when a small phone or a large font makes the sheet taller than the screen. */}
+        <ScrollView style={{ maxHeight: Math.round(screenH * 0.5) }} bounces={false} showsVerticalScrollIndicator={false}>
+          <Group raised style={styles.sheetGroupFirst}>
+            <GroupValueRow label="Card" value={displayLabel} />
+            <GroupControl label="Card pays with" value={cardToken === 'USDC' ? 'USD Coin' : 'Stellar Lumens'} last>
+              <Segmented
+                value={cardToken}
+                options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
+                onChange={chooseToken}
+              />
+            </GroupControl>
+          </Group>
+          <Group raised header="Limits" footer="Enforced on Stellar. You can change them anytime on the card’s page.">
+            <GroupControl label="Most per payment" value={`${perPayment.toLocaleString()} ${cardToken}`}>
+              <Segmented
+                value={String(perPayment)}
+                options={LIMIT_PRESETS[cardToken].perPayment.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
+                onChange={(v) => { const n = Number(v); setPerPayment(n); if (n > daily) setDaily(n) }}
+              />
+            </GroupControl>
+            <GroupControl label="Most per day" value={`${daily.toLocaleString()} ${cardToken}`} last>
+              <Segmented
+                value={String(daily)}
+                options={LIMIT_PRESETS[cardToken].daily.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
+                onChange={(v) => { const n = Number(v); setDaily(n); if (perPayment > n) setPerPayment(n) }}
+              />
+            </GroupControl>
+          </Group>
+          <Group raised>
+            <GroupValueRow label="Network fee" value={`~0.001 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} last />
+          </Group>
+        </ScrollView>
       </Sheet>
     </SafeAreaView>
   )
@@ -582,22 +612,20 @@ function StepRow({ done, active, label }: { done: boolean; active: boolean; labe
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  sheetHint: { color: Colors.mutedWhite, fontSize: FontSize.xs, marginTop: 6, marginBottom: 4 },
-  sheetLabel: { color: Colors.mutedWhite, fontSize: FontSize.sm, marginTop: 8, marginBottom: 6 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: Layout.gutter, paddingVertical: 16 },
+  preview: { marginBottom: 24 },
+  textCenter: { textAlign: 'center' },
+  lead: { marginTop: 8, alignSelf: 'center', maxWidth: 320 },
+  inputRow: { paddingHorizontal: 16, paddingBottom: 12 },
+  sheetGroupFirst: { marginTop: 0 },
   flex: { flex: 1 },
   header: { height: 56, paddingHorizontal: Spacing.md, justifyContent: 'center' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, gap: 10 },
-  title: { fontFamily: Fonts.display, fontSize: 22, color: Colors.cream, textAlign: 'center', marginTop: 12 },
-  body: { fontSize: FontSize.md - 1, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 22, maxWidth: 300 },
-  nameLabel: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, fontWeight: FontWeight.medium, textAlign: 'center', marginBottom: 10 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, paddingHorizontal: 20 },
-  chip: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: 999, backgroundColor: Colors.midGrey },
-  chipOn: { backgroundColor: Colors.cream },
-  chipText: { fontSize: FontSize.sm, color: Colors.white, fontWeight: FontWeight.medium },
-  chipTextOn: { color: Colors.surfaceBg },
-  customInput: { marginTop: Spacing.md, marginHorizontal: 20, height: 52, paddingHorizontal: Spacing.md, borderRadius: 14, backgroundColor: Colors.midGrey, color: Colors.white, fontSize: FontSize.md, textAlign: 'center' },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.md, paddingBottom: Spacing.lg, gap: 4 },
-  steps: { paddingHorizontal: 28, paddingBottom: Spacing.xl, gap: 18 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter, gap: 10 },
+  title: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: Colors.white, textAlign: 'center', marginTop: 12 },
+  body: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 20, maxWidth: 320 },
+  customInput: { height: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: Colors.elevatedBg, color: Colors.white, fontSize: 17 },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, paddingBottom: Spacing.lg, gap: 4 },
+  steps: { paddingHorizontal: 32, paddingBottom: Spacing.xl, gap: 18 },
   stepRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   stepMark: { width: 18, alignItems: 'center' },
   stepDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.borderGrey },
@@ -608,7 +636,5 @@ const styles = StyleSheet.create({
   addrLabel: { fontSize: FontSize.xs, color: Colors.mutedWhite },
   addr: { fontFamily: Fonts.mono, fontSize: FontSize.sm - 1, lineHeight: 20, color: Colors.white, marginTop: 4 },
   status: { fontSize: FontSize.sm - 1, color: Colors.gold, marginTop: 6 },
-  sheetPanel: { marginTop: Spacing.sm },
-  sheetWarn: { fontSize: FontSize.sm - 1, color: Colors.warning, textAlign: 'center', marginTop: Spacing.sm },
-  sheetFooter: { marginTop: Spacing.lg },
+  sheetWarn: { fontSize: FontSize.sm - 1, color: Colors.warning, textAlign: 'center', marginBottom: Spacing.sm },
 })

@@ -5,7 +5,7 @@ import { unlockCopy } from '@/lib/unlockCopy'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, BorderRadius, Fonts, Type, Layout } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
 import { BrandBackdrop } from '@/components/brand/BrandBackdrop'
@@ -132,7 +132,8 @@ export default function LockScreen() {
               value={pw}
               onChangeText={(v) => { setError(''); setPw(v) }}
               placeholder="Password"
-              placeholderTextColor={Colors.mutedWhite}
+              placeholderTextColor={Colors.labelTertiary}
+              selectionColor={Colors.gold}
               secureTextEntry={!showPw}
               autoFocus={!options.device}
               autoCapitalize="none"
@@ -183,19 +184,20 @@ function PrimaryButton({ icon, label, onPress, disabled }: { icon: keyof typeof 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex: { flex: 1 },
-  content: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl, gap: Spacing.md },
-  mark: { width: 84, height: 88, marginBottom: Spacing.lg },
-  title: { fontFamily: Fonts.display, fontSize: FontSize.xl, color: Colors.cream, textAlign: 'center' },
-  subtitle: { fontSize: FontSize.sm, color: Colors.silver, textAlign: 'center', lineHeight: 20 },
+  content: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter + 8, gap: Spacing.sm },
+  mark: { width: 76, height: 80, marginBottom: Spacing.md },
+  title: { ...Type.title1, textAlign: 'center' },
+  subtitle: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center' },
+  // iOS text field: filled, no border, 12dp corners.
   field: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, alignSelf: 'stretch',
-    backgroundColor: Colors.cardBg, borderRadius: BorderRadius.md, borderWidth: 1, borderColor: Colors.borderGrey,
-    paddingHorizontal: Spacing.md, minHeight: 56, marginTop: Spacing.md,
+    backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, borderWidth: 1, borderColor: 'transparent',
+    paddingHorizontal: Layout.gutter, minHeight: 52, marginTop: Spacing.lg,
   },
   fieldError: { borderColor: colorWithOpacity(Colors.danger, 0.6) },
-  input: { flex: 1, color: Colors.white, fontSize: FontSize.md, paddingVertical: Spacing.md },
-  error: { fontSize: FontSize.sm, color: Colors.danger, textAlign: 'center' },
+  input: { flex: 1, ...Type.body, paddingVertical: 12 },
+  error: { ...Type.footnote, color: Colors.danger, textAlign: 'center' },
   busyRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
-  busyText: { fontSize: FontSize.sm, color: Colors.gold },
-  footer: { paddingHorizontal: Spacing.xl, paddingBottom: Spacing.xl, gap: Spacing.md },
+  busyText: { ...Type.footnote, color: Colors.goldText },
+  footer: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.lg, gap: Spacing.xs },
 })

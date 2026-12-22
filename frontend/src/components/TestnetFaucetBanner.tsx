@@ -1,9 +1,8 @@
-import { colorWithOpacity } from '@/constants/designTokens'
 import { useState } from 'react'
 import { View, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { PressableScale } from '@/components/brand/PressableScale'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { Button } from '@/components/Button'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { useAppStore } from '@/store/useAppStore'
 import { stellarService } from '@/services/stellar-service'
 
@@ -30,23 +29,20 @@ export function TestnetFaucetBanner() {
 
   return (
     <View style={styles.banner}>
-      <Ionicons name="water-outline" size={20} color={Colors.testnet} />
+      <View style={styles.tile}><Ionicons name="water" size={18} color={Colors.testnet} /></View>
       <View style={styles.textWrap}>
         <Text style={styles.title}>Empty Testnet wallet</Text>
         <Text style={styles.subtitle}>Get free test XLM to try Noir</Text>
       </View>
-      <PressableScale style={styles.fundBtn} onPress={handleFund} disabled={funding} accessibilityRole="button" accessibilityLabel="Get free test XLM">
-        <Text style={styles.fundLabel}>{funding ? 'Funding…' : 'Get XLM'}</Text>
-      </PressableScale>
+      <Button label={funding ? 'Funding…' : 'Get XLM'} size="small" onPress={handleFund} disabled={funding} accessibilityLabel="Get free test XLM" />
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  banner: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 14, backgroundColor: Colors.midGrey, marginBottom: Spacing.md },
-  textWrap: { flex: 1 },
-  title: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium },
-  subtitle: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, marginTop: 2 },
-  fundBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: Colors.gold },
-  fundLabel: { fontSize: FontSize.sm, color: Colors.onGold, fontWeight: FontWeight.semibold },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: Layout.gutter, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg, marginBottom: Spacing.md },
+  tile: { width: Layout.iconTile, height: Layout.iconTile, borderRadius: Layout.tileRadius, backgroundColor: `${Colors.testnet}2E`, alignItems: 'center', justifyContent: 'center' },
+  textWrap: { flex: 1, minWidth: 0 },
+  title: { ...Type.subhead, color: Colors.white, fontWeight: '600' },
+  subtitle: { ...Type.footnote, marginTop: 1 },
 })

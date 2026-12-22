@@ -1,0 +1,35 @@
+# EAS Build uploads only what the app build needs (this file replaces
+# .gitignore for EAS, so the usual ignores are repeated here).
+.git
+**/node_modules/
+**/.env
+**/.env.*
+!**/.env.example
+.DS_Store
+
+# Not part of the mobile app build
+promo/
+landing/
+docs/
+Noir/
+backend/
+extension/
+deploy-evidence/
+assets/*.mp4
+.graphify/
+graphify-out/
+noir-backend/
+sdk/noir-api/
+sdk/agent-sdk/node_modules/
+
+# Generated native projects and build output (EAS prebuilds its own)
+frontend/android/
+frontend/ios/
+frontend/.expo/
+frontend/dist/
+frontend/web-build/
+frontend/uitest/
+**/*.apk
+**/*.aab
+**/*.ipa
+**/*.zip

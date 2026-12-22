@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type, Layout } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { Button } from '@/components/Button'
 
@@ -116,7 +116,7 @@ export function IntroScreen({ onDone }: { onDone: () => void }) {
           {SLIDES.map((s) => (
             <View key={s.key} style={[styles.slide, { width }]} accessibilityLabel={`${s.title.replace('\n', ' ')}. ${s.body}`}>
               <View style={styles.artWrap}>{s.art()}</View>
-              <Text style={styles.eyebrow}>{s.eyebrow.toUpperCase()}</Text>
+              <Text style={styles.eyebrow}>{s.eyebrow}</Text>
               <Text style={styles.title}>{s.title}</Text>
               <Text style={styles.body}>{s.body}</Text>
             </View>
@@ -139,29 +139,30 @@ export function IntroScreen({ onDone }: { onDone: () => void }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   safe: { flex: 1 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, minHeight: 48 },
-  step: { fontSize: FontSize.xs, color: Colors.mutedWhite, letterSpacing: 2 },
-  skip: { fontSize: FontSize.sm, color: Colors.gold, fontWeight: FontWeight.semibold },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.sm, minHeight: Layout.navBarHeight },
+  step: { ...Type.footnote, fontVariant: ['tabular-nums'] },
+  skip: { ...Type.body, color: Colors.goldText },
   pager: { flex: 1 },
-  slide: { flex: 1, paddingHorizontal: Spacing.xl, justifyContent: 'center' },
+  slide: { flex: 1, paddingHorizontal: Layout.gutter + 16, justifyContent: 'center' },
   artWrap: { alignItems: 'center', justifyContent: 'center', height: 260, marginBottom: Spacing.xl },
   artStage: { width: 240, height: 240, alignItems: 'center', justifyContent: 'center' },
   mark: { width: 104, height: 110 },
   badge: {
     flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Spacing.lg,
-    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: Colors.midGrey,
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: Colors.goldTint,
   },
   policyCard: { width: 260 },
-  badgeText: { fontFamily: Fonts.displayMd, fontSize: 11, letterSpacing: 1, color: Colors.gold },
+  badgeText: { ...Type.caption1, fontWeight: '600', color: Colors.goldText },
   policyLine: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.md },
-  policyLineBorder: { borderBottomWidth: 1, borderBottomColor: Colors.borderGrey },
-  policyLabel: { flex: 1, fontSize: FontSize.sm, color: Colors.mutedWhite },
-  policyValue: { fontSize: FontSize.sm, color: Colors.white, fontWeight: FontWeight.semibold },
-  eyebrow: { fontSize: FontSize.xs, color: Colors.gold, letterSpacing: 3, marginBottom: Spacing.sm },
-  title: { fontFamily: Fonts.display, fontSize: 34, lineHeight: 40, color: Colors.cream },
-  body: { fontSize: FontSize.md, color: Colors.silver, lineHeight: 24, marginTop: Spacing.md },
-  footer: { paddingHorizontal: Spacing.lg, paddingBottom: Spacing.lg, gap: Spacing.lg },
+  policyLineBorder: { borderBottomWidth: Layout.hairline, borderBottomColor: Colors.separator },
+  policyLabel: { flex: 1, ...Type.subhead },
+  policyValue: { ...Type.subhead, color: Colors.white, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  eyebrow: { ...Type.subhead, fontWeight: '600', color: Colors.goldText, marginBottom: Spacing.xs },
+  title: { ...Type.largeTitle },
+  body: { ...Type.body, color: Colors.labelSecondary, marginTop: Spacing.sm },
+  footer: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md, gap: Spacing.lg },
   dots: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.borderGrey },
-  dotActive: { width: 22, backgroundColor: Colors.gold },
+  // iOS page control: small round dots, the current one solid.
+  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: Colors.labelTertiary },
+  dotActive: { backgroundColor: Colors.white },
 })

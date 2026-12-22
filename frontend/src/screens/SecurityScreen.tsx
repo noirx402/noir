@@ -1,4 +1,3 @@
-import { colorWithOpacity } from '@/constants/designTokens'
 import { useCallback, useState } from 'react'
 import { View, Text, StyleSheet, ScrollView, Switch } from 'react-native'
 import { unlockCopy } from '@/lib/unlockCopy'
@@ -6,7 +5,7 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useFocusEffect, useRouter } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, Layout } from '@/constants/theme'
 import { Button } from '@/components/Button'
 import { Toast } from '@/components/Toast'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -20,7 +19,8 @@ import { useToast } from '@/components/ToastProvider'
 import { clearPassword, hasPassword } from '@/services/appPassword'
 import { hasDeviceBiometrics, hasDeviceSecurity } from '@/services/biometrics'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { SectionLabel, ListRow, TextAction } from '@/components/ui/List'
+import { ListSection, ListRow, ListControl } from '@/components/ui/List'
+import { Segmented } from '@/components/ui/Segmented'
 
 const TIMEOUT_OPTIONS = [30, 60, 120, 300]
 
@@ -89,48 +89,51 @@ export function SecurityScreen() {
     <SafeAreaView style={styles.container}>
       <ScreenHeader title="Security" onBackPress={() => router.back()} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <SectionLabel title="Unlock" />
-        <ListRow
-          icon="lock-closed-outline"
-          title="Wallet password"
-          subtitle={passwordSet ? 'Used to unlock Noir' : 'Not set — create one to protect your wallet'}
-          subtitleColor={passwordSet ? undefined : Colors.danger}
-          value={passwordSet ? 'Change' : 'Create'}
-          valueColor={Colors.gold}
-          onPress={() => router.push({ pathname: '/create-password', params: { from: 'settings' } })}
-        />
-        <ListRow
-          icon={device.biometric ? 'finger-print-outline' : 'phone-portrait-outline'}
-          title="Phone unlock"
-          subtitle={device.secured ? unlockCopy.securitySubtitle : unlockCopy.securityUnavailable}
-          disabled={!device.secured}
-          right={
-            <Switch
-              value={device.secured && security.deviceUnlockEnabled}
-              onValueChange={setDeviceUnlockEnabled}
-              disabled={!device.secured}
-              trackColor={{ false: Colors.borderGrey, true: Colors.gold }}
-              thumbColor={Colors.cream}
-              accessibilityLabel="Phone unlock"
+        <ListSection header="Unlock" first>
+          <ListRow
+            icon="lock-closed"
+            tileColor={Colors.info}
+            title="Wallet password"
+            subtitle={passwordSet ? 'Used to unlock Noir' : 'Not set — create one to protect your wallet'}
+            subtitleColor={passwordSet ? undefined : Colors.danger}
+            value={passwordSet ? 'Change' : 'Create'}
+            valueColor={Colors.goldText}
+            onPress={() => router.push({ pathname: '/create-password', params: { from: 'settings' } })}
+          />
+          <ListRow
+            icon={device.biometric ? 'finger-print' : 'phone-portrait-outline'}
+            tileColor={Colors.success}
+            title="Phone unlock"
+            subtitle={device.secured ? unlockCopy.securitySubtitle : unlockCopy.securityUnavailable}
+            disabled={!device.secured}
+            right={
+              <Switch
+                value={device.secured && security.deviceUnlockEnabled}
+                onValueChange={setDeviceUnlockEnabled}
+                disabled={!device.secured}
+                trackColor={{ false: Colors.fill, true: Colors.gold }}
+                thumbColor={Colors.white}
+                accessibilityLabel="Phone unlock"
+              />
+            }
+          />
+          <ListControl label="Auto-lock after the app is in the background" value={lock < 60 ? `${lock}s` : `${lock / 60} min`}>
+            <Segmented
+              value={String(lock)}
+              onChange={(v) => setBackgroundLockTimeoutSec(Number(v))}
+              options={TIMEOUT_OPTIONS.map((sec) => ({ value: String(sec), label: sec < 60 ? `${sec}s` : `${sec / 60}m` }))}
             />
-          }
-        />
-        <ListRow icon="time-outline" title="Auto-lock" subtitle="After the app is in the background" value={lock < 60 ? `${lock}s` : `${lock / 60} min`} last />
-        <View style={styles.chips}>
-          {TIMEOUT_OPTIONS.map((sec) => (
-            <PressableScale key={sec} style={[styles.chip, lock === sec && styles.chipOn]} onPress={() => setBackgroundLockTimeoutSec(sec)} accessibilityRole="button" accessibilityState={{ selected: lock === sec }}>
-              <Text style={[styles.chipText, lock === sec && styles.chipTextOn]}>{sec < 60 ? `${sec}s` : `${sec / 60}m`}</Text>
-            </PressableScale>
-          ))}
-        </View>
+          </ListControl>
+        </ListSection>
 
-        <SectionLabel title="Keys" />
-        <ListRow icon="key-outline" title="Recovery phrase" chevron onPress={handleShowRecoveryPhrase} />
-        <ListRow icon="download-outline" title="Export keys" subtitle="Phrase, wallet secret & card agents" chevron last onPress={() => router.push('/settings/export-keys')} />
+        <ListSection header="Keys">
+          <ListRow icon="key" tileColor={Colors.warning} title="Recovery phrase" chevron onPress={handleShowRecoveryPhrase} />
+          <ListRow icon="download-outline" tileColor={Colors.thumb} title="Export keys" subtitle="Phrase, wallet secret & card agents" chevron onPress={() => router.push('/settings/export-keys')} />
+        </ListSection>
 
-        <View style={styles.danger}>
-          <TextAction label="Delete wallet" color={Colors.danger} onPress={() => setShowDeleteConfirm(true)} />
-        </View>
+        <ListSection>
+          <ListRow title="Delete wallet" titleColor={Colors.danger} onPress={() => setShowDeleteConfirm(true)} />
+        </ListSection>
       </ScrollView>
 
       <Toast
@@ -186,11 +189,5 @@ export function SecurityScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: 20, paddingBottom: Spacing.xxl },
-  chips: { flexDirection: 'row', gap: 8, paddingTop: Spacing.sm },
-  chip: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: 999, backgroundColor: Colors.midGrey },
-  chipOn: { backgroundColor: Colors.cream },
-  chipText: { fontSize: FontSize.sm, color: Colors.white, fontWeight: FontWeight.medium },
-  chipTextOn: { color: Colors.surfaceBg },
-  danger: { marginTop: Spacing.xl },
+  scrollContent: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.xxl },
 })

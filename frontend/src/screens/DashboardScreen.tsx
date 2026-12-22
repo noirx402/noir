@@ -1,5 +1,6 @@
 import { memo, useCallback, useState, ReactNode, useRef, useEffect } from 'react'
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TextInput } from 'react-native'
+import { TokenIcon } from '@/components/TokenIcon'
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TextInput, useWindowDimensions } from 'react-native'
 import { popup, Dialog } from '@/components/popup/Popup'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -15,12 +16,15 @@ import { TestnetFaucetBanner } from '@/components/TestnetFaucetBanner'
 import { SkeletonLoader } from '@/components/SkeletonLoader'
 import { EmptyState } from '@/components/EmptyState'
 import { PressableScale } from '@/components/brand/PressableScale'
-import { TapGlyph, StellarMark } from '@/components/brand/BrandGlyph'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
+import { TapGlyph } from '@/components/brand/BrandGlyph'
+import { Colors, Spacing, Fonts, Type, Layout, FontScaleCap } from '@/constants/theme'
+import { ListSection, ListRow } from '@/components/ui/List'
+import { Segmented } from '@/components/ui/Segmented'
 import { stellarService } from '@/services/stellar-service'
 import { Transaction } from '@/types'
 import { isIncomingTx, formatSignedAmount } from '@/lib/txFormat'
 import { NetworkPicker } from '@/components/NetworkPicker'
+import { WalletSwitcher } from '@/components/WalletSwitcher'
 import { spendableBalance } from '@/lib/stellarAccount'
 import { cardTotalCents, loadCardBalances, type CardBalance } from '@/lib/cardBalances'
 
@@ -58,6 +62,10 @@ export function DashboardScreen() {
   const router = useRouter()
   const toast = useToast()
   const insets = useSafeAreaInsets()
+  const { width: windowWidth } = useWindowDimensions()
+  // Five quick actions share the row evenly; narrow phones (≤ 375dp, e.g. a
+  // 360dp Realme) get smaller discs so nothing is clipped at the edges.
+  const discSize = windowWidth < 380 ? 48 : 52
   const { user, balance, devices, transactions, setTransactions, setBalance, network: storeNetwork, updateDevice } = useAppStore()
   const [refreshing, setRefreshing] = useState(false)
   const [renameTarget, setRenameTarget] = useState<{ id: string; label: string } | null>(null)
@@ -186,7 +194,13 @@ export function DashboardScreen() {
   const [tab, setTab] = useState<'assets' | 'activity' | 'cards'>('assets')
   const hasKey = !!user?.stellarPublicKey
   const short = (k?: string | null) => (k ? `${k.slice(0, 4)}…${k.slice(-4)}` : 'No wallet')
-  const accountName = user?.displayName?.trim() || 'My wallet'
+  // The active account's label from the wallet list (Freighter-style picker),
+  // not the profile display name.
+  const [activeAccount, setActiveAccount] = useState<{ label: string; publicKey: string } | null>(null)
+  const [accountsOpen, setAccountsOpen] = useState(false)
+  const [accountsToken, setAccountsToken] = useState(0)
+  useFocusEffect(useCallback(() => { setAccountsToken((n) => n + 1) }, []))
+  const accountName = activeAccount?.label || 'Account 1'
   const spendable = spendableBalance(balance.xlm, balance.subentryCount ?? 0)
   const cardCents = (id: string) => cardTotalCents(cardBalances[id])
   const cardsTotal = devices.reduce((sum, d) => sum + (cardCents(d.id) ?? 0), 0) / 100
@@ -198,117 +212,117 @@ export function DashboardScreen() {
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => onRefresh(true)} tintColor={Colors.gold} colors={[Colors.gold]} />
+          <RefreshControl refreshing={refreshing} onRefresh={() => onRefresh(true)} tintColor={Colors.gold} colors={[Colors.gold]} progressBackgroundColor={Colors.groupedBg} />
         }
       >
-        {/* Account header: network · account selector · notifications (wallet-app convention) */}
+        {/* Account header: network · account selector · scan / notifications */}
         <View style={styles.topBar}>
-          <View style={styles.topSide}><NetworkPicker /></View>
+          <NetworkPicker />
           <PressableScale
             style={styles.account}
-            onPress={() => router.push('/profile')}
+            onPress={() => setAccountsOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel={`${accountName}, ${user?.stellarPublicKey ?? 'no wallet'}. Open profile`}
+            accessibilityLabel={`${accountName}, ${user?.stellarPublicKey ?? 'no wallet'}. Switch account`}
           >
             <View style={styles.accountRow}>
               <View style={styles.avatar}><Text style={styles.avatarText}>{accountName.charAt(0).toUpperCase()}</Text></View>
               <Text style={styles.accountName} numberOfLines={1}>{accountName}</Text>
-              <Ionicons name="chevron-down" size={14} color={Colors.mutedWhite} />
+              <Ionicons name="chevron-down" size={14} color={Colors.labelSecondary} />
             </View>
           </PressableScale>
-          <View style={[styles.topSide, styles.topRight]}>
-            <PressableScale onPress={() => router.push({ pathname: '/scan-qr', params: { mode: 'pay' } })} hitSlop={10} accessibilityRole="button" accessibilityLabel="Scan a QR code to pay">
+          <View style={styles.topRight}>
+            <PressableScale style={styles.iconBtn} onPress={() => router.push({ pathname: '/scan-qr', params: { mode: 'pay' } })} hitSlop={4} accessibilityRole="button" accessibilityLabel="Scan a QR code to pay">
               <Ionicons name="scan-outline" size={22} color={Colors.white} />
             </PressableScale>
-            <PressableScale onPress={() => router.push('/settings/notifications')} hitSlop={10} accessibilityRole="button" accessibilityLabel="Notifications">
+            <PressableScale style={styles.iconBtn} onPress={() => router.push('/settings/notifications')} hitSlop={4} accessibilityRole="button" accessibilityLabel="Notifications">
               <Ionicons name="notifications-outline" size={22} color={Colors.white} />
             </PressableScale>
           </View>
         </View>
-        <PressableScale style={styles.addrRow} onPress={copyAddress} disabled={!hasKey} accessibilityRole="button" accessibilityLabel="Copy wallet address">
-          <Text style={styles.addrText}>{short(user?.stellarPublicKey)}</Text>
-          {hasKey && <Ionicons name="copy-outline" size={12} color={Colors.mutedWhite} />}
-        </PressableScale>
 
-        {/* Balance */}
+        {/* Balance — large and light, like Apple Wallet / Stocks */}
         <View style={styles.balanceBlock} accessibilityRole="summary" accessibilityLabel={`Balance ${balance.xlm.toFixed(2)} XLM`}>
+          <Text style={styles.balanceLabel}>Total balance</Text>
           <View style={styles.balanceRow}>
-            <Text style={styles.balance} numberOfLines={1} adjustsFontSizeToFit>
+            <Text style={styles.balance} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
               {balance.xlm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </Text>
-            <Text style={styles.balanceAsset}>XLM</Text>
+            <Text style={styles.balanceAsset} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>XLM</Text>
           </View>
           {sourceFailed.balance ? (
-            <Text style={styles.freshWarn}>
+            <Text style={styles.freshWarn} numberOfLines={2}>
               Couldn’t reach Stellar{balanceUpdatedAt ? ` · showing ${formatRelativeTime(balanceUpdatedAt)}` : ''}
             </Text>
           ) : (
-            <Text style={styles.fresh}>
-              Stellar {storeNetwork === 'mainnet' ? 'Mainnet' : 'Testnet'} · {balanceUpdatedAt ? `updated ${formatRelativeTime(balanceUpdatedAt)}` : 'updating…'}
+            <Text style={styles.fresh} numberOfLines={2}>
+              {balanceUpdatedAt ? `Updated ${formatRelativeTime(balanceUpdatedAt)}` : 'Updating…'}
             </Text>
           )}
+          <PressableScale style={styles.addrRow} onPress={copyAddress} disabled={!hasKey} accessibilityRole="button" accessibilityLabel="Copy wallet address">
+            <Text style={styles.addrText} numberOfLines={1}>{short(user?.stellarPublicKey)}</Text>
+            {hasKey && <Ionicons name="copy-outline" size={13} color={Colors.labelSecondary} />}
+          </PressableScale>
         </View>
 
-        {/* Actions */}
+        {/* Quick actions — tinted circles, evenly distributed (fits 360dp) */}
         <View style={styles.actions}>
-          <Action label="Send" primary onPress={() => router.push('/send')}><Ionicons name="arrow-up" size={22} color={Colors.onGold} /></Action>
-          <Action label="Receive" onPress={() => router.push('/receive')}><Ionicons name="arrow-down" size={22} color={Colors.white} /></Action>
-          <Action label="Swap" onPress={() => router.push('/swap')}><Ionicons name="swap-horizontal" size={22} color={Colors.white} /></Action>
-          <Action label="Tap" onPress={() => router.push('/tap')}><TapGlyph size={22} color={Colors.white} /></Action>
-          <Action label="Top up" onPress={() => router.push(devices.length === 1 ? `/agent-fund/${devices[0].id}` : devices[0] ? '/(tabs)/pos' : '/link-device')}><Ionicons name="add" size={24} color={Colors.white} /></Action>
+          <Action disc={discSize} label="Send" primary onPress={() => router.push('/send')}><Ionicons name="arrow-up" size={22} color={Colors.onGold} /></Action>
+          <Action disc={discSize} label="Receive" onPress={() => router.push('/receive')}><Ionicons name="arrow-down" size={22} color={Colors.goldText} /></Action>
+          <Action disc={discSize} label="Swap" onPress={() => router.push('/swap')}><Ionicons name="swap-horizontal" size={22} color={Colors.goldText} /></Action>
+          <Action disc={discSize} label="Tap" onPress={() => router.push('/tap')}><TapGlyph size={22} color={Colors.goldText} /></Action>
+          <Action disc={discSize} label="Top up" onPress={() => router.push(devices.length === 1 ? `/agent-fund/${devices[0].id}` : devices[0] ? '/(tabs)/pos' : '/link-device')}><Ionicons name="add" size={24} color={Colors.goldText} /></Action>
         </View>
 
         {storeNetwork === 'testnet' && hasKey && balance.xlm === 0 && <TestnetFaucetBanner />}
 
-        {/* Tabs */}
-        <View style={styles.tabs} accessibilityRole="tablist">
-          {(['assets', 'activity', 'cards'] as const).map((k) => (
-            <PressableScale key={k} onPress={() => setTab(k)} style={[styles.tab, tab === k && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === k }}>
-              <Text style={[styles.tabText, tab === k && styles.tabTextOn]}>{k === 'assets' ? 'Assets' : k === 'activity' ? 'Activity' : 'Cards'}</Text>
-            </PressableScale>
-          ))}
-        </View>
+        <Segmented
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'assets', label: 'Assets' },
+            { value: 'activity', label: 'Activity' },
+            { value: 'cards', label: 'Cards' },
+          ]}
+        />
 
         {tab === 'assets' && (
-          <View>
-            <Row
-              icon={<View style={styles.xlmIcon}><StellarMark size={22} color={Colors.gold} /></View>}
+          <ListSection style={styles.sectionTop}>
+            <ListRow
+              iconNode={<TokenIcon asset="native" size={30} />}
               title="Stellar Lumens"
-              sub="XLM"
+              subtitle="XLM"
               value={balance.xlm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              valueColor={Colors.white}
               valueSub={`Available ${spendable.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}
             />
-            <Row
-              icon={<TapGlyph size={22} color={Colors.gold} />}
+            <ListRow
+              iconNode={<View style={styles.coin}><TapGlyph size={17} color={Colors.gold} /></View>}
               title="On your cards"
-              sub={`${devices.length} ${devices.length === 1 ? 'card' : 'cards'}`}
+              subtitle={`${devices.length} ${devices.length === 1 ? 'card' : 'cards'}`}
               value={cardsTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              valueColor={Colors.white}
               valueSub="XLM"
               onPress={() => setTab('cards')}
-              last={!balance.tokens?.length}
             />
-            {(balance.tokens ?? []).map((t, i, all) => (
-              <Row
+            {(balance.tokens ?? []).map((t) => (
+              <ListRow
                 key={`${t.code}:${t.issuer}`}
-                icon={<View style={styles.tokenIcon}><Text style={styles.tokenIconText}>{t.code.slice(0, 4)}</Text></View>}
+                iconNode={<TokenIcon asset={{ code: t.code, issuer: t.issuer }} size={30} />}
                 title={knownAsset(storeNetwork, t)?.name ?? t.code}
-                sub={t.authorized === false ? 'Waiting for the issuer to approve' : `${t.code} · ${knownAsset(storeNetwork, t)?.domain ?? `${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}`}`}
+                subtitle={t.authorized === false ? 'Waiting for the issuer to approve' : `${t.code} · ${knownAsset(storeNetwork, t)?.domain ?? `${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}`}`}
                 value={Number(t.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 7 })}
+                valueColor={Colors.white}
                 valueSub={t.code}
                 onPress={() => router.push({ pathname: '/token/[id]', params: { id: `${t.code}:${t.issuer}` } })}
-                last={i === all.length - 1}
               />
             ))}
-            <PressableScale style={[styles.linkRow, styles.linkRowIcon]} onPress={() => router.push('/token/add')} accessibilityRole="button">
-              <Ionicons name="add" size={18} color={Colors.gold} />
-              <Text style={styles.link}>Add token</Text>
-            </PressableScale>
-          </View>
+            <ListRow icon="add" iconColor={Colors.gold} title="Add token" titleColor={Colors.goldText} onPress={() => router.push('/token/add')} />
+          </ListSection>
         )}
 
         {tab === 'activity' && (
           refreshing && recent.length === 0 ? (
-            <View>{[1, 2, 3].map((i) => <SkeletonLoader key={i} variant="transaction" />)}</View>
+            <View style={styles.sectionTop}>{[1, 2, 3].map((i) => <SkeletonLoader key={i} variant="transaction" />)}</View>
           ) : recent.length === 0 ? (
             <EmptyState
               icon="receipt-outline"
@@ -316,41 +330,48 @@ export function DashboardScreen() {
               description={sourceFailed.history ? 'Stellar didn’t respond. Pull down to retry.' : 'Payments you send, receive or tap show up here.'}
             />
           ) : (
-            <View>
-              {recent.map((tx, i) => <ActivityRow key={tx.id || `tx-${i}`} tx={tx} last={i === recent.length - 1} onPress={() => router.push(`/transaction/${tx.id || 'unknown'}`)} />)}
-              <PressableScale style={styles.linkRow} onPress={() => router.push('/transactions')} accessibilityRole="button">
-                <Text style={styles.link}>See all activity</Text>
-              </PressableScale>
-            </View>
+            <ListSection style={styles.sectionTop}>
+              {recent.map((tx, i) => <ActivityRow key={tx.id || `tx-${i}`} tx={tx} onPress={() => router.push(`/transaction/${tx.id || 'unknown'}`)} />)}
+              <ListRow title="See all activity" titleColor={Colors.goldText} chevron onPress={() => router.push('/transactions')} />
+            </ListSection>
           )
         )}
 
         {tab === 'cards' && (
-          <View>
-            {devices.map((d, i) => {
+          <ListSection style={styles.sectionTop} footer={devices.length ? 'Press and hold a card to rename or remove it.' : undefined}>
+            {devices.map((d) => {
               const st = DEVICE_STATUS[d.status] ?? DEVICE_STATUS_FALLBACK
               return (
-                <Row
+                <ListRow
                   key={d.id}
-                  icon={<Ionicons name="radio" size={22} color={Colors.gold} />}
+                  iconNode={<TapGlyph size={18} color={Colors.gold} />}
+                  iconColor={Colors.gold}
                   title={d.label}
-                  sub={st.label}
-                  subColor={st.color}
+                  subtitle={st.label}
+                  subtitleColor={st.color}
                   value={cardCents(d.id) == null ? '…' : (cardCents(d.id)! / 100).toFixed(2)}
+                  valueColor={Colors.white}
                   valueSub="XLM"
                   onPress={() => router.push(`/agent/${d.id}`)}
                   onLongPress={() => { setRenameTarget({ id: d.id, label: d.label }); setRenameValue(d.label) }}
-                  last={i === devices.length - 1}
                 />
               )
             })}
-            <PressableScale style={[styles.linkRow, styles.linkRowIcon]} onPress={() => router.push('/link-device')} accessibilityRole="button">
-              <Ionicons name="add" size={18} color={Colors.gold} />
-              <Text style={styles.link}>Link a card</Text>
-            </PressableScale>
-          </View>
+            <ListRow icon="add" iconColor={Colors.gold} title="Link a card" titleColor={Colors.goldText} onPress={() => router.push('/link-device')} />
+          </ListSection>
         )}
       </ScrollView>
+
+      <WalletSwitcher
+        hideTrigger
+        visible={accountsOpen}
+        onVisibleChange={setAccountsOpen}
+        refreshToken={accountsToken}
+        onActiveChange={setActiveAccount}
+        onImportRequest={() => router.push('/import-wallet')}
+        // A new account starts unfunded; Friendbot opens it on Testnet only.
+        onAccountCreated={(pub) => { if (stellarService.networkName === 'testnet') stellarService.fundAccount(pub).catch(() => {}) }}
+      />
 
       <Dialog
         visible={renameTarget !== null}
@@ -367,7 +388,8 @@ export function DashboardScreen() {
             value={renameValue}
             onChangeText={setRenameValue}
             placeholder="Card name"
-            placeholderTextColor={Colors.mutedWhite}
+            placeholderTextColor={Colors.labelTertiary}
+            selectionColor={Colors.gold}
             autoFocus
             maxLength={32}
             returnKeyType="done"
@@ -386,32 +408,11 @@ export function DashboardScreen() {
   )
 }
 
-function Action({ label, children, onPress, primary }: { label: string; children: ReactNode; onPress: () => void; primary?: boolean }) {
+function Action({ label, children, onPress, primary, disc = 52 }: { label: string; children: ReactNode; onPress: () => void; primary?: boolean; disc?: number }) {
   return (
-    <PressableScale style={styles.action} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
-      <View style={[styles.actionDisc, primary && styles.actionDiscPrimary]}>{children}</View>
-      <Text style={styles.actionLabel}>{label}</Text>
-    </PressableScale>
-  )
-}
-
-function Row({ icon, title, sub, subColor, value, valueSub, onPress, onLongPress, last }: {
-  icon: ReactNode; title: string; sub?: string; subColor?: string; value?: string; valueSub?: string
-  onPress?: () => void; onLongPress?: () => void; last?: boolean
-}) {
-  return (
-    <PressableScale style={[styles.row, !last && styles.rowDivider]} onPress={onPress} onLongPress={onLongPress} disabled={!onPress && !onLongPress} accessibilityRole={onPress ? 'button' : undefined}>
-      <View style={styles.rowIcon}>{icon}</View>
-      <View style={styles.rowBody}>
-        <Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
-        {!!sub && <Text style={[styles.rowSub, subColor ? { color: subColor } : null]} numberOfLines={1}>{sub}</Text>}
-      </View>
-      {!!value && (
-        <View style={styles.rowRight}>
-          <Text style={styles.rowValue}>{value}</Text>
-          {!!valueSub && <Text style={styles.rowSub}>{valueSub}</Text>}
-        </View>
-      )}
+    <PressableScale style={styles.action} onPress={onPress} pressedScale={0.94} pressedOpacity={0.8} accessibilityRole="button" accessibilityLabel={label}>
+      <View style={[styles.actionDisc, { width: disc, height: disc, borderRadius: disc / 2 }, primary && styles.actionDiscPrimary]}>{children}</View>
+      <Text style={styles.actionLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={FontScaleCap.row}>{label}</Text>
     </PressableScale>
   )
 }
@@ -423,11 +424,14 @@ const ActivityRow = memo(function ActivityRow({ tx, onPress, last }: { tx: Trans
   const time = new Date(tx.createdAt || Date.now()).toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })
   const status = tx.status === 'confirmed' ? '' : ` · ${tx.status.charAt(0).toUpperCase()}${tx.status.slice(1)}`
   return (
-    <Row
-      icon={<Ionicons name={failed ? 'close' : incoming ? 'arrow-down' : 'arrow-up'} size={20} color={failed ? Colors.danger : incoming ? Colors.success : Colors.mutedWhite} />}
+    <ListRow
+      iconNode={<Ionicons name={failed ? 'close' : incoming ? 'arrow-down' : 'arrow-up'} size={18} color={failed ? Colors.danger : incoming ? Colors.success : Colors.white} />}
+      iconColor={failed ? Colors.danger : incoming ? Colors.success : undefined}
+      tileColor={failed || incoming ? undefined : Colors.elevatedBg}
       title={tx.merchantName}
-      sub={`${incoming ? 'Received' : 'Sent'} · ${time}${status}`}
+      subtitle={`${incoming ? 'Received' : 'Sent'} · ${time}${status}`}
       value={formatSignedAmount(tx)}
+      valueColor={failed ? Colors.labelSecondary : incoming ? Colors.success : Colors.white}
       onPress={onPress}
       last={last}
     />
@@ -437,59 +441,45 @@ const ActivityRow = memo(function ActivityRow({ tx, onPress, last }: { tx: Trans
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: 20 },
+  scrollContent: { paddingHorizontal: Layout.gutter },
 
-  topBar: { flexDirection: 'row', alignItems: 'center', paddingTop: Spacing.md },
-  topSide: { flex: 1 },
-  topRight: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 18 },
-  account: { alignItems: 'center', maxWidth: 180 },
-  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  avatar: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#5a4a2c', alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontFamily: Fonts.display, fontSize: 12, color: Colors.cream },
-  accountName: { fontFamily: Fonts.display, fontSize: FontSize.md, color: Colors.cream, flexShrink: 1 },
-  addrRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginTop: 2, alignSelf: 'center' },
-  addrText: { fontFamily: Fonts.mono, fontSize: FontSize.xs, color: Colors.mutedWhite },
+  // Chip · account (takes the leftover width, centred) · icons.
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingTop: Spacing.sm },
+  topRight: { flexDirection: 'row', alignItems: 'center' },
+  iconBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  account: { flex: 1, minWidth: 0, alignItems: 'center', minHeight: 44, justifyContent: 'center' },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '100%' },
+  avatar: { width: 28, height: 28, borderRadius: 14, backgroundColor: Colors.goldTint, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { ...Type.footnote, fontWeight: '600', color: Colors.goldText },
+  accountName: { ...Type.headline, flexShrink: 1 },
 
   balanceBlock: { alignItems: 'center', paddingTop: Spacing.xl, paddingBottom: Spacing.lg },
-  balanceRow: { flexDirection: 'row', alignItems: 'baseline', gap: Spacing.sm, maxWidth: '100%' },
-  balance: { fontFamily: Fonts.display, fontSize: 44, color: Colors.white, letterSpacing: -0.5, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  balanceAsset: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
-  fresh: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, marginTop: 6 },
-  freshWarn: { fontSize: FontSize.sm - 1, color: Colors.warning, marginTop: 6 },
+  balanceLabel: { ...Type.subhead, marginBottom: 2 },
+  balanceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, maxWidth: '100%' },
+  balance: { ...Type.display, flexShrink: 1 },
+  balanceAsset: { ...Type.title3, fontWeight: '400', color: Colors.labelSecondary },
+  fresh: { ...Type.footnote, marginTop: 4, textAlign: 'center' },
+  freshWarn: { ...Type.footnote, color: Colors.warning, marginTop: 4, textAlign: 'center' },
+  addrRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 32, marginTop: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: Colors.groupedBg },
+  addrText: { fontFamily: Fonts.mono, fontSize: 12, color: Colors.labelSecondary },
 
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.sm, paddingBottom: Spacing.lg },
-  action: { width: 72, alignItems: 'center', gap: Spacing.sm },
-  actionDisc: { width: 52, height: 52, borderRadius: 26, backgroundColor: Colors.midGrey, alignItems: 'center', justifyContent: 'center' },
+  // Five equal columns across the content width (no fixed-width cells: they
+  // overflowed a 360dp screen and clipped Send / Top up).
+  actions: { flexDirection: 'row', justifyContent: 'space-between', paddingBottom: Spacing.lg },
+  action: { flex: 1, maxWidth: 76, minHeight: 44, alignItems: 'center', gap: 6 },
+  actionDisc: { backgroundColor: Colors.goldTint, alignItems: 'center', justifyContent: 'center' },
   actionDiscPrimary: { backgroundColor: Colors.gold },
-  actionLabel: { fontSize: FontSize.sm - 1, color: Colors.white, fontWeight: FontWeight.medium },
+  actionLabel: { ...Type.caption1, alignSelf: 'stretch', textAlign: 'center', color: Colors.white, fontWeight: '500' },
 
-  tabs: { flexDirection: 'row', gap: Spacing.lg, borderBottomWidth: 1, borderBottomColor: Gradient.panel, marginTop: Spacing.sm },
-  tab: { paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: 'transparent', marginBottom: -1 },
-  tabOn: { borderBottomColor: Colors.gold },
-  tabText: { fontFamily: Fonts.displayMd, fontSize: FontSize.md - 1, color: Colors.mutedWhite },
-  tabTextOn: { color: Colors.white },
-
-  row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64, paddingVertical: Spacing.sm },
-  rowDivider: { borderBottomWidth: 1, borderBottomColor: Gradient.panel },
-  rowIcon: { width: 40, alignItems: 'center' },
-  xlmIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#1d1a12', alignItems: 'center', justifyContent: 'center' },
-  rowBody: { flex: 1, minWidth: 0 },
-  rowTitle: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium },
-  rowSub: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, marginTop: 2 },
-  rowRight: { alignItems: 'flex-end' },
-  rowValue: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium, fontVariant: ['tabular-nums'] },
-  linkRow: { alignItems: 'center', paddingVertical: Spacing.md },
-  tokenIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.midGrey, alignItems: 'center', justifyContent: 'center' },
-  tokenIconText: { fontSize: 11, fontWeight: FontWeight.semibold, color: Colors.white, letterSpacing: 0.3 },
-  linkRowIcon: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
-  link: { fontSize: FontSize.sm, color: Colors.gold, fontWeight: FontWeight.medium },
+  sectionTop: { marginTop: Spacing.md },
+  coin: { width: 30, height: 30, borderRadius: 15, backgroundColor: Colors.elevatedBg, alignItems: 'center', justifyContent: 'center' },
 
   renameField: {
     alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.md,
-    paddingHorizontal: Spacing.md, minHeight: 52, borderRadius: BorderRadius.md, backgroundColor: Colors.midGrey,
+    paddingHorizontal: 12, minHeight: 44, borderRadius: 10, backgroundColor: Colors.fillTertiary,
   },
-  renameInput: { flex: 1, fontSize: FontSize.md, color: Colors.white, paddingVertical: Spacing.sm },
-  renameCount: { fontSize: FontSize.xs, color: Colors.mutedWhite },
-  removeLink: { alignSelf: 'center', paddingTop: Spacing.md },
-  removeText: { fontSize: FontSize.sm, color: Colors.danger, fontWeight: FontWeight.medium },
+  renameInput: { flex: 1, ...Type.body, paddingVertical: Spacing.sm },
+  renameCount: { ...Type.caption1 },
+  removeLink: { alignSelf: 'center', paddingTop: Spacing.md, minHeight: 44, justifyContent: 'center' },
+  removeText: { ...Type.body, color: Colors.danger },
 })

@@ -7,11 +7,11 @@ import * as Clipboard from 'expo-clipboard'
 import { popup } from '@/components/popup/Popup'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NetworkPicker } from '@/components/NetworkPicker'
-import { PageTitle, SectionLabel, ListRow, TextAction } from '@/components/ui/List'
+import { PageTitle, ListSection, ListRow } from '@/components/ui/List'
 import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useAppStore } from '@/store/useAppStore'
 import { useToast } from '@/components/ToastProvider'
-import { Colors, Spacing, FontSize, Fonts } from '@/constants/theme'
+import { Colors, Spacing, Fonts, Type, Layout } from '@/constants/theme'
 import { walletService } from '@/services/wallet'
 import { x402 } from '@/domain/x402'
 
@@ -53,39 +53,46 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <PageTitle title="Settings" />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Account */}
-        <PressableScale style={styles.account} onPress={() => router.push('/profile')} accessibilityRole="button" accessibilityLabel={`${name}. Open profile`}>
-          <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text></View>
-          <View style={styles.accountBody}>
-            <Text style={styles.accountName} numberOfLines={1}>{name}</Text>
-            <PressableScale style={styles.addr} onPress={copyAddress} disabled={!key} hitSlop={8} accessibilityRole="button" accessibilityLabel="Copy Stellar address">
-              <Text style={styles.addrText}>{key ? `${key.slice(0, 8)}…${key.slice(-4)}` : 'No wallet'}</Text>
-              {!!key && <Ionicons name="copy-outline" size={12} color={Colors.mutedWhite} />}
-            </PressableScale>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={Colors.mutedWhite} />
-        </PressableScale>
+        <View style={styles.titleWrap}><PageTitle title="Settings" /></View>
 
-        <SectionLabel title="Security" />
-        <ListRow icon="finger-print-outline" title="Phone lock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
-        <ListRow icon="key-outline" title="Recovery phrase & keys" chevron last onPress={() => router.push('/settings/export-keys')} />
+        {/* Account card (Apple ID row) */}
+        <ListSection first>
+          <PressableScale style={styles.account} onPress={() => router.push('/profile')} pressedOpacity={0.55} accessibilityRole="button" accessibilityLabel={`${name}. Open profile`}>
+            <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text></View>
+            <View style={styles.accountBody}>
+              <Text style={styles.accountName} numberOfLines={1}>{name}</Text>
+              <PressableScale style={styles.addr} onPress={copyAddress} disabled={!key} hitSlop={8} accessibilityRole="button" accessibilityLabel="Copy Stellar address">
+                <Text style={styles.addrText}>{key ? `${key.slice(0, 8)}…${key.slice(-4)}` : 'No wallet'}</Text>
+                {!!key && <Ionicons name="copy-outline" size={12} color={Colors.labelSecondary} />}
+              </PressableScale>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={Colors.labelTertiary} />
+          </PressableScale>
+        </ListSection>
 
-        <SectionLabel title="Network" />
-        <ListRow icon="git-network-outline" title="Stellar network" right={<NetworkPicker align="right" />} />
-        <ListRow icon="radio-outline" title="NFC" value={nfcSupported ? 'Available' : nfcUnavailableCopy(nfcUnavailableReason ?? 'no-hardware').status} valueColor={nfcSupported ? Colors.success : Colors.danger} last />
+        <ListSection header="Security">
+          <ListRow icon="finger-print" tileColor={Colors.success} title="Phone lock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
+          <ListRow icon="key" tileColor={Colors.warning} title="Recovery phrase & keys" chevron onPress={() => router.push('/settings/export-keys')} />
+        </ListSection>
 
-        <SectionLabel title="Cards & alerts" />
-        <ListRow icon="card-outline" title="Link a card" subtitle="Link an NFC card or sticker with its own agent key" chevron onPress={() => router.push('/link-device')} />
-        <ListRow icon="notifications-outline" title="Notifications" chevron last onPress={() => router.push('/settings/notifications')} />
+        <ListSection header="Network">
+          <ListRow icon="globe-outline" tileColor={Colors.info} title="Stellar network" right={<View style={styles.pickerSlot}><NetworkPicker align="right" /></View>} />
+          <ListRow icon="radio-outline" tileColor={Colors.testnet} title="NFC" value={nfcSupported ? 'Available' : nfcUnavailableCopy(nfcUnavailableReason ?? 'no-hardware').status} valueColor={nfcSupported ? Colors.labelSecondary : Colors.danger} />
+        </ListSection>
 
-        <SectionLabel title="About" />
-        <ListRow icon="information-circle-outline" title="Noir" value="v1.0.0" last />
+        <ListSection header="Cards & alerts" footer="Each card gets its own agent key with a spending limit you set.">
+          <ListRow icon="card" tileColor={Colors.goldDeep} title="Link a card" chevron onPress={() => router.push('/link-device')} />
+          <ListRow icon="notifications" tileColor={Colors.danger} title="Notifications" chevron onPress={() => router.push('/settings/notifications')} />
+        </ListSection>
 
-        <View style={styles.reset}>
-          <TextAction label="Sign out & reset this phone" color={Colors.danger} onPress={handleReset} disabled={busy} />
-        </View>
+        <ListSection header="About">
+          <ListRow icon="information-circle" tileColor={Colors.thumb} title="Noir" value="v1.0.0" />
+        </ListSection>
+
+        <ListSection>
+          <ListRow title="Sign out & reset this phone" titleColor={Colors.danger} onPress={handleReset} disabled={busy} />
+        </ListSection>
       </ScrollView>
     </SafeAreaView>
   )
@@ -93,13 +100,15 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  content: { paddingHorizontal: 20, paddingBottom: Spacing.xxl },
-  account: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: Spacing.md },
-  avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#5a4a2c', alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontFamily: Fonts.display, fontSize: 18, color: Colors.cream },
-  accountBody: { flex: 1 },
-  accountName: { fontFamily: Fonts.display, fontSize: FontSize.md + 1, color: Colors.cream },
-  addr: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2, alignSelf: 'flex-start' },
-  addrText: { fontFamily: Fonts.mono, fontSize: FontSize.xs, color: Colors.mutedWhite },
-  reset: { marginTop: Spacing.xl },
+  content: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xxl },
+  titleWrap: { marginHorizontal: -Layout.gutter, marginBottom: Spacing.sm },
+  account: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 76, paddingVertical: 12, paddingHorizontal: Layout.gutter },
+  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: Colors.goldTint, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { ...Type.title2, color: Colors.goldText },
+  accountBody: { flex: 1, minWidth: 0 },
+  // Centres the chip in the row (the picker hugs flex-start on its own).
+  pickerSlot: { justifyContent: 'center' },
+  accountName: { ...Type.title3 },
+  addr: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2, alignSelf: 'flex-start', paddingVertical: 2 },
+  addrText: { fontFamily: Fonts.mono, fontSize: 12, color: Colors.labelSecondary },
 })

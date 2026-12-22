@@ -1,6 +1,5 @@
-import { colorWithOpacity } from '@/constants/designTokens'
 import { useState, useCallback } from 'react'
-import { View, Text, StyleSheet, ScrollView, Share, Platform } from 'react-native'
+import { View, Text, StyleSheet, ScrollView, Share, Platform, useWindowDimensions } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -11,7 +10,7 @@ import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { Buffer } from 'buffer'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
+import { Colors, Spacing, Fonts, Type, Layout } from '@/constants/theme'
 import { Toast } from '@/components/Toast'
 import { useAppStore } from '@/store/useAppStore'
 import { nfcService } from '@/services/nfc'
@@ -38,6 +37,10 @@ export function ReceiveScreen() {
   const router = useRouter()
   const params = useLocalSearchParams<{ asset?: string }>()
   const { user, balance, devices, setBalance } = useAppStore()
+  const network = useAppStore((s) => s.network)
+  const { width: windowWidth } = useWindowDimensions()
+  // QR fits a 360dp phone with gutters + the white card's padding; caps at 220.
+  const qrSize = Math.min(220, Math.max(160, windowWidth - Layout.gutter * 2 - Spacing.md * 2 - 64))
   // Opened from a token's page: the address QR asks for that token.
   const token = params.asset ? balance.tokens?.find((t) => `${t.code}:${t.issuer}` === params.asset) : undefined
   const [mode, setMode] = useState<ReceiveMode>('address')
@@ -63,7 +66,7 @@ export function ReceiveScreen() {
   const copyAddress = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
     await Clipboard.setStringAsync(address)
-    setToast({ visible: true, type: 'success', title: 'Address Copied', message: 'Stellar address copied to clipboard' })
+    setToast({ visible: true, type: 'success', title: 'Address copied', message: 'Your Stellar address is on the clipboard.' })
   }
 
   const shareAddress = async () => {
@@ -187,7 +190,6 @@ export function ReceiveScreen() {
     setFundCardId(null)
   }
 
-  const network = useAppStore.getState().network
   const name = user?.displayName?.trim() || 'My wallet'
 
   return (
@@ -203,14 +205,16 @@ export function ReceiveScreen() {
       {mode === 'address' && (
         <>
           <ScrollView contentContainerStyle={styles.addressArea} showsVerticalScrollIndicator={false}>
-            <Text style={styles.walletName}>{name}</Text>
+            <Text style={styles.walletName} numberOfLines={1}>{name}</Text>
             <View style={styles.qrCard}>
-              <QRCode value={token ? buildPaymentRequestUri({ destination: address, asset: { code: token.code, issuer: token.issuer } }) : address} size={196} backgroundColor={Colors.white} color={Colors.black} />
+              <QRCode value={token ? buildPaymentRequestUri({ destination: address, asset: { code: token.code, issuer: token.issuer } }) : address} size={qrSize} backgroundColor={Colors.white} color={Colors.black} />
             </View>
-            <Text style={styles.fullAddress} selectable>{address}</Text>
+            <PressableScale style={styles.addressBox} onPress={copyAddress} accessibilityRole="button" accessibilityLabel="Copy address">
+              <Text style={styles.fullAddress} selectable>{address}</Text>
+            </PressableScale>
             <View style={styles.netNote}>
               <Ionicons name="information-circle-outline" size={16} color={network === 'mainnet' ? Colors.mainnet : Colors.testnet} />
-              <Text style={styles.netNoteText}>Only send Stellar assets on {network === 'mainnet' ? 'Mainnet' : 'Testnet'}</Text>
+              <Text style={styles.netNoteText} numberOfLines={2}>Only send Stellar assets on {network === 'mainnet' ? 'Mainnet' : 'Testnet'}</Text>
             </View>
             {token ? (
               <Text style={styles.balanceLine}>Receiving {token.code} · issuer {token.issuer.slice(0, 4)}…{token.issuer.slice(-4)}. Balance {Number(token.balance).toLocaleString()} {token.code}</Text>
@@ -315,14 +319,16 @@ export function ReceiveScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex1: { flex: 1 },
-  segment: { marginHorizontal: 20 },
-  addressArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 18, paddingHorizontal: 20, paddingVertical: Spacing.lg },
-  walletName: { fontFamily: Fonts.display, fontSize: FontSize.md + 1, color: Colors.cream },
+  segment: { marginHorizontal: Layout.gutter, marginBottom: Spacing.xs },
+  addressArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.lg },
+  walletName: { ...Type.headline, maxWidth: '100%' },
+  // QR on white, in a rounded card (like Wallet's pass barcode).
   qrCard: { padding: Spacing.md, backgroundColor: Colors.white, borderRadius: 20 },
-  fullAddress: { fontFamily: Fonts.mono, fontSize: FontSize.sm - 1, lineHeight: 20, color: Colors.silver, textAlign: 'center', maxWidth: 280 },
-  netNote: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: Colors.midGrey },
-  netNoteText: { fontSize: FontSize.sm - 1, color: Colors.silver },
-  balanceLine: { fontSize: FontSize.xs, color: Colors.mutedWhite },
-  footerRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
-  nfcPrompt: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 20, paddingHorizontal: Spacing.xl, paddingTop: Spacing.md },
+  addressBox: { alignSelf: 'stretch', paddingHorizontal: Layout.gutter, paddingVertical: 12, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
+  fullAddress: { fontFamily: Fonts.mono, fontSize: 14, lineHeight: 20, color: Colors.white, textAlign: 'center' },
+  netNote: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+  netNoteText: { ...Type.footnote, flexShrink: 1 },
+  balanceLine: { ...Type.footnote, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  footerRow: { flexDirection: 'row', gap: Spacing.sm, paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
+  nfcPrompt: { ...Type.subhead, textAlign: 'center', paddingHorizontal: Spacing.xl, paddingTop: Spacing.md },
 })

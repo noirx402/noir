@@ -16,7 +16,8 @@
  */
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
-  View, Text, StyleSheet, Modal, Animated, Easing, Pressable, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, Modal, Animated, Easing, Pressable, KeyboardAvoidingView, Platform, ScrollView,
+  useWindowDimensions,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
@@ -24,8 +25,8 @@ import { useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Button } from '@/components/Button'
 import { PressableScale } from '@/components/brand/PressableScale'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection } from '@/components/ui/List'
 
 export type PopupTone = 'brand' | 'danger' | 'success' | 'warning'
 
@@ -86,27 +87,42 @@ function Frame({ children, sheet }: { children: ReactNode; sheet?: boolean }) {
 export function PopupIcon({ name, tone = 'brand' }: { name: keyof typeof Ionicons.glyphMap; tone?: PopupTone }) {
   return (
     <View style={styles.icon}>
-      <Ionicons name={name} size={40} color={TONE[tone]} />
+      <Ionicons name={name} size={36} color={TONE[tone]} />
     </View>
   )
 }
 
-/** Recessed label/value panel — keeps long values (addresses) out of prose. */
+/**
+ * What is being signed, as an Apple Pay-style grouped list: detail rows in one
+ * inset-grouped block, then the number being agreed to (`emphasis`) as its own
+ * total row. Mono values (addresses, hashes) stay on one line, shortened in
+ * the middle; everything else wraps so nothing is cut off on a 360dp phone.
+ */
 export function PopupDetails({ rows }: { rows: PopupDetail[] }) {
+  const plain = rows.filter((r) => !r.emphasis)
+  const totals = rows.filter((r) => r.emphasis)
   return (
     <View style={styles.details}>
-      {rows.map((r, i) => (
-        <View key={r.label} style={[styles.detailRow, i > 0 && styles.detailDivider]}>
-          <Text style={styles.detailLabel}>{r.label}</Text>
-          <Text
-            style={[styles.detailValue, r.mono && styles.detailMono, r.emphasis && styles.detailEmphasis]}
-            numberOfLines={1}
-            ellipsizeMode="middle"
-          >
-            {r.value}
-          </Text>
-        </View>
-      ))}
+      {plain.length > 0 && (
+        <GroupedSection raised style={styles.detailsSection}>
+          {plain.map((r) => <GroupedRow key={r.label} label={r.label} value={r.value} mono={r.mono} />)}
+        </GroupedSection>
+      )}
+      {totals.length > 0 && (
+        <GroupedSection raised style={styles.totalSection}>
+          {totals.map((r) => <GroupedRow key={r.label} label={r.label} value={r.value} mono={r.mono} emphasis />)}
+        </GroupedSection>
+      )}
+    </View>
+  )
+}
+
+/** Inline caution line (icon + text in the warning colour) — no box, DESIGN.md → Status. */
+export function PopupWarning({ text, tone = 'warning' }: { text: string; tone?: PopupTone }) {
+  return (
+    <View style={styles.warning} accessibilityRole="alert">
+      <Ionicons name="alert-circle" size={16} color={TONE[tone]} style={styles.warningIcon} />
+      <Text style={[styles.warningText, { color: TONE[tone] }]} maxFontSizeMultiplier={FontScaleCap.row}>{text}</Text>
     </View>
   )
 }
@@ -155,7 +171,7 @@ export function Dialog({
         <Animated.View style={[styles.dialogWrap, { opacity: t, transform: [{ scale }] }]} accessibilityViewIsModal>
           <Frame>
             <View style={styles.dialogBody}>
-              <Text style={styles.title} accessibilityRole="header">{title}</Text>
+              <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={FontScaleCap.display}>{title}</Text>
               {!!message && <Text style={styles.message}>{message}</Text>}
               {details && details.length > 0 && <PopupDetails rows={details} />}
               {children}
@@ -207,26 +223,39 @@ export interface SheetProps {
 
 export function Sheet({ visible, onClose, title, subtitle, icon, tone = 'brand', children, footer, dismissible = true }: SheetProps) {
   const insets = useSafeAreaInsets()
+  const { height } = useWindowDimensions()
   const { mounted, t } = usePresence(visible)
   if (!mounted) return null
   const translateY = t.interpolate({ inputRange: [0, 1], outputRange: [420, 0] })
+  // Never taller than the screen minus the status bar: on a 360×785dp phone
+  // with large text a signature request can outgrow it, so the content
+  // scrolls and the Sign / Cancel footer stays at thumb reach.
+  const maxHeight = height - insets.top - Spacing.lg
 
   return (
     <Modal transparent visible animationType="none" statusBarTranslucent onRequestClose={dismissible ? onClose : () => {}}>
       <KeyboardAvoidingView style={styles.bottom} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Backdrop t={t} onPress={dismissible ? onClose : undefined} />
-        <Animated.View style={[styles.sheetWrap, { transform: [{ translateY }] }]} accessibilityViewIsModal>
+        <Animated.View style={[styles.sheetWrap, { maxHeight, transform: [{ translateY }] }]} accessibilityViewIsModal>
           <Frame sheet>
-            <View style={[styles.sheetBody, { paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.md }]}>
+            <View style={[styles.sheetBody, { paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.sm }]}>
               <View style={styles.handle} />
-              {(!!title || !!icon) && (
-                <View style={styles.sheetHeader}>
-                  {icon && <PopupIcon name={icon} tone={tone} />}
-                  {!!title && <Text style={styles.title} accessibilityRole="header">{title}</Text>}
-                  {!!subtitle && <Text style={styles.message}>{subtitle}</Text>}
-                </View>
-              )}
-              {children}
+              <ScrollView
+                style={styles.sheetScroll}
+                contentContainerStyle={styles.sheetScrollContent}
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {(!!title || !!icon) && (
+                  <View style={styles.sheetHeader}>
+                    {icon && <PopupIcon name={icon} tone={tone} />}
+                    {!!title && <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={FontScaleCap.display}>{title}</Text>}
+                    {!!subtitle && <Text style={styles.message}>{subtitle}</Text>}
+                  </View>
+                )}
+                {children}
+              </ScrollView>
               {footer && <View style={styles.sheetFooter}>{footer}</View>}
             </View>
           </Frame>
@@ -247,6 +276,8 @@ export interface SignSheetProps {
   icon?: keyof typeof Ionicons.glyphMap
   tone?: PopupTone
   details?: PopupDetail[]
+  /** One caution line under the details (e.g. "Stellar payments are final"). */
+  warning?: string
   signLabel?: string
   cancelLabel?: string
   loading?: boolean
@@ -254,7 +285,7 @@ export interface SignSheetProps {
 
 /** Signature request: what is being signed, then Sign / Cancel at the thumb. */
 export function SignSheet({
-  visible, onClose, onSign, title, message, icon = 'finger-print-outline', tone = 'brand', details,
+  visible, onClose, onSign, title, message, icon, tone = 'brand', details, warning,
   signLabel = 'Sign', cancelLabel = 'Cancel', loading,
 }: SignSheetProps) {
   useEffect(() => {
@@ -287,6 +318,7 @@ export function SignSheet({
       }
     >
       {details && details.length > 0 ? <PopupDetails rows={details} /> : null}
+      {!!warning && <PopupWarning text={warning} tone={tone === 'danger' ? 'danger' : 'warning'} />}
       <Text style={styles.signNote}>Signed with your wallet key on this phone.</Text>
     </Sheet>
   )
@@ -297,6 +329,8 @@ export function SignSheet({
 export interface ConfirmOptions {
   title: string
   message?: string
+  /** popup.sign() only: a caution line under the details. */
+  warning?: string
   icon?: keyof typeof Ionicons.glyphMap
   tone?: PopupTone
   details?: PopupDetail[]
@@ -377,6 +411,7 @@ export function PopupHost() {
         icon={so.icon}
         tone={so.tone}
         details={so.details}
+        warning={so.warning}
         signLabel={so.confirmLabel}
         cancelLabel={so.cancelLabel}
       />
@@ -408,47 +443,41 @@ export function PopupHost() {
 /* ─────────────────────────────── styles ─────────────────────────────── */
 
 const styles = StyleSheet.create({
-  backdrop: { backgroundColor: 'rgba(0,0,0,0.72)' },
+  backdrop: { backgroundColor: Colors.overlay },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.lg },
   bottom: { flex: 1, justifyContent: 'flex-end' },
 
-  frame: { backgroundColor: Gradient.elevated, borderWidth: 1, borderColor: Colors.borderGrey, overflow: 'hidden' },
-  dialogFrame: { borderRadius: 20 },
-  sheetFrame: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderBottomWidth: 0 },
+  // Flat grouped surface: no border, no glow, no heavy shadow (HIG dark).
+  frame: { backgroundColor: Colors.groupedBg, overflow: 'hidden' },
+  dialogFrame: { borderRadius: Layout.sheetRadius },
+  sheetFrame: { flexShrink: 1, borderTopLeftRadius: Layout.sheetRadius, borderTopRightRadius: Layout.sheetRadius },
 
-  dialogWrap: {
-    width: '100%', maxWidth: 360,
-    shadowColor: Colors.black, shadowOffset: { width: 0, height: 18 }, shadowOpacity: 0.6, shadowRadius: 30, elevation: 16,
-  },
-  dialogBody: { alignItems: 'center', paddingHorizontal: 20, paddingTop: Spacing.lg, paddingBottom: Spacing.sm },
+  dialogWrap: { width: '100%', maxWidth: 340 },
+  dialogBody: { alignItems: 'center', paddingHorizontal: Layout.gutter, paddingTop: 20, paddingBottom: Spacing.sm },
 
   icon: { marginBottom: Spacing.sm },
 
-  title: { fontFamily: Fonts.display, fontSize: FontSize.xl, color: Colors.cream, textAlign: 'center' },
-  message: {
-    fontSize: FontSize.sm, color: Colors.silver, textAlign: 'center', lineHeight: 21,
-    marginTop: Spacing.sm, maxWidth: 300,
-  },
+  title: { ...Type.title3, color: Colors.white, textAlign: 'center' },
+  message: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', marginTop: 6, maxWidth: 320 },
 
-  details: {
-    alignSelf: 'stretch', marginTop: Spacing.lg, paddingHorizontal: Spacing.md,
-    backgroundColor: Gradient.raised, borderRadius: BorderRadius.md, borderWidth: 1, borderColor: Colors.borderGrey,
-  },
-  detailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: Spacing.md, paddingVertical: 12 },
-  detailDivider: { borderTopWidth: 1, borderTopColor: Gradient.panel },
-  detailLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  detailValue: { flexShrink: 1, fontSize: FontSize.sm, color: Colors.white, fontWeight: FontWeight.medium, textAlign: 'right' },
-  detailMono: { fontFamily: Fonts.mono, fontSize: FontSize.xs },
-  detailEmphasis: { fontFamily: Fonts.display, fontSize: FontSize.md, color: Colors.gold, fontWeight: 'normal' },
+  details: { alignSelf: 'stretch' },
+  detailsSection: { marginTop: Spacing.md },
+  totalSection: { marginTop: Spacing.sm },
+  warning: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 12, paddingHorizontal: Layout.gutter },
+  warningIcon: { marginTop: 1 },
+  warningText: { ...Type.footnote, flex: 1 },
 
-  actions: { alignSelf: 'stretch', marginTop: Spacing.lg, gap: Spacing.xs },
-  secondary: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  secondaryText: { fontFamily: Fonts.displayMd, fontSize: FontSize.sm, color: Colors.mutedWhite, letterSpacing: 0.6 },
+  actions: { alignSelf: 'stretch', marginTop: 20, gap: Spacing.xs },
+  secondary: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  secondaryText: { ...Type.body, color: Colors.goldText },
 
   sheetWrap: { width: '100%' },
-  sheetBody: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.sm },
-  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: Colors.borderGrey, marginBottom: Spacing.md },
-  sheetHeader: { alignItems: 'center', marginBottom: Spacing.lg, paddingHorizontal: Spacing.lg },
-  sheetFooter: { marginTop: Spacing.lg, gap: Spacing.xs },
-  signNote: { fontSize: FontSize.xs, color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.md },
+  sheetBody: { flexShrink: 1, paddingHorizontal: Layout.gutter, paddingTop: 6 },
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetScrollContent: { paddingBottom: Spacing.xs },
+  // Grabber: 36×5, tertiary label, like a UISheetPresentationController.
+  handle: { alignSelf: 'center', width: Layout.grabberWidth, height: Layout.grabberHeight, borderRadius: 2.5, backgroundColor: Colors.labelTertiary, marginBottom: 12 },
+  sheetHeader: { alignItems: 'center', paddingHorizontal: Spacing.sm, paddingTop: 4 },
+  sheetFooter: { marginTop: Spacing.md, gap: Spacing.xs },
+  signNote: { ...Type.footnote, color: Colors.labelSecondary, textAlign: 'center', marginTop: 12 },
 })

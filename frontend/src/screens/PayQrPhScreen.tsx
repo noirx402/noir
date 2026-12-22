@@ -8,17 +8,18 @@
  * network fee, which goes to the network, not to Noir.
  */
 import { useEffect, useState } from 'react'
-import { View, Text, StyleSheet, SafeAreaView, Linking } from 'react-native'
+import { View, Text, StyleSheet, ScrollView, Linking } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as Haptics from 'expo-haptics'
-import { Colors, Spacing, FontSize } from '@/constants/theme'
+import { Colors, Spacing, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection } from '@/components/ui/List'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { SignSheet } from '@/components/popup/Popup'
 import { ErrorState } from '@/components/ui/ErrorState'
-import { SectionLabel, KeyValueRow } from '@/components/ui/List'
 import { Segmented } from '@/components/ui/Segmented'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
@@ -133,19 +134,19 @@ export function PayQrPhScreen() {
   }
 
   if (!code) {
-    return <ErrorState icon="qr-code-outline" tone="warning" title="Not a QR Ph code" message="This code isn’t a QR Ph payment, or it’s damaged. Ask the shop to show it again." primary={{ label: 'Close', onPress: () => router.back() }} />
+    return <SafeAreaView style={styles.container}><ErrorState icon="qr-code-outline" tone="warning" title="Not a QR Ph code" message="This code isn’t a QR Ph payment, or it’s damaged. Ask the shop to show it again." primary={{ label: 'Close', onPress: () => router.back() }} /></SafeAreaView>
   }
   if (!qrPhAvailable()) {
-    return <ErrorState icon="cloud-offline-outline" tone="warning" title="QR Ph isn’t set up" message="This build has no payment gateway configured, so it can’t pay QR Ph codes." primary={{ label: 'Close', onPress: () => router.back() }} />
+    return <SafeAreaView style={styles.container}><ErrorState icon="cloud-offline-outline" tone="warning" title="QR Ph isn’t set up" message="This build has no payment gateway configured, so it can’t pay QR Ph codes." primary={{ label: 'Close', onPress: () => router.back() }} /></SafeAreaView>
   }
 
   const header = <ScreenHeader title="Pay QR Ph" onBackPress={() => router.back()} />
   const merchantRows = (
-    <View>
-      <KeyValueRow label="Merchant" value={code.merchantName} />
-      {code.city ? <KeyValueRow label="City" value={code.city} /> : null}
-      <KeyValueRow label="Network" value={code.scheme === 'com.p2pqrpay' ? 'QR Ph (InstaPay)' : 'QR Ph'} last />
-    </View>
+    <GroupedSection style={styles.firstGroup}>
+      <GroupedRow label="Merchant" value={code.merchantName} />
+      {code.city ? <GroupedRow label="City" value={code.city} /> : null}
+      <GroupedRow label="Network" value={code.scheme === 'com.p2pqrpay' ? 'QR Ph (InstaPay)' : 'QR Ph'} />
+    </GroupedSection>
   )
 
   if (step === 'checking' || step === 'quoting') {
@@ -156,11 +157,16 @@ export function PayQrPhScreen() {
     )
   }
   if (step === 'error') {
-    return <ErrorState icon="cloud-offline-outline" title="Couldn’t reach Gaian" message="Check your connection and try again." details={error ?? undefined} primary={{ label: 'Try again', onPress: checkStanding }} secondary={{ label: 'Close', onPress: () => router.back() }} />
+    return (
+      <SafeAreaView style={styles.container}>{header}
+        <ErrorState icon="cloud-offline-outline" title="Couldn’t reach Gaian" message="Check your connection and try again." details={error ?? undefined} primary={{ label: 'Try again', onPress: checkStanding }} secondary={{ label: 'Close', onPress: () => router.back() }} />
+      </SafeAreaView>
+    )
   }
   if (step === 'kyc') {
     const pending = standing === 'PENDING'
     return (
+      <SafeAreaView style={styles.container}>{header}
       <ErrorState
         icon="id-card-outline" tone="warning"
         title={pending ? 'Your check is in review' : standing === 'REJECTED' ? 'Gaian couldn’t verify you' : 'Verify once to pay QR Ph'}
@@ -171,6 +177,7 @@ export function PayQrPhScreen() {
         secondary={{ label: pending ? 'Close' : 'I’ve finished', onPress: pending ? () => router.back() : checkStanding }}
         details={error ?? undefined}
       />
+      </SafeAreaView>
     )
   }
 
@@ -180,25 +187,28 @@ export function PayQrPhScreen() {
     const fees = Number(quote.protocolFeeUsd ?? 0) + Number(quote.tenantFeeUsd ?? 0)
     return (
       <SafeAreaView style={styles.container}>{header}
-        <View style={styles.pad}>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.scrollPad} showsVerticalScrollIndicator={false}>
           <View style={styles.hero}>
             <Text style={styles.heroLabel}>You’re paying</Text>
-            <AmountText value={Number(quote.fiatAmount).toFixed(2)} asset="PHP" size={44} />
+            <AmountText value={Number(quote.fiatAmount).toFixed(2)} asset="PHP" size={52} />
             <Text style={styles.heroSub}>≈ {need} {quote.settlementCurrency}</Text>
           </View>
           {merchantRows}
-          <SectionLabel title="Pay with" />
+          <Text style={styles.groupHeader} accessibilityRole="header">Pay with</Text>
           <Segmented value={source} options={[{ value: 'USDC', label: `USDC · ${usdcAvailable.toFixed(2)}` }, { value: 'XLM', label: `XLM · ${xlmAvailable.toFixed(2)}` }]} onChange={setSource} />
-          <SectionLabel title="Fees" />
-          <KeyValueRow label="Gaian fee" value={`$${Number(quote.protocolFeeUsd ?? 0).toFixed(2)}`} />
-          <KeyValueRow label="Noir service fee" value={`$${Number(quote.tenantFeeUsd ?? 0).toFixed(2)}`} />
-          <KeyValueRow label="Stellar network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} last />
           {source === 'USDC' && short ? <Text style={styles.warn}>You have {usdcAvailable.toFixed(2)} USDC. Swap some XLM to USDC, or pay with XLM.</Text> : null}
-          {source === 'XLM' && xlmMax ? <KeyValueRow label="Most XLM you’ll spend" value={`${Number(xlmMax).toFixed(2)} XLM (price + 2 %)`} last /> : null}
           {source === 'XLM' && short ? <Text style={styles.warn}>You have {xlmAvailable.toFixed(2)} XLM, less than this could cost.</Text> : null}
+          <GroupedSection header="Fees">
+            <GroupedRow label="Gaian fee" value={`$${Number(quote.protocolFeeUsd ?? 0).toFixed(2)}`} />
+            <GroupedRow label="Noir service fee" value={`$${Number(quote.tenantFeeUsd ?? 0).toFixed(2)}`} />
+            <GroupedRow label="Stellar network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} />
+          </GroupedSection>
+          <GroupedSection style={styles.totalGroup}>
+            <GroupedRow label="Merchant gets" value={peso(quote.fiatAmount)} emphasis />
+            {source === 'XLM' && xlmMax ? <GroupedRow label="Most XLM you’ll spend" value={`${Number(xlmMax).toFixed(2)} XLM (price + 2 %)`} /> : null}
+          </GroupedSection>
           {error ? <ErrorMessage message={error} variant="inline" /> : null}
-        </View>
-        <View style={styles.flex} />
+        </ScrollView>
         <View style={styles.footer}>
           {source === 'USDC' && short
             ? <Button label="Swap to USDC" variant="secondary" onPress={() => router.push({ pathname: '/swap', params: { from: 'native' } })} fullWidth />
@@ -208,6 +218,7 @@ export function PayQrPhScreen() {
           visible={confirm}
           title={`Pay ${peso(quote.fiatAmount)} to ${code.merchantName}?`}
           message="Noir checks Gaian’s transaction before you sign: it can only pay this order."
+          warning="Stellar payments are final. Check the merchant and amount before you sign."
           details={[
             { label: 'Merchant gets', value: peso(quote.fiatAmount) },
             { label: 'You send', value: source === 'USDC' ? `${need} USDC` : xlmMax ? `At most ${Number(xlmMax).toFixed(2)} XLM for ${need} USDC` : 'Getting the XLM price…' },
@@ -236,7 +247,7 @@ export function PayQrPhScreen() {
   return (
     <SafeAreaView style={styles.container}>{header}
       <View style={styles.amountArea}>
-        <Text style={styles.heroLabel}>{code.merchantName}{code.city ? ` · ${code.city}` : ''}</Text>
+        <Text style={styles.heroLabel} numberOfLines={2} maxFontSizeMultiplier={FontScaleCap.row}>{code.merchantName}{code.city ? ` · ${code.city}` : ''}</Text>
         <AmountText value={amount} asset="PHP" />
         <Text style={styles.heroSub}>{fixed ? 'Amount set by the shop' : 'Enter the amount in pesos'}</Text>
         {error ? <ErrorMessage message={error} variant="inline" /> : null}
@@ -252,12 +263,15 @@ export function PayQrPhScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  pad: { paddingHorizontal: 20 },
   flex: { flex: 1 },
-  hero: { alignItems: 'center', gap: 6, paddingTop: Spacing.lg, paddingBottom: Spacing.lg },
-  heroLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center' },
-  heroSub: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 20 },
-  warn: { fontSize: FontSize.sm, color: Colors.warning, marginTop: Spacing.sm },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  scrollPad: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md },
+  hero: { alignItems: 'center', gap: 4, paddingTop: Spacing.md, paddingBottom: Spacing.sm },
+  heroLabel: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center' },
+  heroSub: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Layout.gutter, minHeight: 0 },
+  firstGroup: { marginTop: Spacing.md },
+  totalGroup: { marginTop: Spacing.sm },
+  groupHeader: { ...Type.footnote, color: Colors.labelSecondary, paddingHorizontal: Layout.gutter, paddingTop: 24, paddingBottom: 6 },
+  warn: { ...Type.footnote, color: Colors.warning, marginTop: Spacing.sm, paddingHorizontal: Layout.gutter },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

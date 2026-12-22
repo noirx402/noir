@@ -4,7 +4,7 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Type, Layout } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { EmptyState } from '@/components/EmptyState'
 import { Notification } from '@/types'
@@ -21,7 +21,7 @@ const TYPE_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 }
 
 const TYPE_COLORS: Record<string, string> = {
-  transaction: Colors.silver,
+  transaction: Colors.labelSecondary,
   security: Colors.warning,
   system: Colors.mutedWhite,
   promo: Colors.gold,
@@ -119,10 +119,10 @@ const NotificationRow = memo(function NotificationRow({ item, onPress, last }: {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  listContent: { paddingHorizontal: 20, paddingBottom: Spacing.xxl, flexGrow: 1 },
-  readAll: { fontSize: FontSize.sm - 1, color: Colors.gold, fontWeight: FontWeight.medium },
+  listContent: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xxl, flexGrow: 1 },
+  readAll: { ...Type.body, color: Colors.goldText },
   right: { alignItems: 'flex-end', gap: 6 },
-  time: { fontSize: FontSize.xs, color: Colors.mutedWhite },
+  time: { ...Type.caption1 },
   unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.gold },
   unread: {},
 })

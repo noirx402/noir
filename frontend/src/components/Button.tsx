@@ -2,11 +2,18 @@ import { Text, StyleSheet, View, StyleProp, ViewStyle } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { PressableScale } from '@/components/brand/PressableScale'
 import * as Haptics from 'expo-haptics'
-import { DesignTokens } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
 
-type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success'
+/**
+ * Apple-style button variants (DESIGN.md §6):
+ * - `primary`  filled gold, dark label — the one main action on a screen
+ * - `secondary` / `tinted`  gold at ~16% with a gold label
+ * - `gray`     neutral fill, white label (Cancel, neutral alternatives)
+ * - `ghost` / `plain`  text only, gold label
+ * - `danger`   filled red, white label; `success` filled green
+ */
+type ButtonVariant = 'primary' | 'secondary' | 'tinted' | 'gray' | 'ghost' | 'plain' | 'danger' | 'success'
 type ButtonSize = 'small' | 'medium' | 'large'
 
 interface ButtonProps {
@@ -60,35 +67,35 @@ export function Button({
     onPress()
   }
 
-  const getIconColor = () => {
-    if (isDisabled) return Colors.mutedWhite
-    
+  const labelColor = (() => {
+    if (isDisabled) return Colors.labelTertiary
     switch (variant) {
       case 'primary':
         return Colors.onGold
       case 'secondary':
-        return Colors.white
+      case 'tinted':
       case 'ghost':
-        return Colors.cream
-      case 'danger':
-        return Colors.white
-      case 'success':
-        return Colors.white
+      case 'plain':
+        return Colors.goldText
       default:
-        return Colors.gold
+        return Colors.white
     }
-  }
+  })()
+  const getIconColor = () => labelColor
 
-  const iconSize = size === 'small' ? 16 : size === 'large' ? 24 : 20
+  const iconSize = size === 'small' ? 16 : 20
 
   return (
     <View style={fullWidth ? styles.fullWidth : undefined}>
       <PressableScale
+        pressedScale={0.97}
+        pressedOpacity={0.8}
         style={[
           styles.base,
           styles[variant],
           styles[size],
           isDisabled && styles.disabled,
+          isDisabled && variant !== 'ghost' && variant !== 'plain' && styles.disabledFill,
           fullWidth && styles.fullWidth,
           style,
         ]}
@@ -101,13 +108,18 @@ export function Button({
         testID={testID}
       >
         {loading ? (
-          <VerifyingPulse size={size === 'small' ? 16 : 20} color={variant === 'primary' ? Colors.onGold : variant === 'ghost' ? Colors.cream : Colors.white} />
+          <VerifyingPulse size={size === 'small' ? 16 : 20} color={variant === 'primary' ? Colors.onGold : labelColor} />
         ) : (
           <View style={styles.inner}>
             {icon && iconPosition === 'left' && (
               <Ionicons name={icon} size={iconSize} color={getIconColor()} />
             )}
-            <Text style={[styles.label, styles[`${variant}Label`], styles[`${size}Label`], isDisabled && styles.labelDisabled]}>
+            <Text
+              style={[styles.label, styles[`${size}Label`], { color: labelColor }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
               {label}
             </Text>
             {icon && iconPosition === 'right' && (
@@ -122,91 +134,70 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
-    borderRadius: BorderRadius.full,
+    borderRadius: Layout.buttonRadius,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
   },
-  
+
   // Variants
-  primary: {
-    backgroundColor: Colors.gold,
-  },
-  secondary: {
-    backgroundColor: Colors.midGrey,
-  },
-  ghost: {
-    backgroundColor: 'transparent',
-  },
-  danger: {
-    backgroundColor: Colors.danger,
-  },
-  success: {
-    backgroundColor: Colors.success,
-  },
-  
-  // Sizes
+  primary: { backgroundColor: Colors.gold },
+  secondary: { backgroundColor: Colors.goldTint },
+  tinted: { backgroundColor: Colors.goldTint },
+  gray: { backgroundColor: Colors.fillTertiary },
+  ghost: { backgroundColor: 'transparent' },
+  plain: { backgroundColor: 'transparent' },
+  danger: { backgroundColor: Colors.danger },
+  success: { backgroundColor: Colors.success },
+
+  // Sizes (iOS: small capsule-ish 36, standard 50, large 56)
   small: {
-    paddingVertical: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    minHeight: DesignTokens.touchTarget.minimum,
+    minHeight: Layout.buttonHeightSmall,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: 10,
   },
   medium: {
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.lg,
-    minHeight: DesignTokens.touchTarget.comfortable,
+    minHeight: Layout.buttonHeight,
+    paddingVertical: 12,
+    paddingHorizontal: Spacing.lg - 4,
   },
   large: {
-    paddingVertical: Spacing.lg,
-    paddingHorizontal: Spacing.xl,
-    minHeight: DesignTokens.touchTarget.large,
+    minHeight: 56,
+    paddingVertical: 14,
+    paddingHorizontal: Spacing.lg,
   },
-  
+
   // States
   disabled: {
-    opacity: DesignTokens.opacity.strong,
+    opacity: 1,
+  },
+  /** iOS disabled filled button: neutral fill, tertiary label. */
+  disabledFill: {
+    backgroundColor: Colors.fillTertiary,
   },
   fullWidth: {
     width: '100%',
   },
-  
+
   inner: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: Spacing.sm,
+    maxWidth: '100%',
   },
-  
-  // Label styles
-  // Jost, sentence case — solid pill (DESIGN.md → Buttons)
+
+  // System font, sentence case (DESIGN.md → Buttons)
   label: {
-    fontFamily: Fonts.display,
-    letterSpacing: 0.3,
+    ...Type.headline,
+    flexShrink: 1,
+    textAlign: 'center',
   },
   smallLabel: {
-    fontSize: FontSize.sm,
+    ...Type.subhead,
+    fontWeight: '600',
   },
-  mediumLabel: {
-    fontSize: FontSize.md,
-  },
-  largeLabel: {
-    fontSize: FontSize.lg,
-  },
-  primaryLabel: {
-    color: Colors.onGold,
-  },
-  secondaryLabel: {
-    color: Colors.white,
-  },
-  ghostLabel: {
-    color: Colors.cream,
-  },
-  dangerLabel: {
-    color: Colors.white,
-  },
-  successLabel: {
-    color: Colors.white,
-  },
-  labelDisabled: {
-    color: Colors.mutedWhite,
-  },
+  mediumLabel: {},
+  largeLabel: {},
 })

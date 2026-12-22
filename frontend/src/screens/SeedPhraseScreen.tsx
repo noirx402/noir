@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
 import { Button } from '@/components/Button'
+import { addImportedWallet } from '@/services/accounts'
 import { walletService, WalletKeys } from '@/services/wallet'
 import { usePreventScreenCapture } from 'expo-screen-capture'
 import { logger } from '@/lib/logger'
@@ -43,12 +44,8 @@ export function SeedPhraseScreen({ onNext, onBack }: SeedPhraseScreenProps) {
     try {
       const keys = await walletService.deriveKeys(phrase.join(' '), 'My Wallet')
       setStage(1)
-      await walletService.saveKeys(keys)
-      await walletService.addWalletToList({
-        label: keys.label || 'My Wallet',
-        stellarPublic: keys.stellarPublic,
-        createdAt: new Date().toISOString(),
-      })
+      // Keeps any wallet already on the phone (parked) instead of overwriting it.
+      await addImportedWallet(keys)
       setStage(2)
       await onNext(keys)
     } catch (e) {
@@ -133,18 +130,18 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scrollContent: { padding: Spacing.lg, paddingTop: Spacing.md, flexGrow: 1 },
   backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
-  title: { fontFamily: Fonts.display, fontSize: 24, color: Colors.cream, marginTop: Spacing.md },
-  subtitle: { fontSize: FontSize.md - 1, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
+  title: { fontWeight: '700', fontSize: 28, lineHeight: 34, color: Colors.white, marginTop: Spacing.md },
+  subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
   warningBox: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.lg },
-  warningText: { flex: 1, fontSize: FontSize.sm - 1, color: Colors.silver, lineHeight: 19 },
-  phraseBox: { backgroundColor: Colors.midGrey, borderRadius: 14, padding: Spacing.md, marginTop: Spacing.lg, minHeight: 180, alignItems: 'center', justifyContent: 'center' },
+  warningText: { flex: 1, fontSize: 13, color: Colors.labelSecondary, lineHeight: 19 },
+  phraseBox: { backgroundColor: Colors.midGrey, borderRadius: 12, padding: Spacing.md, marginTop: Spacing.lg, minHeight: 180, alignItems: 'center', justifyContent: 'center' },
   revealBtn: { alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.xl },
-  revealText: { fontSize: FontSize.md, color: Colors.gold, fontWeight: FontWeight.semibold },
+  revealText: { fontSize: 17, color: Colors.gold, fontWeight: FontWeight.semibold },
   // Two columns: room for the longest BIP39 words (8 letters) — never wraps.
   phraseGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: Spacing.sm, width: '100%' },
   wordRow: { flexDirection: 'row', alignItems: 'center', width: '50%', paddingVertical: 6, paddingRight: Spacing.sm },
-  wordNum: { fontSize: FontSize.xs, color: Colors.mutedWhite, width: 24, textAlign: 'right', marginRight: 4 },
-  word: { flex: 1, fontSize: FontSize.md, color: Colors.white, fontWeight: FontWeight.medium },
-  copyNote: { fontSize: FontSize.xs, color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.md, lineHeight: 18 },
+  wordNum: { fontSize: 13, color: Colors.mutedWhite, width: 24, textAlign: 'right', marginRight: 4 },
+  word: { flex: 1, fontSize: 17, color: Colors.white, fontWeight: FontWeight.medium },
+  copyNote: { fontSize: 13, color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.md, lineHeight: 18 },
   actions: { marginTop: Spacing.xl, gap: Spacing.md },
 })

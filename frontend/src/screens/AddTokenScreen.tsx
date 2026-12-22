@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { TokenIcon } from '@/components/TokenIcon'
 import { View, Text, StyleSheet, TextInput, ScrollView, KeyboardAvoidingView, Platform } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
@@ -74,7 +75,7 @@ export function AddTokenScreen() {
           {KNOWN_ASSETS[network].map((k, i, all) => (
             <ListRow
               key={k.code + k.issuer}
-              icon="logo-usd"
+              iconNode={<TokenIcon asset={{ code: k.code, issuer: k.issuer }} size={30} />}
               title={`${k.name}`}
               subtitle={`${k.code} · ${k.domain}`}
               value={held(k) ? 'Added' : undefined}

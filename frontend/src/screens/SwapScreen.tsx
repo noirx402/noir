@@ -4,11 +4,13 @@
  * payment to itself that delivers at least the minimum or fails whole.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { View, Text, StyleSheet, SafeAreaView } from 'react-native'
+import { TokenIcon } from '@/components/TokenIcon'
+import { View, Text, StyleSheet, ScrollView } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter, useGlobalSearchParams } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
-import { Colors, Spacing, FontSize, FontWeight } from '@/constants/theme'
+import { Colors, Spacing, FontScaleCap, Layout, Type } from '@/constants/theme'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { NumericKeypad } from '@/components/NumericKeypad'
@@ -137,31 +139,41 @@ export function SwapScreen() {
       <ScreenHeader title="Swap" onBackPress={() => router.back()} />
       <View style={styles.area}>
         <View style={styles.pair}>
-          <AssetChip code={swapLabel(from)} onPress={() => setPicking(picking === 'from' ? null : 'from')} />
+          <AssetChip code={swapLabel(from)} asset={from} onPress={() => setPicking(picking === 'from' ? null : 'from')} />
           <PressableScale onPress={flip} accessibilityRole="button" accessibilityLabel="Swap direction" style={styles.flip}>
             <Ionicons name="swap-horizontal" size={20} color={Colors.gold} />
           </PressableScale>
-          <AssetChip code={swapLabel(to)} onPress={() => setPicking(picking === 'to' ? null : 'to')} />
+          <AssetChip code={swapLabel(to)} asset={to} onPress={() => setPicking(picking === 'to' ? null : 'to')} />
         </View>
         {picking && (
-          <View style={styles.list}>
-            {list.map((o) => (
-              <PressableScale key={idOf(o.asset)} style={[styles.option, sameAsset(o.asset, picking === 'from' ? from : to) && styles.optionOn]} onPress={() => choose(o.asset)} accessibilityRole="button" accessibilityLabel={`${picking === 'from' ? 'Pay with' : 'Get'} ${swapLabel(o.asset)}`}>
-                <Text style={styles.optionText}>{swapLabel(o.asset)}</Text>
-                <Text style={styles.optionSub}>{o.sub}</Text>
-              </PressableScale>
-            ))}
-          </View>
+          <ScrollView style={styles.list} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+            {list.map((o, i) => {
+              const on = sameAsset(o.asset, picking === 'from' ? from : to)
+              return (
+                <PressableScale key={idOf(o.asset)} style={[styles.option, i > 0 && styles.optionSep]} onPress={() => choose(o.asset)} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${picking === 'from' ? 'Pay with' : 'Get'} ${swapLabel(o.asset)}`}>
+                  <TokenIcon asset={o.asset} size={32} />
+                  <View style={styles.optionBody}>
+                    <Text style={styles.optionText} numberOfLines={1}>{swapLabel(o.asset)}</Text>
+                    <Text style={styles.optionSub} numberOfLines={1}>{o.sub}</Text>
+                  </View>
+                  {on ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : null}
+                </PressableScale>
+              )
+            })}
+          </ScrollView>
         )}
         <AmountText value={amount} asset={swapLabel(from)} />
         <View style={styles.availRow}>
-          <Text style={styles.avail}>Available {fmt(available)} {swapLabel(from)}</Text>
+          <Text style={styles.avail} numberOfLines={1} adjustsFontSizeToFit>Available {fmt(available)} {swapLabel(from)}</Text>
           <PressableScale style={styles.maxPill} onPress={() => setAmount(toStellarAmount(available))} disabled={available <= 0} accessibilityRole="button" accessibilityLabel="Swap the maximum">
             <Text style={styles.maxText}>Max</Text>
           </PressableScale>
         </View>
-        <Text style={styles.receive}>
+        <Text style={styles.receive} numberOfLines={2} maxFontSizeMultiplier={FontScaleCap.row}>
           {quoting ? 'Getting a price…' : quote ? `You get ≈ ${fmt(Number(quote.receive))} ${swapLabel(to)}` : ' '}
+        </Text>
+        <Text style={styles.fee} maxFontSizeMultiplier={FontScaleCap.row}>
+          Network fee {toStellarAmount(BASE_FEE_XLM * (addsTrustline ? 2 : 1))} XLM{addsTrustline ? ` · adds ${swapLabel(to)} (${TRUSTLINE_RESERVE_XLM} XLM reserve)` : ''}
         </Text>
         {error ? <ErrorMessage message={error} variant="inline" />
           : tooMuch ? <Text style={styles.warn}>More than you have</Text>
@@ -176,7 +188,8 @@ export function SwapScreen() {
       <SignSheet
         visible={confirm}
         title={`Swap ${toStellarAmount(amountNum)} ${swapLabel(from)}?`}
-        message="Prices move. The swap goes through only if you get at least the minimum; otherwise nothing is spent but the fee."
+        message="The swap goes through only if you get at least the minimum."
+        warning="Prices move. If the price drops below the minimum, nothing is swapped but the network fee is still spent."
         details={quote && min ? [
           { label: 'You get about', value: `${quote.receive} ${swapLabel(to)}` },
           { label: `Minimum (${DEFAULT_SLIPPAGE_BPS / 100}% slippage)`, value: `${min} ${swapLabel(to)}`, emphasis: true },
@@ -211,19 +224,22 @@ function fmt(n: number) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  area: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 20 },
-  pair: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  flip: { padding: 8 },
-  list: { alignSelf: 'stretch', gap: 6 },
-  option: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.md, paddingVertical: 10, borderRadius: 12, backgroundColor: Colors.midGrey },
-  optionOn: { borderWidth: 1, borderColor: Colors.gold },
-  optionText: { fontSize: FontSize.sm, color: Colors.white, fontWeight: FontWeight.medium },
-  optionSub: { fontSize: FontSize.xs, color: Colors.mutedWhite },
-  availRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  avail: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  maxPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: Colors.midGrey },
-  maxText: { fontSize: FontSize.sm - 1, color: Colors.gold, fontWeight: FontWeight.medium },
-  receive: { fontSize: FontSize.md, color: Colors.cream },
-  warn: { fontSize: FontSize.sm, color: Colors.warning, textAlign: 'center' },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  area: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Layout.gutter, minHeight: 0 },
+  pair: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.xs, maxWidth: '100%' },
+  flip: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  // Inset-grouped picker, capped so the keypad never leaves the screen.
+  list: { alignSelf: 'stretch', flexGrow: 0, maxHeight: 176, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
+  option: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: Layout.rowHeightCompact, paddingHorizontal: Layout.gutter, paddingVertical: 8 },
+  optionSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.separator, marginLeft: Layout.gutter, paddingLeft: 0 },
+  optionBody: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
+  optionText: { ...Type.body, color: Colors.white },
+  optionSub: { ...Type.footnote, flexShrink: 1, color: Colors.labelSecondary, textAlign: 'right' },
+  availRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, maxWidth: '100%' },
+  avail: { ...Type.subhead, flexShrink: 1, color: Colors.labelSecondary, fontVariant: ['tabular-nums'] },
+  maxPill: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, backgroundColor: Colors.groupedBg },
+  maxText: { ...Type.subhead, fontWeight: '600', color: Colors.gold },
+  receive: { ...Type.headline, color: Colors.white, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  fee: { ...Type.footnote, color: Colors.labelTertiary, textAlign: 'center' },
+  warn: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

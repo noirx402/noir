@@ -55,7 +55,7 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    fontSize: FontSize.md,
+    fontSize: 17,
     color: Colors.white,
     height: '100%',
     padding: 0,

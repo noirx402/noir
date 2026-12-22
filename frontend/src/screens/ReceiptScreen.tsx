@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { View, Text, StyleSheet, ScrollView, Linking, Animated, Easing, Image } from 'react-native'
+import { View, Text, StyleSheet, ScrollView, Linking, Animated, Easing, Image, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
@@ -10,13 +10,15 @@ import { captureRef } from 'react-native-view-shot'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { Toast } from '@/components/Toast'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection } from '@/components/ui/List'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { fromReceiptParams } from '@/lib/receipt'
 import { formatAmount, shortAddress } from '@/lib/txFormat'
 import { logger } from '@/lib/logger'
-import { KeyValueRow, TextAction } from '@/components/ui/List'
+import { TextAction } from '@/components/ui/List'
 import { Button } from '@/components/Button'
+import { fitAmountSize } from '@/screens/SendScreen'
 
 const NOIR_MARK = require('../../assets/noir-mark.png')
 
@@ -30,6 +32,7 @@ export function ReceiptScreen() {
   const network = useAppStore((s) => s.network)
   const receipt = fromReceiptParams(params)
   const shotRef = useRef<View>(null)
+  const { width, fontScale } = useWindowDimensions()
   const [busy, setBusy] = useState<'save' | 'share' | null>(null)
   const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'error'; title: string; message?: string }>({
     visible: false, type: 'success', title: '',
@@ -67,6 +70,9 @@ export function ReceiptScreen() {
   const explorerUrl = receipt.hash
     ? `https://stellar.expert/explorer/${network === 'testnet' ? 'testnet' : 'public'}/tx/${receipt.hash}`
     : null
+  const amountLabel = `${sign}${formatAmount(receipt.amountCents)}`
+  const amountSize = fitAmountSize(amountLabel, 48, width - 2 * Layout.gutter - receipt.assetCode.length * 13 - 6, fontScale)
+  const isAddress = !!receipt.counterparty && /^[GC][A-Z2-7]{55}$/.test(receipt.counterparty)
   const headline = failed ? 'Transaction failed' : pending ? 'Submitted' : incoming ? 'Received' : 'Sent successfully'
 
   const capture = async (): Promise<string> => {
@@ -118,20 +124,20 @@ export function ReceiptScreen() {
             <Ionicons name={failed ? 'close-circle' : pending ? 'time' : 'checkmark-circle'} size={56} color={accent} />
           </Animated.View>
           <Text style={styles.headline}>{headline}</Text>
-          <Text style={[styles.amount, failed && styles.amountFailed]} numberOfLines={1} adjustsFontSizeToFit>
-            {sign}{formatAmount(receipt.amountCents)} <Text style={styles.asset}>{receipt.assetCode}</Text>
+          <Text style={[styles.amount, { fontSize: amountSize }, failed && styles.amountFailed]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
+            {amountLabel} <Text style={styles.asset}>{receipt.assetCode}</Text>
           </Text>
           {!!receipt.note && <Text style={styles.note}>{receipt.note}</Text>}
 
-          <View style={styles.rows}>
-            {receipt.counterparty && (
-              <KeyValueRow label={receipt.counterpartyLabel ?? (incoming ? 'From' : 'To')} value={shortAddress(receipt.counterparty)} mono />
-            )}
-            <KeyValueRow label="Date" value={dateLabel} />
-            <KeyValueRow label="Status" value={failed ? 'Failed' : pending ? 'Pending' : 'Confirmed'} valueStyle={{ color: accent }} />
-            <KeyValueRow label="Network" value={network === 'testnet' ? 'Stellar Testnet' : 'Stellar'} last={!receipt.hash} />
-            {receipt.hash && <KeyValueRow label="Reference" value={`${receipt.hash.slice(0, 8)}…${receipt.hash.slice(-6)}`} mono last />}
-          </View>
+          <GroupedSection style={styles.rows}>
+            {receipt.counterparty ? (
+              <GroupedRow label={receipt.counterpartyLabel ?? (incoming ? 'From' : 'To')} value={isAddress ? shortAddress(receipt.counterparty) : receipt.counterparty} mono={isAddress} />
+            ) : null}
+            <GroupedRow label="Date" value={dateLabel} />
+            <GroupedRow label="Status" value={failed ? 'Failed' : pending ? 'Pending' : 'Confirmed'} valueStyle={{ color: accent }} />
+            <GroupedRow label="Network" value={network === 'testnet' ? 'Stellar Testnet' : 'Stellar'} />
+            {receipt.hash ? <GroupedRow label="Reference" value={`${receipt.hash.slice(0, 8)}…${receipt.hash.slice(-6)}`} mono /> : null}
+          </GroupedSection>
 
           <View style={styles.brandRow}>
             <Image source={NOIR_MARK} style={styles.mark} resizeMode="contain" />
@@ -164,19 +170,19 @@ export function ReceiptScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.lg, padding: Spacing.xl },
-  muted: { color: Colors.mutedWhite, fontSize: FontSize.md },
-  scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: Spacing.xl },
+  muted: { ...Type.body, color: Colors.labelSecondary },
+  scroll: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingTop: Spacing.xl },
   shot: { backgroundColor: Colors.surfaceBg, alignItems: 'center', paddingBottom: Spacing.md },
   hero: { marginBottom: Spacing.sm },
-  headline: { fontFamily: Fonts.display, fontSize: 22, color: Colors.cream },
-  amount: { fontFamily: Fonts.display, fontSize: 40, color: Colors.white, marginTop: 6, fontVariant: ['tabular-nums'] },
-  amountFailed: { color: Colors.mutedWhite, textDecorationLine: 'line-through' },
-  asset: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
-  note: { color: Colors.mutedWhite, fontSize: FontSize.sm, textAlign: 'center', marginTop: Spacing.sm, lineHeight: 20 },
-  rows: { alignSelf: 'stretch', marginTop: Spacing.xl },
+  headline: { ...Type.title2, color: Colors.white, textAlign: 'center' },
+  amount: { maxWidth: '100%', fontWeight: '300', color: Colors.white, marginTop: 4, letterSpacing: -0.5, fontVariant: ['tabular-nums'], textAlign: 'center' },
+  amountFailed: { color: Colors.labelSecondary, textDecorationLine: 'line-through' },
+  asset: { ...Type.title3, fontWeight: '400', color: Colors.labelSecondary },
+  note: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', marginTop: Spacing.sm },
+  rows: { alignSelf: 'stretch' },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Spacing.lg, opacity: 0.8 },
   mark: { width: 16, height: 17 },
-  brand: { fontFamily: Fonts.displayMd, fontSize: FontSize.xs, color: Colors.mutedWhite, letterSpacing: 1 },
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.lg, paddingVertical: Spacing.md },
-  bottom: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  brand: { ...Type.footnote, color: Colors.labelSecondary, letterSpacing: 0.5 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: Spacing.lg, paddingVertical: Spacing.md },
+  bottom: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

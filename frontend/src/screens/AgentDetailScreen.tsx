@@ -14,7 +14,9 @@ import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/serv
 import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
 import { describeContractError } from '@/domain/contractErrors'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { Group, GroupControl, GroupRow, GroupValueRow } from '@/components/ui/List'
+import { CardFace } from '@/components/ui/CardFace'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { Toast } from '@/components/Toast'
 import { TransactionItem } from '@/components/TransactionItem'
@@ -28,7 +30,6 @@ import { formatAmount, shortAddress } from '@/lib/txFormat'
 import { cardTotalCents } from '@/lib/cardBalances'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { ErrorState } from '@/components/ui/ErrorState'
-import { SectionLabel, KeyValueRow, TextAction } from '@/components/ui/List'
 import { Button } from '@/components/Button'
 
 function formatStroops(v: bigint): string {
@@ -447,20 +448,19 @@ export function AgentDetailScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.gold} colors={[Colors.gold]} />}
       >
-        <View style={styles.hero}>
-          <View style={styles.statusRow}>
-            <Ionicons name={authorized ? 'shield-checkmark' : 'shield-outline'} size={14} color={statusColor} />
-            <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
-          </View>
-          <View style={styles.amountRow}>
-            <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>{balanceXlm}</Text>
-            <Text style={styles.asset}>{unit}</Text>
-          </View>
-          <Text style={styles.heroSub}>Card balance</Text>
-          {chainStatus === 'missing' && !registering && (
-            <Button label="Authorize on Stellar" size="small" onPress={handleRegister} style={styles.authorize} />
-          )}
-        </View>
+        {/* Wallet-style card: name, balance with its unit, on-chain status. */}
+        <CardFace
+          label={device.label}
+          caption="Card balance"
+          amount={balanceXlm}
+          unit={unit}
+          status={statusText}
+          statusColor={statusColor}
+          style={styles.card}
+        />
+        {chainStatus === 'missing' && !registering && (
+          <Button label="Authorize on Stellar" onPress={handleRegister} fullWidth style={styles.authorize} />
+        )}
 
         <View style={styles.quickRow}>
           <QuickAction icon="add" label="Top up" onPress={openFund} />
@@ -471,83 +471,93 @@ export function AgentDetailScreen() {
           {agent?.publicKey && <QuickAction icon="open-outline" label="Explorer" onPress={() => explorer(agent.publicKey)} />}
         </View>
 
-        <SectionLabel title="Activity" />
-        {agentTxs.length === 0 ? (
-          <Text style={styles.empty}>No payments yet. Tap this card on a Noir terminal, or use NFC tap on the Receive screen.</Text>
-        ) : (
-          agentTxs.map((tx) => <TransactionItem key={tx.id} transaction={tx} />)
-        )}
+        <Group header="Activity">
+          {agentTxs.length === 0 ? (
+            <Text style={[Type.footnote, styles.empty]}>No payments yet. Tap this card on a Noir terminal, or use NFC tap on the Receive screen.</Text>
+          ) : (
+            <View style={styles.txs}>{agentTxs.map((tx) => <TransactionItem key={tx.id} transaction={tx} />)}</View>
+          )}
+        </Group>
 
-        <SectionLabel title="Card" />
-        <KeyValueRow label="Status" value={device.status.charAt(0).toUpperCase() + device.status.slice(1)} valueStyle={{ color: device.status === 'active' ? Colors.success : Colors.warning }} />
-        <KeyValueRow label="Agent" value={shortAddress(agent?.publicKey ?? device.agentPublicKey) || 'None'} mono />
-        <KeyValueRow label="Tag" value={tagSummary(device.tagModel)} />
-        <KeyValueRow label="Linked" value={new Date(device.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
-        {device.lastTapAt && <KeyValueRow label="Last tap" value={new Date(device.lastTapAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />}
-        <SectionLabel title="Spending limits" />
-        <KeyValueRow label="Per payment" value={limitText} />
-        <KeyValueRow label="Daily limit" value={dailyText} />
-        {leftText && <KeyValueRow label="Left today" value={leftText} />}
-        {relayConfigured() && (
-          <KeyValueRow label="Auto-approve" value={autoApprove === null ? '—' : autoApprove === 0n ? 'Always ask' : `Up to ${xlmOf(autoApprove)} ${unit}`} />
-        )}
-        <KeyValueRow label="Works until" value={policy && policy.expiresAt !== 0n ? describeExpiry(policy.expiresAt) : 'You revoke it'} last />
-        {relayConfigured() && (
-          <TextAction label="NTAG 424 tap proof" icon="shield-checkmark-outline" onPress={() => router.push({ pathname: '/card-proof/[id]', params: { id: device.id } })} />
-        )}
+        <Group header="Card">
+          <GroupValueRow label="Status" value={device.status.charAt(0).toUpperCase() + device.status.slice(1)} valueStyle={{ color: device.status === 'active' ? Colors.success : Colors.warning }} />
+          <GroupValueRow label="Agent" value={shortAddress(agent?.publicKey ?? device.agentPublicKey) || 'None'} mono />
+          <GroupValueRow label="Tag" value={tagSummary(device.tagModel)} />
+          <GroupValueRow label="Linked" value={new Date(device.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} last={!device.lastTapAt} />
+          {device.lastTapAt && <GroupValueRow label="Last tap" value={new Date(device.lastTapAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} last />}
+        </Group>
+
+        <Group header="Spending limits">
+          <GroupValueRow label="Per payment" value={limitText} />
+          <GroupValueRow label="Daily limit" value={dailyText} />
+          {leftText && <GroupValueRow label="Left today" value={leftText} />}
+          {relayConfigured() && (
+            <GroupValueRow label="Auto-approve" value={autoApprove === null ? '—' : autoApprove === 0n ? 'Always ask' : `Up to ${xlmOf(autoApprove)} ${unit}`} />
+          )}
+          <GroupValueRow label="Works until" value={policy && policy.expiresAt !== 0n ? describeExpiry(policy.expiresAt) : 'You revoke it'} last={!relayConfigured()} />
+          {relayConfigured() && (
+            <GroupRow icon="shield-checkmark-outline" title="NTAG 424 tap proof" chevron last onPress={() => router.push({ pathname: '/card-proof/[id]', params: { id: device.id } })} />
+          )}
+        </Group>
+
         {(authorized || frozen) && (
-          <View style={styles.limits}>
-            {escrowBalance === 0n && (
-              <>
-                <Text style={styles.limitsLabel}>Pays with</Text>
+          <>
+            <Group
+              header={frozen ? 'Unfreeze with limits' : 'Change limits'}
+              footer={`Taps on another phone reach this one for approval. Under the auto-approve amount, a fresh NTAG 424 tap to someone you’ve paid before pays at once; anything else you confirm here. The daily limit is enforced on Stellar.${escrowBalance === 0n ? ' The tap balance is empty, so you can switch the token.' : ''}`}
+            >
+              {escrowBalance === 0n && (
+                <GroupControl label="Pays with" value={tokenChoice === 'keep' ? unit : tokenChoice}>
+                  <Segmented
+                    value={tokenChoice === 'keep' ? (unit === 'XLM' ? 'XLM' : 'USDC') : tokenChoice}
+                    onChange={(v) => setTokenChoice(v as CardTokenChoice)}
+                    options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
+                  />
+                </GroupControl>
+              )}
+              <GroupControl label="Most per payment" value={perChoice === 'keep' ? (policy ? (policy.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(policy.maxAmountStroops)} ${unit}`) : '—') : `${Number(perChoice).toLocaleString()} ${switching ? tokenChoice : unit}`}>
                 <Segmented
-                  value={tokenChoice === 'keep' ? (unit === 'XLM' ? 'XLM' : 'USDC') : tokenChoice}
-                  onChange={(v) => setTokenChoice(v as CardTokenChoice)}
-                  options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
+                  value={perChoice}
+                  onChange={setPerChoice}
+                  options={[{ value: 'keep', label: 'Keep' }, ...(unit === 'XLM' ? [100, 250, 500, 1_000] : [25, 50, 100, 250]).map((v) => ({ value: String(v), label: v.toLocaleString() }))]}
                 />
-              </>
-            )}
-            <Text style={styles.limitsLabel}>Most per payment</Text>
-            <Segmented
-              value={perChoice}
-              onChange={setPerChoice}
-              options={[{ value: 'keep', label: 'Keep' }, ...(unit === 'XLM' ? [100, 250, 500, 1_000] : [25, 50, 100, 250]).map((v) => ({ value: String(v), label: v.toLocaleString() }))]}
-            />
-            <Text style={styles.limitsLabel}>Daily limit</Text>
-            <Segmented
-              value={dailyChoice}
-              onChange={setDailyChoice}
-              options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'None' }, { value: '50', label: '50' }, { value: '200', label: '200' }, { value: '1000', label: '1,000' }]}
-            />
-            {relayConfigured() && (
-              <>
-                <Text style={styles.limitsLabel}>Pay without asking, up to ({unit})</Text>
+              </GroupControl>
+              <GroupControl label="Daily limit" value={dailyChoice === 'keep' ? (policy ? (policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} ${unit}`) : '—') : dailyChoice === '0' ? 'None' : `${Number(dailyChoice).toLocaleString()} ${switching ? tokenChoice : unit}`} last={!relayConfigured()}>
                 <Segmented
-                  value={autoChoice}
-                  onChange={setAutoChoice}
-                  options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'Ask' }, { value: '5', label: '5' }, { value: '20', label: '20' }, { value: '50', label: '50' }]}
+                  value={dailyChoice}
+                  onChange={setDailyChoice}
+                  options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'None' }, { value: '50', label: '50' }, { value: '200', label: '200' }, { value: '1000', label: '1,000' }]}
                 />
-              </>
-            )}
-            <Text style={styles.limitsNote}>
-              Taps on another phone reach this one for approval. Under the auto-approve amount, a fresh NTAG 424 tap to someone you’ve paid before pays at once; anything else you confirm here. The daily limit is enforced on Stellar.{escrowBalance === 0n ? ' The tap balance is empty, so you can switch the token.' : ''}
-            </Text>
+              </GroupControl>
+              {relayConfigured() && (
+                <GroupControl label="Pay without asking, up to" value={autoChoice === 'keep' ? (autoApprove === null ? '—' : autoApprove === 0n ? 'Always ask' : `${xlmOf(autoApprove)} ${unit}`) : autoChoice === '0' ? 'Always ask' : `${autoChoice} ${unit}`} last>
+                  <Segmented
+                    value={autoChoice}
+                    onChange={setAutoChoice}
+                    options={[{ value: 'keep', label: 'Keep' }, { value: '0', label: 'Ask' }, { value: '5', label: '5' }, { value: '20', label: '20' }, { value: '50', label: '50' }]}
+                  />
+                </GroupControl>
+              )}
+            </Group>
             <Button
               label={frozen ? 'Unfreeze with these limits' : 'Save limits'}
-              size="small"
+              fullWidth
+              style={styles.saveLimits}
               onPress={handleSaveLimits}
               disabled={!!limitsBusy || (!frozen && !switching && perChoice === 'keep' && dailyChoice === 'keep' && autoChoice === 'keep')}
               loading={limitsBusy === 'save'}
             />
-          </View>
+          </>
         )}
 
-        <View style={styles.revoke}>
-          <TextAction
-            label={removing ? 'Revoking…' : 'Revoke card'}
-            color={Colors.danger}
-            disabled={removing}
-            onPress={() =>
+        <Group style={styles.revoke}>
+          <GroupRow
+            icon="trash-outline"
+            iconColor={Colors.danger}
+            title={removing ? 'Revoking…' : 'Revoke card'}
+            titleColor={Colors.danger}
+            last
+            onPress={removing ? undefined : () =>
               popup.sign({
                 title: `Revoke ${device.label}?`,
                 message: 'Its agent stops working for good. Its tap balance and agent XLM return to your main wallet.',
@@ -557,7 +567,7 @@ export function AgentDetailScreen() {
               }).then((ok) => { if (ok) handleRemoveDevice() })
             }
           />
-        </View>
+        </Group>
       </ScrollView>
 
       <ProcessingOverlay
@@ -580,8 +590,8 @@ export function AgentDetailScreen() {
 function QuickAction({ icon, label, onPress, disabled }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; disabled?: boolean }) {
   return (
     <PressableScale style={[styles.quick, disabled && styles.dimmed]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}>
-      <View style={styles.quickDisc}><Ionicons name={icon} size={22} color={Colors.white} /></View>
-      <Text style={styles.quickLabel} numberOfLines={2}>{label}</Text>
+      <View style={styles.quickDisc}><Ionicons name={icon} size={22} color={Colors.gold} /></View>
+      <Text style={styles.quickLabel} numberOfLines={2} maxFontSizeMultiplier={1.3}>{label}</Text>
     </PressableScale>
   )
 }
@@ -589,27 +599,20 @@ function QuickAction({ icon, label, onPress, disabled }: { icon: keyof typeof Io
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: 20 },
+  scrollContent: { paddingHorizontal: Layout.gutter },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   liveDot: { width: 6, height: 6, borderRadius: 3 },
-  liveText: { fontSize: FontSize.xs, color: Colors.mutedWhite, fontWeight: FontWeight.medium },
-  hero: { alignItems: 'center', gap: 6, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  statusText: { fontSize: FontSize.sm - 1, fontWeight: FontWeight.medium },
-  amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  amount: { fontFamily: Fonts.display, fontSize: 40, color: Colors.white, fontVariant: ['tabular-nums'] },
-  asset: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
-  heroSub: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  authorize: { marginTop: Spacing.sm },
-  heroNote: { fontSize: FontSize.xs, color: Colors.mutedWhite, textAlign: 'center' },
-  quickRow: { flexDirection: 'row', justifyContent: 'center', gap: 4, paddingVertical: Spacing.md },
-  quick: { width: 78, alignItems: 'center', gap: 8 },
-  quickDisc: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.midGrey, alignItems: 'center', justifyContent: 'center' },
-  quickLabel: { fontSize: FontSize.xs, color: Colors.white, textAlign: 'center', fontWeight: FontWeight.medium },
+  liveText: { fontSize: 13, color: Colors.labelSecondary, fontWeight: '500' },
+  card: { marginTop: 8 },
+  authorize: { marginTop: 16 },
+  // Up to four actions share the row evenly, so it fits a 360 dp phone.
+  quickRow: { flexDirection: 'row', justifyContent: 'center', paddingTop: 24 },
+  quick: { flex: 1, maxWidth: 88, alignItems: 'center', gap: 8 },
+  quickDisc: { width: 50, height: 50, borderRadius: 25, backgroundColor: Colors.groupedBg, alignItems: 'center', justifyContent: 'center' },
+  quickLabel: { fontSize: 13, color: Colors.white, textAlign: 'center' },
   dimmed: { opacity: 0.4 },
-  empty: { fontSize: FontSize.sm, color: Colors.mutedWhite, lineHeight: 20, paddingVertical: Spacing.sm },
-  revoke: { marginTop: Spacing.xl },
-  limits: { gap: Spacing.sm, paddingTop: Spacing.md },
-  limitsLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite, fontWeight: FontWeight.medium },
-  limitsNote: { fontSize: FontSize.xs, color: Colors.mutedWhite, lineHeight: 18 },
+  empty: { paddingHorizontal: 16, paddingVertical: 14 },
+  txs: { paddingHorizontal: 16 },
+  saveLimits: { marginTop: 16 },
+  revoke: { marginTop: 32 },
 })

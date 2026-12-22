@@ -56,23 +56,24 @@ const styles = StyleSheet.create({
     // Inside the scroll content (not on the ScrollView) so chips line up with
     // the 20px screen gutter yet still scroll edge-to-edge, and the last chip
     // keeps its right padding when scrolled to the end.
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
   },
   chip: {
     paddingHorizontal: Spacing.md,
     paddingVertical: 6,
     borderRadius: BorderRadius.full,
-    backgroundColor: Colors.midGrey,
+    backgroundColor: Colors.fillTertiary,
   },
   chipActive: {
-    backgroundColor: Colors.cream,
+    backgroundColor: Colors.goldTint,
   },
   label: {
-    fontSize: FontSize.sm,
+    fontSize: 15,
     color: Colors.white,
     fontWeight: FontWeight.medium,
   },
   labelActive: {
-    color: Colors.surfaceBg,
+    color: Colors.goldText,
+    fontWeight: '600',
   },
 })

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
-import { View, Text, StyleSheet, ScrollView, Platform } from 'react-native'
+import { View, Text, StyleSheet, ScrollView, Platform, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
@@ -15,7 +15,9 @@ import { NumericKeypad } from '@/components/NumericKeypad'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { PressableScale } from '@/components/brand/PressableScale'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Layout } from '@/constants/theme'
+import { Group, GroupRow } from '@/components/ui/List'
 import { logger } from '@/lib/logger'
 import { openReceipt } from '@/lib/receipt'
 import { startLocalTx, settleLocalTx, dropLocalTx } from '@/lib/localTx'
@@ -35,7 +37,6 @@ import { parseSunUrl } from '@noirx402/agent-sdk'
 import { relayConfigured, requestPayment, waitForPayment } from '@/services/paymentRelay'
 import { verifyTapPayment, tapRefusalMessage, rpcGetTransaction } from '@/services/tapPaymentCheck'
 import { AppConfig } from '@/constants/config'
-import { ListRow } from '@/components/ui/List'
 
 type TapMode = 'receive' | 'send' | 'qr'
 
@@ -321,6 +322,10 @@ export function MerchantPosScreen() {
   }
 
   const value = parseFloat(amount) || 0
+  const { width: screenW, height: screenH } = useWindowDimensions()
+  // Fits between the amount and the keypad on a 360×785 phone; bigger phones get up to 160.
+  const pulseSize = Math.round(Math.min(160, screenW * 0.4, screenH * 0.18))
+  const waitingForCard = mode === 'receive' && paymentState === 'processing'
   const hint = mode === 'receive'
     ? 'Hold the payer’s card to the back of the phone'
     : mode === 'send'
@@ -365,17 +370,23 @@ export function MerchantPosScreen() {
       ) : (
         <>
           <View style={styles.amountArea}>
-            <AmountText value={amount} />
-            <Text style={styles.hint}>{hint}</Text>
+            {/* While the phone waits for the card, the radar sits centred above the amount. */}
+            {waitingForCard ? <NfcScanPulse size={pulseSize} /> : null}
+            <AmountText value={amount} size={waitingForCard ? 40 : 52} />
+            <Text style={styles.hint} accessibilityLiveRegion="polite">{waitingForCard ? (awaitingOwner ? 'Waiting for the card’s owner to approve' : 'Hold the card to the back of the phone') : hint}</Text>
             {lastError ? <ErrorMessage message={lastError} variant="inline" /> : null}
           </View>
           {claimable > 0 ? (
-            <ListRow
-              icon="download-outline"
-              title={`${formatAmount(Math.round(claimable * 100))} XLM waiting to claim`}
-              subtitle={claiming ? 'Claiming…' : 'Card payments held in the payment escrow'}
-              onPress={handleClaim}
-            />
+            <Group style={styles.claim}>
+              <GroupRow
+                icon="download-outline"
+                title={`${formatAmount(Math.round(claimable * 100))} XLM to claim`}
+                subtitle={claiming ? 'Claiming…' : 'Card payments held in the payment escrow'}
+                chevron
+                last
+                onPress={handleClaim}
+              />
+            </Group>
           ) : null}
           <NumericKeypad value={amount} onChangeValue={(v) => { setLastError(null); setAmount(v) }} maxDigits={8} />
           <View style={styles.footer}>
@@ -415,9 +426,10 @@ export function MerchantPosScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 20 },
-  segment: { marginHorizontal: 20, marginTop: Spacing.xs },
-  qrArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingVertical: Spacing.lg, paddingHorizontal: 20 },
-  hint: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center' },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: Layout.gutter },
+  segment: { marginHorizontal: Layout.gutter, marginTop: Spacing.xs },
+  qrArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingVertical: Spacing.lg, paddingHorizontal: Layout.gutter },
+  hint: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 20, maxWidth: 320 },
+  claim: { marginTop: 0, marginHorizontal: Layout.gutter, marginBottom: Spacing.sm },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
 })

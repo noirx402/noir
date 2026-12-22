@@ -1,8 +1,7 @@
 import { Modal, View, Text, StyleSheet } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, Fonts } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
 
@@ -57,7 +56,7 @@ export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle
         </View>
 
         {steps && steps.length > 0 && (
-          <View style={styles.steps}>
+          <View style={styles.steps} accessibilityRole="list">
             {steps.map((s) => (
               <View key={s.label} style={styles.stepRow}>
                 <View style={[styles.stepDot, s.state === 'done' && styles.stepDotDone, s.state === 'active' && styles.stepDotActive]}>
@@ -77,16 +76,17 @@ export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'space-between', paddingHorizontal: Spacing.xl, paddingVertical: Spacing.xl },
-  stage: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md },
-  title: { fontFamily: Fonts.display, fontSize: FontSize.xl, color: Colors.white, textAlign: 'center', marginTop: Spacing.lg },
-  subtitle: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 20, maxWidth: 300 },
-  steps: { gap: 18, paddingHorizontal: Spacing.sm, marginBottom: Spacing.lg },
-  stepRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
-  stepDot: { width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },
+  container: { flex: 1, justifyContent: 'space-between', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.lg },
+  stage: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm },
+  title: { ...Type.title2, textAlign: 'center', marginTop: Spacing.lg },
+  subtitle: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', maxWidth: 320 },
+  // Steps sit in one inset-grouped block, like an iOS progress checklist.
+  steps: { gap: 14, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.md, marginBottom: Spacing.md, backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  stepDot: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
   stepDotDone: {},
   stepDotActive: {},
-  stepLabel: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium },
-  stepLabelPending: { color: Colors.mutedWhite },
-  footnote: { fontSize: FontSize.xs, color: Colors.mutedWhite, textAlign: 'center' },
+  stepLabel: { ...Type.body, flexShrink: 1 },
+  stepLabelPending: { color: Colors.labelSecondary },
+  footnote: { ...Type.footnote, textAlign: 'center' },
 })

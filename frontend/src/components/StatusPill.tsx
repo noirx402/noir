@@ -57,7 +57,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   text: {
-    fontSize: FontSize.xs,
+    fontSize: 13,
     fontWeight: FontWeight.semibold,
   },
 })

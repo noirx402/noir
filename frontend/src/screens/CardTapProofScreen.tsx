@@ -4,12 +4,14 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, Fonts, Layout } from '@/constants/theme'
+import { Group, GroupValueRow } from '@/components/ui/List'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
-import { TextAction, KeyValueRow } from '@/components/ui/List'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { TextAction } from '@/components/ui/List'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { popup } from '@/components/popup/Popup'
 import { nfcService } from '@/services/nfc'
@@ -40,6 +42,7 @@ export function CardTapProofScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <ScreenHeader title="Tap proof" onBackPress={() => router.back()} />
+        <ErrorState icon="search-outline" tone="neutral" title="Card not found" message="This card is no longer linked to this phone." primary={{ label: 'Back', onPress: () => router.back() }} />
       </SafeAreaView>
     )
   }
@@ -81,16 +84,18 @@ export function CardTapProofScreen() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <Ionicons name="shield-checkmark-outline" size={40} color={Colors.gold} style={styles.icon} />
-          <Text style={styles.title}>NTAG 424 DNA tap proof</Text>
+          <Text style={styles.title} accessibilityRole="header">NTAG 424 DNA tap proof</Text>
           <Text style={styles.subtitle}>
             An NTAG 424 card signs every tap. With its keys on this phone, a copied card or a recorded tap can’t ask you for a payment. The keys never leave this phone.
           </Text>
 
           {current ? (
             <>
-              <KeyValueRow label="Status" value="Checking every tap" valueStyle={{ color: Colors.success }} />
-              <KeyValueRow label="Card UID" value={current.uid.toUpperCase()} mono />
-              <KeyValueRow label="Last tap counter" value={String(current.lastCounter)} last />
+              <Group style={styles.group}>
+                <GroupValueRow label="Status" value="Checking every tap" valueStyle={{ color: Colors.success }} />
+                <GroupValueRow label="Card UID" value={current.uid.toUpperCase()} mono />
+                <GroupValueRow label="Last tap counter" value={String(current.lastCounter)} last />
+              </Group>
               <View style={styles.actions}>
                 <TextAction label="Stop checking tap proofs" color={Colors.danger} onPress={remove} />
               </View>
@@ -135,7 +140,7 @@ function KeyField({ label, value, onChange }: { label: string; value: string; on
           secureTextEntry
           accessibilityLabel={label}
         />
-        <Text style={styles.counter}>{value.length}/32</Text>
+        <Text style={styles.counter} maxFontSizeMultiplier={1.3}>{value.length}/32</Text>
       </View>
     </View>
   )
@@ -143,15 +148,16 @@ function KeyField({ label, value, onChange }: { label: string; value: string; on
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  body: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.sm },
+  body: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.sm },
   icon: { alignSelf: 'center', marginBottom: Spacing.sm },
-  title: { fontFamily: Fonts.display, fontSize: 22, color: Colors.cream, textAlign: 'center' },
-  subtitle: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 21, marginBottom: Spacing.md },
+  title: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: Colors.white, textAlign: 'center' },
+  group: { marginTop: 0 },
+  subtitle: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 21, marginBottom: Spacing.md },
   fieldWrap: { gap: 6 },
   fieldLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite },
   field: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    backgroundColor: Colors.midGrey, borderRadius: 14, borderWidth: 1, borderColor: 'transparent',
+    backgroundColor: Colors.groupedBg, borderRadius: 12, borderWidth: 1, borderColor: 'transparent',
     paddingHorizontal: Spacing.md, minHeight: 54,
   },
   fieldActive: { borderColor: colorWithOpacity(Colors.gold, 0.6) },

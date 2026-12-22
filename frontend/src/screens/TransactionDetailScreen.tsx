@@ -1,10 +1,11 @@
-import { View, Text, StyleSheet, ScrollView, Share, Linking } from 'react-native'
+import { View, Text, StyleSheet, ScrollView, Share, Linking, useWindowDimensions } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as Clipboard from 'expo-clipboard'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection } from '@/components/ui/List'
 import { StatusPill } from '@/components/StatusPill'
 import { Toast } from '@/components/Toast'
 import { useAppStore } from '@/store/useAppStore'
@@ -13,13 +14,15 @@ import { colorWithOpacity } from '@/constants/designTokens'
 import { isIncomingTx, formatAmount, formatSignedAmount, txTitle, shortAddress } from '@/lib/txFormat'
 import { openReceipt, receiptFromTransaction } from '@/lib/receipt'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { KeyValueRow, TextAction } from '@/components/ui/List'
+import { TextAction } from '@/components/ui/List'
 import { ErrorState } from '@/components/ui/ErrorState'
+import { fitAmountSize } from '@/screens/SendScreen'
 
 export function TransactionDetailScreen() {
   const router = useRouter()
   const { id } = useLocalSearchParams<{ id: string }>()
   const { transactions, network } = useAppStore()
+  const { width, fontScale } = useWindowDimensions()
   const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'info'; title: string; message?: string }>({
     visible: false,
     type: 'success',
@@ -44,7 +47,7 @@ export function TransactionDetailScreen() {
 
   const copyValue = async (value: string, what: string) => {
     await Clipboard.setStringAsync(value)
-    setToast({ visible: true, type: 'success', title: `${what} Copied`, message: `${what} copied to clipboard` })
+    setToast({ visible: true, type: 'success', title: `${what} copied`, message: `${what} copied to clipboard` })
   }
   const copyHash = () => tx?.stellarTxHash && copyValue(tx.stellarTxHash, 'Hash')
 
@@ -97,41 +100,44 @@ export function TransactionDetailScreen() {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         <View style={styles.hero}>
           <Text style={styles.name} numberOfLines={2}>{title}</Text>
-          <Text style={[styles.amount, { color: accent }, failed && styles.amountFailed]} numberOfLines={1} adjustsFontSizeToFit>{signedAmount}</Text>
+          <Text style={[styles.amount, { color: accent, fontSize: fitAmountSize(signedAmount, 48, width - 2 * Layout.gutter, fontScale) }, failed && styles.amountFailed]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>{signedAmount}</Text>
           <Text style={[styles.status, { color: statusColor }]}>{statusText}</Text>
           {failed && tx.errorMessage ? <Text style={styles.errorMsg}>{tx.errorMessage}</Text> : null}
         </View>
 
-        <KeyValueRow label="Type" value={isIncoming ? 'Received' : 'Sent'} />
-        <KeyValueRow label="Amount" value={plainAmount} />
-        {counterparty ? (
-          <KeyValueRow
-            label={counterpartyLabel}
-            right={
-              <PressableScale style={styles.copyVal} onPress={() => copyValue(counterparty, 'Address')} accessibilityRole="button" accessibilityLabel={`Copy ${counterpartyLabel.toLowerCase()} address`}>
-                <Text style={styles.mono}>{shortAddress(counterparty)}</Text>
-                <Ionicons name="copy-outline" size={14} color={Colors.mutedWhite} />
-              </PressableScale>
-            }
-          />
-        ) : null}
-        <KeyValueRow label="Date" value={`${formattedDate}, ${formattedTime}`} />
-        {!isIncoming && !failed && <KeyValueRow label="Network fee" value="~0.00001 XLM" />}
-        {!!tx.deviceId && <KeyValueRow label="Card" value={tx.deviceId} mono />}
-        {tx.stellarTxHash ? (
-          <KeyValueRow
-            label="Transaction"
-            last
-            right={
-              <PressableScale style={styles.copyVal} onPress={copyHash} accessibilityRole="button" accessibilityLabel="Copy transaction hash">
-                <Text style={styles.mono}>{tx.stellarTxHash.slice(0, 8)}…{tx.stellarTxHash.slice(-8)}</Text>
-                <Ionicons name="copy-outline" size={14} color={Colors.mutedWhite} />
-              </PressableScale>
-            }
-          />
-        ) : (
-          <KeyValueRow label="Operation" value={tx.id} mono last />
-        )}
+        <GroupedSection style={styles.firstGroup}>
+          <GroupedRow label="Type" value={isIncoming ? 'Received' : 'Sent'} />
+          <GroupedRow label="Amount" value={plainAmount} />
+          {counterparty ? (
+            <GroupedRow
+              label={counterpartyLabel}
+              right={
+                <PressableScale style={styles.copyVal} onPress={() => copyValue(counterparty, 'Address')} accessibilityRole="button" accessibilityLabel={`Copy ${counterpartyLabel.toLowerCase()} address`}>
+                  <Text style={styles.mono} numberOfLines={1} ellipsizeMode="middle">{shortAddress(counterparty)}</Text>
+                  <Ionicons name="copy-outline" size={15} color={Colors.labelSecondary} />
+                </PressableScale>
+              }
+            />
+          ) : null}
+          <GroupedRow label="Date" value={`${formattedDate}, ${formattedTime}`} />
+          {!isIncoming && !failed ? <GroupedRow label="Network fee" value="~0.00001 XLM" /> : null}
+          {tx.deviceId ? <GroupedRow label="Card" value={tx.deviceId} mono /> : null}
+        </GroupedSection>
+        <GroupedSection>
+          {tx.stellarTxHash ? (
+            <GroupedRow
+              label="Transaction"
+              right={
+                <PressableScale style={styles.copyVal} onPress={copyHash} accessibilityRole="button" accessibilityLabel="Copy transaction hash">
+                  <Text style={styles.mono} numberOfLines={1}>{tx.stellarTxHash.slice(0, 8)}…{tx.stellarTxHash.slice(-8)}</Text>
+                  <Ionicons name="copy-outline" size={15} color={Colors.labelSecondary} />
+                </PressableScale>
+              }
+            />
+          ) : (
+            <GroupedRow label="Operation" value={tx.id} mono />
+          )}
+        </GroupedSection>
 
         <View style={styles.actions}>
           <TextAction label="Receipt" icon="receipt-outline" onPress={() => openReceipt(router, receiptFromTransaction(tx), 'push')} center={false} />
@@ -152,19 +158,16 @@ export function TransactionDetailScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  notFound: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md },
-  notFoundText: { fontSize: FontSize.md, color: Colors.mutedWhite },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.md, paddingVertical: Spacing.md },
-  headerTitle: { fontFamily: Fonts.display, fontSize: 17, color: Colors.cream },
   scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: 20, paddingBottom: Spacing.xxl },
-  hero: { alignItems: 'center', gap: 6, paddingTop: Spacing.md, paddingBottom: Spacing.lg },
-  name: { fontSize: FontSize.md - 1, color: Colors.mutedWhite, textAlign: 'center' },
-  amount: { fontFamily: Fonts.display, fontSize: 40, fontVariant: ['tabular-nums'] },
+  scrollContent: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xxl },
+  hero: { alignItems: 'center', gap: 4, paddingTop: Spacing.md, paddingBottom: Spacing.sm },
+  name: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center' },
+  amount: { maxWidth: '100%', fontWeight: '300', letterSpacing: -0.5, fontVariant: ['tabular-nums'], textAlign: 'center' },
   amountFailed: { textDecorationLine: 'line-through' },
-  status: { fontSize: FontSize.sm - 1, fontWeight: FontWeight.medium },
-  errorMsg: { fontSize: FontSize.sm, color: Colors.danger, textAlign: 'center', marginTop: Spacing.xs },
-  copyVal: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  mono: { fontFamily: Fonts.mono, fontSize: FontSize.sm - 1, color: Colors.white },
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.lg, paddingTop: Spacing.lg },
+  status: { ...Type.subhead, fontWeight: '600' },
+  errorMsg: { ...Type.footnote, color: Colors.danger, textAlign: 'center', marginTop: Spacing.xs },
+  firstGroup: { marginTop: Spacing.md },
+  copyVal: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minHeight: 22 },
+  mono: { flexShrink: 1, fontFamily: Fonts.mono, fontSize: 15, lineHeight: 22, color: Colors.white },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: Spacing.lg, paddingTop: Spacing.lg },
 })

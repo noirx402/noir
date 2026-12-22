@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { useFocusEffect } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, Layout, Type } from '@/constants/theme'
 import { TransactionItem } from '@/components/TransactionItem'
 import { FilterChips } from '@/components/FilterChips'
 import { SearchBar } from '@/components/SearchBar'
@@ -218,21 +218,21 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surfaceBg,
   },
   searchSection: {
-    paddingHorizontal: 20,
+    paddingHorizontal: Layout.gutter,
     marginBottom: Spacing.sm,
   },
   filters: {
     marginBottom: Spacing.sm,
   },
   sectionHeader: {
-    fontSize: FontSize.sm - 1,
-    color: Colors.mutedWhite,
-    fontWeight: FontWeight.medium,
+    ...Type.footnote,
+    fontWeight: '600',
+    color: Colors.labelSecondary,
     paddingTop: Spacing.lg,
     paddingBottom: 6,
   },
   listContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: Layout.gutter,
     paddingBottom: Spacing.xxl * 2,
   },
   listEmpty: {

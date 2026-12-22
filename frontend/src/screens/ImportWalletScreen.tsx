@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
+import { addImportedWallet } from '@/services/accounts'
 import { walletService, WalletKeys } from '@/services/wallet'
 import { ProcessingOverlay, afterOverlayPaints, stepsAt } from '@/components/flow/ProcessingOverlay'
 
@@ -41,12 +42,8 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
       const label = `Wallet ${1 + (await walletService.getWalletList()).length}`
       const keys = await walletService.deriveKeys(phrase, label)
       setStage(1)
-      await walletService.saveKeys(keys)
-      await walletService.addWalletToList({
-        label: keys.label || 'Imported Wallet',
-        stellarPublic: keys.stellarPublic,
-        createdAt: new Date().toISOString(),
-      })
+      // Keeps the current wallet (parked) instead of overwriting its keys.
+      await addImportedWallet(keys)
       setStage(2)
       await onComplete(keys)
     } catch (e: any) {
@@ -122,9 +119,9 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   scrollContent: { padding: Spacing.lg, paddingTop: Spacing.md, flexGrow: 1 },
   backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
-  title: { fontFamily: Fonts.display, fontSize: 24, color: Colors.cream, marginTop: Spacing.md },
-  subtitle: { fontSize: FontSize.md - 1, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
-  inputBox: { backgroundColor: Colors.midGrey, borderRadius: 14, marginTop: Spacing.xl, overflow: 'hidden' },
-  input: { padding: Spacing.md, fontSize: FontSize.md, color: Colors.white, minHeight: 120, fontFamily: 'monospace', lineHeight: 24 },
-  wordCount: { fontSize: FontSize.xs, color: Colors.mutedWhite, textAlign: 'right', paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm },
+  title: { fontWeight: '700', fontSize: 28, lineHeight: 34, color: Colors.white, marginTop: Spacing.md },
+  subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
+  inputBox: { backgroundColor: Colors.midGrey, borderRadius: 12, marginTop: Spacing.xl, overflow: 'hidden' },
+  input: { padding: Spacing.md, fontSize: 17, color: Colors.white, minHeight: 120, fontFamily: 'monospace', lineHeight: 24 },
+  wordCount: { fontSize: 13, color: Colors.mutedWhite, textAlign: 'right', paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm },
 })

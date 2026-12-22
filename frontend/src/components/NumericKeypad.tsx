@@ -1,12 +1,9 @@
-import { View, Text, StyleSheet, Platform, Dimensions } from 'react-native'
+import { View, Text, StyleSheet, Platform, useWindowDimensions } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
-import { DesignTokens } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, FontScaleCap, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontScaleCap, Type } from '@/constants/theme'
 import { applyKeypadKey, type KeypadKey } from '@/lib/keypadInput'
-
-const SCREEN_WIDTH = Dimensions.get('window').width
 
 interface NumericKeypadProps {
   value: string
@@ -44,6 +41,10 @@ export function NumericKeypad({
   allowDecimal = false,
 }: NumericKeypadProps) {
   const keys = [...digitRows, [allowDecimal ? '.' : 'clear', '0', 'backspace']]
+  // Short screens (< 700dp tall, e.g. a 360×640 phone with the nav bar) get
+  // 52dp keys so the amount, keypad and button all fit without scrolling.
+  const { height: windowHeight } = useWindowDimensions()
+  const keyHeight = windowHeight < 700 ? 52 : windowHeight < 780 ? 56 : 60
   const handlePress = (key: string) => {
     if (disabled) return
 
@@ -81,7 +82,7 @@ export function NumericKeypad({
               return (
                 <PressableScale
                   key={key}
-                  style={[styles.key, styles.specialKey]}
+                  style={[styles.key, { height: keyHeight }, styles.specialKey]}
                   onPress={() => handlePress(key)}
                   disabled={disabled}
                   accessibilityRole="button"
@@ -98,7 +99,7 @@ export function NumericKeypad({
               return (
                 <PressableScale
                   key={key}
-                  style={styles.key}
+                  style={[styles.key, { height: keyHeight }]}
                   onPress={() => handlePress(key)}
                   disabled={disabled}
                   accessibilityRole="button"
@@ -113,21 +114,21 @@ export function NumericKeypad({
               return (
                 <PressableScale
                   key={key}
-                  style={styles.key}
+                  style={[styles.key, { height: keyHeight }]}
                   onPress={() => handlePress(key)}
                   disabled={disabled}
                   accessibilityRole="button"
                   accessibilityLabel="Delete last digit"
                   accessibilityState={{ disabled }}
                 >
-                  <Ionicons name="backspace-outline" size={24} color={Colors.white} />
+                  <Ionicons name="backspace-outline" size={26} color={Colors.white} />
                 </PressableScale>
               )
             }
             return (
               <PressableScale
                 key={key}
-                style={styles.key}
+                style={[styles.key, { height: keyHeight }]}
                 onPress={() => handlePress(key)}
                 disabled={disabled}
                 accessibilityRole="button"
@@ -164,15 +165,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // iOS keypad digits: system font, large and regular weight.
   keyText: {
-    fontFamily: Fonts.displayMd,
-    fontSize: 26,
+    fontSize: 28,
+    fontWeight: '400',
     color: Colors.white,
+    fontVariant: ['tabular-nums'],
   },
   specialKey: {},
   specialKeyText: {
-    fontSize: FontSize.sm,
-    color: Colors.mutedWhite,
-    fontWeight: FontWeight.medium,
+    ...Type.subhead,
+    fontWeight: '500',
+    color: Colors.labelSecondary,
   },
 })

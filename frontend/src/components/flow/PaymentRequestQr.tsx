@@ -72,8 +72,8 @@ export function PaymentRequestQr({ address, amountXlm, onPaid }: PaymentRequestQ
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: 14 },
   qrCard: { padding: Spacing.md, backgroundColor: Colors.white, borderRadius: 20 },
-  amount: { fontFamily: Fonts.display, fontSize: 32, color: Colors.white, fontVariant: ['tabular-nums'] },
-  asset: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
+  amount: { fontWeight: '700', fontSize: 32, color: Colors.white, fontVariant: ['tabular-nums'] },
+  asset: { fontWeight: '500', fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   status: { fontSize: FontSize.sm, color: Colors.mutedWhite },
   hint: { fontSize: FontSize.xs, color: Colors.mutedWhite },

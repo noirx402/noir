@@ -24,7 +24,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   content: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl, gap: 12 },
   mark: { width: 72, height: 76, opacity: 0.9, marginBottom: Spacing.sm },
-  title: { fontFamily: Fonts.display, fontSize: 26, color: Colors.cream },
+  title: { fontWeight: '700', fontSize: 26, color: Colors.white },
   description: { fontSize: FontSize.md - 1, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 22 },
   button: { marginTop: Spacing.md, paddingHorizontal: Spacing.xl },
 })

@@ -1,12 +1,16 @@
 import { useState } from 'react'
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'
+import { View, Text, StyleSheet, useWindowDimensions } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as ImagePicker from 'expo-image-picker'
 import { scanFromURLAsync } from 'expo-camera'
 import { parseQrPh } from '@/lib/qrph'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
+import { Button } from '@/components/Button'
+import { TextAction } from '@/components/ui/List'
+import { PressableScale } from '@/components/brand/PressableScale'
 
 export default function ScanQrRoute() {
   const router = useRouter()
@@ -14,6 +18,10 @@ export default function ScanQrRoute() {
   const { mode } = useLocalSearchParams<{ mode?: string }>()
   const [scanned, setScanned] = useState(false)
   const [photoError, setPhotoError] = useState<string | null>(null)
+  const insets = useSafeAreaInsets()
+  const { width } = useWindowDimensions()
+  // Square viewfinder that leaves 48dp either side on a 360dp phone.
+  const frame = Math.min(260, width - 96)
 
   /**
    * One place for every scanned text. A QR Ph code is a peso payment: open
@@ -55,23 +63,19 @@ export default function ScanQrRoute() {
   if (!permission) return null
   if (!permission.granted) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.permissionScreen, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, Spacing.md) }]}>
         <View style={styles.permissionContent}>
-          <Ionicons name="camera-outline" size={64} color={Colors.mutedWhite} />
-          <Text style={styles.permissionTitle}>Camera Access Needed</Text>
+          <Ionicons name="camera-outline" size={52} color={Colors.gold} />
+          <Text style={styles.permissionTitle} accessibilityRole="header">Allow camera access</Text>
           <Text style={styles.permissionDesc}>
-            Noir needs camera access to scan QR codes and NFC tags for recipient addresses.
+            Noir uses the camera only to scan QR codes: a Stellar address, a payment request or a QR Ph code.
           </Text>
-          <TouchableOpacity style={styles.button} onPress={requestPermission}>
-            <Text style={styles.buttonLabel}>Grant Permission</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.cancelBtn} onPress={fromPhotos} accessibilityRole="button">
-            <Text style={styles.photosLabel}>Choose from Photos</Text>
-          </TouchableOpacity>
           {photoError ? <Text style={styles.photoError}>{photoError}</Text> : null}
-          <TouchableOpacity style={styles.cancelBtn} onPress={() => router.back()}>
-            <Text style={styles.cancelLabel}>Cancel</Text>
-          </TouchableOpacity>
+        </View>
+        <View style={styles.permissionFooter}>
+          <Button label="Allow camera" icon="camera-outline" onPress={requestPermission} fullWidth />
+          <TextAction label="Choose from photos" icon="images-outline" onPress={fromPhotos} />
+          <TextAction label="Cancel" color={Colors.mutedWhite} onPress={() => router.back()} />
         </View>
       </View>
     )
@@ -87,25 +91,20 @@ export default function ScanQrRoute() {
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={handleBarcodeScanned}
       />
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { paddingTop: insets.top + Spacing.sm, paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.md }]}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            accessibilityLabel="Close"
-          >
-            <Ionicons name="close" size={28} color={Colors.white} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Scan QR code</Text>
-          <View style={{ width: 28 }} />
+          <PressableScale style={styles.close} onPress={() => router.back()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
+            <Ionicons name="close" size={26} color={Colors.white} />
+          </PressableScale>
+          <Text style={styles.headerTitle} accessibilityRole="header">Scan QR code</Text>
+          <View style={styles.close} />
         </View>
         <View style={styles.scanArea}>
-          <View style={styles.scanFrame} />
+          <View style={[styles.scanFrame, { width: frame, height: frame }]} />
           <Text style={styles.hint}>Point the camera at a QR Ph code, a Stellar address or a payment request</Text>
         </View>
         <View style={styles.bottom}>
-          <TouchableOpacity style={styles.photosBtn} onPress={fromPhotos} accessibilityRole="button" accessibilityLabel="Choose a QR code from Photos">
-            <Ionicons name="images-outline" size={20} color={Colors.white} />
-            <Text style={styles.photosText}>Choose from Photos</Text>
-          </TouchableOpacity>
+          <Button label="Choose from photos" icon="images-outline" variant="secondary" onPress={fromPhotos} accessibilityLabel="Choose a QR code from Photos" />
           {photoError ? <Text style={styles.photoError}>{photoError}</Text> : null}
         </View>
       </View>
@@ -114,23 +113,19 @@ export default function ScanQrRoute() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.black },
-  permissionContent: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl, gap: Spacing.md },
-  permissionTitle: { fontSize: FontSize.xl, fontWeight: FontWeight.bold, color: Colors.white },
-  permissionDesc: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 20 },
-  button: { backgroundColor: Colors.gold, paddingHorizontal: Spacing.xl, paddingVertical: Spacing.md, borderRadius: BorderRadius.md, marginTop: Spacing.md },
-  buttonLabel: { fontSize: FontSize.md, fontWeight: FontWeight.bold, color: Colors.black },
-  cancelBtn: { paddingVertical: Spacing.md },
-  cancelLabel: { fontSize: FontSize.md, color: Colors.mutedWhite },
-  overlay: { flex: 1, justifyContent: 'space-between', paddingTop: Spacing.xxl * 2 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.md },
-  headerTitle: { fontFamily: Fonts.display, fontSize: 17, color: Colors.cream },
+  container: { flex: 1, backgroundColor: Colors.surfaceBg },
+  permissionScreen: { flex: 1, backgroundColor: Colors.surfaceBg },
+  permissionContent: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter + 8, gap: Spacing.sm },
+  permissionTitle: { ...Type.title2, color: Colors.white, textAlign: 'center', marginTop: Spacing.sm },
+  permissionDesc: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', maxWidth: 320 },
+  permissionFooter: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, gap: 4 },
+  overlay: { flex: 1, justifyContent: 'space-between' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.sm },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { ...Type.headline, color: Colors.white },
   scanArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  scanFrame: { width: 250, height: 250, borderWidth: 2, borderColor: Colors.gold, borderRadius: BorderRadius.lg },
-  bottom: { alignItems: 'center', gap: Spacing.sm, paddingBottom: Spacing.xxl },
-  photosBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 999, backgroundColor: Colors.midGrey },
-  photosText: { fontSize: FontSize.sm, color: Colors.white },
-  photosLabel: { fontSize: FontSize.md, color: Colors.gold },
-  photoError: { fontSize: FontSize.sm, color: Colors.warning, textAlign: 'center' },
-  hint: { fontSize: FontSize.sm, color: Colors.mutedWhite, marginTop: Spacing.lg, textAlign: 'center', paddingHorizontal: Spacing.xl },
+  scanFrame: { borderWidth: 3, borderColor: Colors.gold, borderRadius: 24 },
+  bottom: { alignItems: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter },
+  photoError: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
+  hint: { ...Type.subhead, color: Colors.white, marginTop: Spacing.lg, textAlign: 'center', paddingHorizontal: Spacing.xl, textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4 },
 })

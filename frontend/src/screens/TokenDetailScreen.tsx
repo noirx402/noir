@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { View, Text, StyleSheet, ScrollView, Linking } from 'react-native'
+import { TokenIcon } from '@/components/TokenIcon'
+import { View, Text, StyleSheet, ScrollView, Linking, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection } from '@/components/ui/List'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { ErrorState } from '@/components/ui/ErrorState'
-import { KeyValueRow, TextAction, SectionLabel } from '@/components/ui/List'
+import { TextAction } from '@/components/ui/List'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
@@ -15,11 +17,13 @@ import { parseAssetId, knownAsset, canRemoveTrustline, issuerLabel, type AssetRe
 import { stellarService } from '@/services/stellar-service'
 import { removeToken, TRUSTLINE_RESERVE_XLM } from '@/lib/tokens'
 import { humanizeStellarError } from '@/lib/stellarErrors'
+import { fitAmountSize, shortAddr } from '@/screens/SendScreen'
 
 export function TokenDetailScreen() {
   const router = useRouter()
   const { id } = useLocalSearchParams<{ id: string }>()
   const { balance, network } = useAppStore()
+  const { width, fontScale } = useWindowDimensions()
   const [domain, setDomain] = useState<string | null | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -43,6 +47,8 @@ export function TokenDetailScreen() {
   }
 
   const removable = canRemoveTrustline(token)
+  const balanceText = Number(token.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 7 })
+  const amountSize = fitAmountSize(balanceText, 52, width - 2 * Layout.gutter - token.code.length * 13 - 6, fontScale)
   const remove = async () => {
     const ok = await popup.sign({
       title: `Remove ${token.code}?`,
@@ -68,11 +74,12 @@ export function TokenDetailScreen() {
       <ScreenHeader title={known?.name ?? token.code} onBackPress={() => router.back()} />
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.hero}>
+          <TokenIcon asset={{ code: token.code, issuer: token.issuer }} size={56} />
           <View style={styles.amountRow}>
-            <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>
-              {Number(token.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 7 })}
+            <Text style={[styles.amount, { fontSize: amountSize }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
+              {balanceText}
             </Text>
-            <Text style={styles.code}>{token.code}</Text>
+            <Text style={styles.code} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>{token.code}</Text>
           </View>
           {token.authorized === false && <Text style={styles.warn}>The issuer hasn’t approved this wallet yet, so it can’t receive {token.code}.</Text>}
         </View>
@@ -82,10 +89,11 @@ export function TokenDetailScreen() {
           <Button label="Receive" icon="arrow-down" variant="secondary" onPress={() => router.push({ pathname: '/receive', params: { asset: `${token.code}:${token.issuer}` } })} style={{ flex: 1 }} />
         </View>
 
-        <SectionLabel title="About" />
-        <KeyValueRow label="Issuer" value={domain === undefined ? 'Checking…' : issuerLabel(token.issuer, domain)} />
-        <KeyValueRow label="Issuer address" value={`${token.issuer.slice(0, 6)}…${token.issuer.slice(-6)}`} mono />
-        <KeyValueRow label="Reserve" value={`${TRUSTLINE_RESERVE_XLM} XLM while held`} last />
+        <GroupedSection header="About">
+          <GroupedRow label="Issuer" value={domain === undefined ? 'Checking…' : issuerLabel(token.issuer, domain)} />
+          <GroupedRow label="Issuer address" value={shortAddr(token.issuer)} copy={token.issuer} mono />
+          <GroupedRow label="Reserve" value={`${TRUSTLINE_RESERVE_XLM} XLM while held`} />
+        </GroupedSection>
         {network === 'testnet' && known?.faucet && (
           <TextAction label={`Get testnet ${token.code}`} icon="water-outline" onPress={() => Linking.openURL(known.faucet!)} />
         )}
@@ -93,11 +101,12 @@ export function TokenDetailScreen() {
         {error ? <ErrorMessage message={error} variant="inline" /> : null}
         <View style={styles.remove}>
           <TextAction
-            label={removable ? 'Remove token' : `Send or swap all your ${token.code} to remove it`}
+            label="Remove token"
             color={removable ? Colors.danger : Colors.mutedWhite}
             disabled={!removable || busy}
             onPress={remove}
           />
+          {!removable && <Text style={styles.removeHint}>Send or swap all your {token.code} to remove it.</Text>}
         </View>
       </ScrollView>
       <ProcessingOverlay visible={busy} title="Removing token" subtitle="Closing the trustline on Stellar" />
@@ -107,12 +116,13 @@ export function TokenDetailScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  body: { paddingHorizontal: 20, paddingBottom: Spacing.xl },
+  body: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xl },
   hero: { alignItems: 'center', gap: 6, paddingVertical: Spacing.lg },
-  amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  amount: { fontFamily: Fonts.display, fontSize: 40, color: Colors.white, fontVariant: ['tabular-nums'] },
-  code: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
-  warn: { fontSize: FontSize.sm, color: Colors.warning, textAlign: 'center' },
-  actions: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.md },
-  remove: { marginTop: Spacing.xl },
+  amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6, maxWidth: '100%' },
+  amount: { flexShrink: 1, fontWeight: '300', letterSpacing: -0.5, color: Colors.white, fontVariant: ['tabular-nums'] },
+  code: { ...Type.title2, fontWeight: '400', flexShrink: 0, color: Colors.labelSecondary },
+  warn: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
+  actions: { flexDirection: 'row', gap: Spacing.sm },
+  remove: { marginTop: Spacing.lg, alignItems: 'center' },
+  removeHint: { ...Type.footnote, color: Colors.labelSecondary, textAlign: 'center' },
 })

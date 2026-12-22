@@ -1,17 +1,21 @@
 import { colorWithOpacity } from '@/constants/designTokens'
+import { TokenIcon, type TokenIconAsset } from '@/components/TokenIcon'
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import {
   View,
   Text,
   StyleSheet,
   TextInput,
+  ScrollView,
+  useWindowDimensions,
 } from 'react-native'
 import * as Haptics from 'expo-haptics'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter, useGlobalSearchParams } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight, FontScaleCap, Fonts, Gradient } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, FontScaleCap, Fonts, Gradient, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection } from '@/components/ui/List'
 import { Button } from '@/components/Button'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { ErrorMessage } from '@/components/ErrorMessage'
@@ -43,8 +47,8 @@ import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { openReceipt } from '@/lib/receipt'
 import { formatAmount } from '@/lib/txFormat'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { SectionLabel, ListRow, KeyValueRow } from '@/components/ui/List'
-import { TapGlyph, StellarMark } from '@/components/brand/BrandGlyph'
+import { ListRow } from '@/components/ui/List'
+import { TapGlyph } from '@/components/brand/BrandGlyph'
 import { ErrorState } from '@/components/ui/ErrorState'
 
 export function SendScreen() {
@@ -260,11 +264,11 @@ export function SendScreen() {
           primary={{ label: 'Edit payment', onPress: () => { setSendFailed(null); setError(null); setStep('review') } }}
           secondary={{ label: 'Done', onPress: () => router.back() }}
         >
-          <View style={styles.failRows}>
-            <KeyValueRow label="Amount" value={`${toStellarAmount(amountNum)} XLM`} />
-            <KeyValueRow label="To" value={`${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-6)}`} mono />
-            <KeyValueRow label="Sent" value="Nothing — XLM still in your wallet" valueStyle={{ color: Colors.success }} last />
-          </View>
+          <GroupedSection style={styles.failRows}>
+            <GroupedRow label="Amount" value={`${toStellarAmount(amountNum)} ${code}`} />
+            <GroupedRow label="To" value={shortAddr(trimmedRecipient)} copy={trimmedRecipient} mono />
+            <GroupedRow label="Sent" value={`Nothing — your ${code} is still in your wallet`} valueStyle={{ color: Colors.success }} />
+          </GroupedSection>
         </ErrorState>
       </SafeAreaView>
     )
@@ -275,22 +279,26 @@ export function SendScreen() {
       <SafeAreaView style={styles.container}>
         <ScreenHeader title="Send" onBackPress={() => router.back()} />
         <View style={styles.amountArea}>
-          <AssetChip code={code} onPress={(balance.tokens?.length ?? 0) > 0 ? () => setPickAsset((v) => !v) : undefined} />
+          <AssetChip code={code} asset={token ? { code: token.code, issuer: token.issuer } : 'native'} onPress={(balance.tokens?.length ?? 0) > 0 ? () => setPickAsset((v) => !v) : undefined} />
           {pickAsset && (
-            <View style={styles.assetList}>
-              {[{ id: 'native', label: 'XLM', sub: `${fmt(xlmSpendable)} available` },
-                ...(balance.tokens ?? []).map((t) => ({ id: `${t.code}:${t.issuer}`, label: t.code, sub: `${fmt(Number(t.balance))} · ${knownAsset(network, t)?.domain ?? `${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}`}` }))]
-                .map((o) => (
-                  <PressableScale key={o.id} style={[styles.assetOption, o.id === assetSel && styles.assetOptionOn]} onPress={() => { setAssetSel(o.id); setPickAsset(false); setAmount(''); setError(null) }} accessibilityRole="button" accessibilityLabel={`Send ${o.label}`}>
-                    <Text style={styles.assetText}>{o.label}</Text>
-                    <Text style={styles.assetSub}>{o.sub}</Text>
+            <ScrollView style={styles.assetList} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+              {[{ id: 'native', label: 'XLM', asset: 'native' as TokenIconAsset, sub: `${fmt(xlmSpendable)} available` },
+                ...(balance.tokens ?? []).map((t) => ({ id: `${t.code}:${t.issuer}`, label: t.code, asset: { code: t.code, issuer: t.issuer } as TokenIconAsset, sub: `${fmt(Number(t.balance))} · ${knownAsset(network, t)?.domain ?? `${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}`}` }))]
+                .map((o, i) => (
+                  <PressableScale key={o.id} style={[styles.assetOption, i > 0 && styles.assetOptionSep]} onPress={() => { setAssetSel(o.id); setPickAsset(false); setAmount(''); setError(null) }} accessibilityRole="button" accessibilityState={{ selected: o.id === assetSel }} accessibilityLabel={`Send ${o.label}`}>
+                    <TokenIcon asset={o.asset} size={32} />
+                    <View style={styles.assetOptionBody}>
+                      <Text style={styles.assetOptionText} numberOfLines={1}>{o.label}</Text>
+                      <Text style={styles.assetSub} numberOfLines={1}>{o.sub}</Text>
+                    </View>
+                    {o.id === assetSel ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : null}
                   </PressableScale>
                 ))}
-            </View>
+            </ScrollView>
           )}
           <AmountText value={amount} asset={code} />
           <View style={styles.availRow}>
-            <Text style={styles.avail}>Available {fmt(spendable)} {code}</Text>
+            <Text style={styles.avail} numberOfLines={1} adjustsFontSizeToFit>Available {fmt(spendable)} {code}</Text>
             <PressableScale style={styles.maxPill} onPress={() => handleChangeValue(toStellarAmount(spendable))} disabled={spendable <= 0} accessibilityRole="button" accessibilityLabel="Send the maximum">
               <Text style={styles.maxText}>Max</Text>
             </PressableScale>
@@ -308,7 +316,7 @@ export function SendScreen() {
 
   if (step === 'recipient') {
     return (
-      <KeyboardAwareScreen scroll contentContainerStyle={styles.scrollContent}>
+      <KeyboardAwareScreen scroll contentContainerStyle={styles.scrollContent} style={styles.container}>
         <ScreenHeader title="Send to" onBackPress={() => setStep('amount')} />
         <View style={styles.pad}>
           <Text style={styles.sending}>Sending <Text style={styles.sendingAmt}>{formatAmount(Math.round(amountNum * 100))} {code}</Text></Text>
@@ -344,7 +352,7 @@ export function SendScreen() {
               onChangeText={(text) => { setError(null); setRecipientLabel(null); setRecipient(text) }}
               onBlur={() => setRecipientTouched(true)}
               placeholder="Stellar address"
-              placeholderTextColor={Colors.mutedWhite}
+              placeholderTextColor={Colors.labelTertiary}
               autoCapitalize="none"
               autoCorrect={false}
               accessibilityLabel="Recipient Stellar address"
@@ -358,20 +366,23 @@ export function SendScreen() {
 
           {linked.length > 0 && (
             <>
-              <SectionLabel title="Your cards" />
-              {linked.map((d, i) => (
-                <ListRow
-                  key={d.id}
-                  iconNode={<TapGlyph size={22} color={Colors.gold} />}
-                  title={d.label}
-                  subtitle={`${d.agentPublicKey?.slice(0, 8)}…${d.agentPublicKey?.slice(-6)}`}
-                  subtitleMono
-                  chevron
-                  last={i === linked.length - 1}
-                  onPress={() => d.agentPublicKey && handleSelectRecipient(d.agentPublicKey)}
-                  accessibilityLabel={`Send to ${d.label}`}
-                />
-              ))}
+              <Text style={styles.groupHeader} accessibilityRole="header">Your cards</Text>
+              <View style={styles.cardGroup}>
+                {linked.map((d, i) => (
+                  <ListRow
+                    key={d.id}
+                    iconNode={<TapGlyph size={22} color={Colors.gold} />}
+                    title={d.label}
+                    subtitle={`${d.agentPublicKey?.slice(0, 8)}…${d.agentPublicKey?.slice(-6)}`}
+                    subtitleMono
+                    chevron
+                    last={i === linked.length - 1}
+                    onPress={() => d.agentPublicKey && handleSelectRecipient(d.agentPublicKey)}
+                    accessibilityLabel={`Send to ${d.label}`}
+                    style={styles.cardRow}
+                  />
+                ))}
+              </View>
             </>
           )}
           </>
@@ -405,28 +416,35 @@ export function SendScreen() {
   }
 
   return (
-    <KeyboardAwareScreen scroll contentContainerStyle={styles.scrollContent}>
+    <KeyboardAwareScreen scroll contentContainerStyle={styles.scrollContent} style={styles.container}>
       <ScreenHeader title="Review" onBackPress={() => setStep('recipient')} />
       <View style={styles.pad}>
         <View style={styles.reviewHero}>
           <Text style={styles.reviewLabel}>You’re sending</Text>
-          <AmountText value={toStellarAmount(amountNum)} size={44} asset={code} />
+          <AmountText value={toStellarAmount(amountNum)} size={52} asset={code} />
         </View>
-        {recipientLabel ? <KeyValueRow label="To" value={recipientLabel} /> : null}
-        <KeyValueRow label={recipientLabel ? 'Address' : 'To'} value={`${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-6)}`} mono />
-        <KeyValueRow label="Network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} />
-        <KeyValueRow label="Total" value={totalText} valueStyle={styles.total} last />
-        <View style={[styles.noteField, !memoValid && styles.fieldError]}>
-          <TextInput
-            style={styles.noteInput}
-            value={note}
-            onChangeText={setNote}
-            placeholder="Add a note (public on-chain)"
-            placeholderTextColor={Colors.mutedWhite}
-            accessibilityLabel="Transaction note, sent as a public Stellar memo"
-          />
-          <Text style={[styles.noteCount, !memoValid && styles.noteCountError]}>{memoByteLength(note)}/{MEMO_TEXT_MAX_BYTES}</Text>
-        </View>
+        <GroupedSection style={styles.firstGroup}>
+          {recipientLabel ? <GroupedRow label="To" value={recipientLabel} /> : null}
+          <GroupedRow label={recipientLabel ? 'Address' : 'To'} value={shortAddr(trimmedRecipient)} copy={trimmedRecipient} mono />
+          {token ? <GroupedRow label="Token issuer" value={shortAddr(token.issuer)} copy={token.issuer} mono /> : null}
+          <GroupedRow label="Network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} />
+        </GroupedSection>
+        <GroupedSection style={styles.totalGroup}>
+          <GroupedRow label="Total" value={totalText} emphasis />
+        </GroupedSection>
+        <GroupedSection header="Note" footer="Optional. Sent as a Stellar memo, which anyone can read.">
+          <View style={[styles.noteField, !memoValid && styles.fieldError]}>
+            <TextInput
+              style={styles.noteInput}
+              value={note}
+              onChangeText={setNote}
+              placeholder="Add a note"
+              placeholderTextColor={Colors.labelTertiary}
+              accessibilityLabel="Transaction note, sent as a public Stellar memo"
+            />
+            <Text style={[styles.noteCount, !memoValid && styles.noteCountError]}>{memoByteLength(note)}/{MEMO_TEXT_MAX_BYTES}</Text>
+          </View>
+        </GroupedSection>
         {error ? <ErrorMessage message={error} variant="card" onRetry={() => setError(null)} /> : null}
       </View>
       <View style={styles.flexSpacer} />
@@ -437,7 +455,7 @@ export function SendScreen() {
       <SignSheet
         visible={showConfirm}
         title={`Send ${toStellarAmount(amountNum)} ${code}?`}
-        message="Stellar payments are final."
+        warning="Stellar payments are final. Check the address — a payment can’t be reversed."
         details={[
           ...(recipientLabel ? [{ label: 'To', value: recipientLabel }] : []),
           { label: recipientLabel ? 'Address' : 'To', value: `${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-6)}`, mono: true },
@@ -466,12 +484,12 @@ export function SendScreen() {
 }
 
 /** Asset chip shown above amounts; tappable to switch asset when onPress is set. */
-export function AssetChip({ code = 'XLM', onPress }: { code?: string; onPress?: () => void }) {
+export function AssetChip({ code = 'XLM', asset, onPress }: { code?: string; asset?: TokenIconAsset; onPress?: () => void }) {
   const inner = (
     <>
-      <View style={styles.assetIcon}>{code === 'XLM' ? <StellarMark size={14} color={Colors.gold} /> : <Text style={styles.assetIconText}>{code.slice(0, 1)}</Text>}</View>
+      <TokenIcon asset={asset ?? (code === 'XLM' ? 'native' : { code })} size={24} />
       <Text style={styles.assetText}>{code}</Text>
-      {onPress ? <Ionicons name="chevron-down" size={14} color={Colors.mutedWhite} /> : null}
+      {onPress ? <Ionicons name="chevron-down" size={14} color={Colors.labelSecondary} /> : null}
     </>
   )
   return onPress
@@ -479,61 +497,100 @@ export function AssetChip({ code = 'XLM', onPress }: { code?: string; onPress?: 
     : <View style={styles.assetChip}>{inner}</View>
 }
 
-/** Big centred amount + muted asset code (DESIGN.md → Money screens). */
-export function AmountText({ value, size = 52, asset = 'XLM' }: { value: string; size?: number; asset?: string }) {
+/**
+ * Font size for a big amount so it fits one line: steps down with the number
+ * of characters, from `size` to a 28dp floor. Estimates a tabular digit at
+ * ~0.58em (system font, light) against the room left beside the asset code, so a 7-decimal
+ * amount on a 360dp phone at 1.3× text shrinks instead of being clipped.
+ * `adjustsFontSizeToFit` stays on as the safety net.
+ */
+export function fitAmountSize(text: string, size: number, room: number, fontScale = 1): number {
+  const chars = Math.max(1, text.length)
+  const scale = Math.min(fontScale, FontScaleCap.display)
+  const fit = Math.floor(room / (chars * 0.58 * scale))
+  return Math.max(28, Math.min(size, fit))
+}
+
+/** Apple Cash-style amount: very large, light, tabular, auto-shrinking; unit beside it in secondary label. */
+export function AmountText({ value, size = 64, asset = 'XLM' }: { value: string; size?: number; asset?: string }) {
+  const { width, fontScale } = useWindowDimensions()
+  const shown = value || '0'
+  // 16dp margins each side, the unit (~13dp a letter at 22pt) and the 6dp gap.
+  const room = width - 2 * Layout.gutter - asset.length * 13 * Math.min(fontScale, FontScaleCap.display) - 6
+  const fontSize = fitAmountSize(shown, size, room, fontScale)
   return (
-    <View style={styles.amountRow}>
-      <Text style={[styles.amountBig, { fontSize: size }, !value && styles.amountEmpty]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={FontScaleCap.display}>
-        {value || '0'}
+    <View style={styles.amountRow} accessible accessibilityLabel={`${shown} ${asset}`}>
+      <Text
+        style={[styles.amountBig, { fontSize, lineHeight: Math.round(fontSize * 1.15) }, !value && styles.amountEmpty]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.5}
+        maxFontSizeMultiplier={FontScaleCap.display}
+      >
+        {shown}
       </Text>
-      <Text style={styles.amountAsset}>{asset}</Text>
+      <Text style={styles.amountAsset} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>{asset}</Text>
     </View>
   )
 }
 
+/** G…-address shortened in the middle for display (the full value is copied). */
+export function shortAddr(a: string, head = 6, tail = 6) {
+  return a.length > head + tail + 1 ? `${a.slice(0, head)}…${a.slice(-tail)}` : a
+}
+
 const styles = StyleSheet.create({
-  assetList: { alignSelf: 'stretch', marginHorizontal: 20, gap: 6 },
-  assetOption: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.md, paddingVertical: 10, borderRadius: 12, backgroundColor: Colors.midGrey },
-  assetOptionOn: { borderWidth: 1, borderColor: Colors.gold },
-  assetSub: { fontSize: FontSize.xs, color: Colors.mutedWhite },
-  assetIconText: { fontSize: 10, color: Colors.gold, fontWeight: '700' },
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scrollContent: { flexGrow: 1, paddingBottom: Spacing.sm },
-  pad: { paddingHorizontal: 20 },
+  pad: { paddingHorizontal: Layout.gutter },
   flexSpacer: { flex: 1 },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 
-  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 20 },
-  amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 8, maxWidth: '100%' },
-  amountBig: { fontFamily: Fonts.display, color: Colors.white, letterSpacing: -0.5, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  amountEmpty: { color: Colors.mutedWhite },
-  amountAsset: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
-  availRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  avail: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  maxPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: Colors.midGrey },
-  maxText: { fontSize: FontSize.sm - 1, color: Colors.gold, fontWeight: FontWeight.medium },
-  reserve: { fontSize: FontSize.xs, color: Colors.mutedWhite },
-  warn: { fontSize: FontSize.sm, color: Colors.warning },
-  assetChip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingLeft: 6, paddingRight: 12, borderRadius: 999, backgroundColor: Colors.midGrey },
-  assetIcon: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#1d1a12', alignItems: 'center', justifyContent: 'center' },
-  assetText: { fontSize: FontSize.sm, color: Colors.white, fontWeight: FontWeight.medium },
+  // Amount entry (Apple Cash): chip, big number, one caption line, keypad, button.
+  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Layout.gutter, minHeight: 0 },
+  amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6, maxWidth: '100%' },
+  amountBig: { fontWeight: '300', color: Colors.white, letterSpacing: -1, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  amountEmpty: { color: Colors.labelTertiary },
+  amountAsset: { ...Type.title2, fontWeight: '400', flexShrink: 0, color: Colors.labelSecondary },
+  availRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, maxWidth: '100%' },
+  avail: { ...Type.subhead, flexShrink: 1, color: Colors.labelSecondary, fontVariant: ['tabular-nums'] },
+  maxPill: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, backgroundColor: Colors.groupedBg },
+  maxText: { ...Type.subhead, fontWeight: '600', color: Colors.gold },
+  reserve: { ...Type.footnote, color: Colors.labelTertiary, textAlign: 'center' },
+  warn: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
 
-  segment: { marginTop: Spacing.xs },
-  nfcStage: { alignItems: 'center', gap: Spacing.md, paddingTop: Spacing.xxl, paddingHorizontal: Spacing.lg },
-  nfcPrompt: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 20 },
-  sending: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', paddingVertical: Spacing.sm },
-  sendingAmt: { color: Colors.white },
-  field: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 14, borderRadius: 14, backgroundColor: Colors.midGrey, marginTop: Spacing.sm },
+  assetChip: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 6, paddingRight: 12, borderRadius: 18, backgroundColor: Colors.groupedBg },
+  assetText: { ...Type.subhead, fontWeight: '600', color: Colors.white },
+  // Picker: an inset-grouped list, capped so the keypad never leaves the screen.
+  assetList: { alignSelf: 'stretch', flexGrow: 0, maxHeight: 176, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
+  assetOption: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: Layout.rowHeightCompact, paddingHorizontal: Layout.gutter, paddingVertical: 8 },
+  assetOptionSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.separator, marginLeft: Layout.gutter, paddingLeft: 0 },
+  assetOptionBody: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
+  assetOptionText: { ...Type.body, color: Colors.white },
+  assetSub: { ...Type.footnote, flexShrink: 1, color: Colors.labelSecondary, textAlign: 'right' },
+
+  // Recipient
+  segment: { marginTop: Spacing.sm },
+  nfcStage: { alignItems: 'center', gap: Spacing.md, paddingTop: 40, paddingHorizontal: Spacing.lg },
+  nfcPrompt: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center' },
+  sending: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', paddingVertical: Spacing.sm },
+  sendingAmt: { color: Colors.white, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  field: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: Layout.rowHeightCompact + 4, paddingHorizontal: Layout.gutter, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg, marginTop: Spacing.md },
   fieldError: { borderWidth: 1, borderColor: Colors.danger },
-  fieldLabel: { fontSize: FontSize.md - 1, color: Colors.mutedWhite },
-  addressInput: { flex: 1, fontSize: FontSize.md - 1, color: Colors.white, fontFamily: Fonts.mono, paddingVertical: Spacing.sm },
+  fieldLabel: { ...Type.body, color: Colors.labelSecondary },
+  addressInput: { flex: 1, fontSize: 15, color: Colors.white, fontFamily: Fonts.mono, paddingVertical: 10 },
+  groupHeader: { ...Type.footnote, color: Colors.labelSecondary, paddingHorizontal: Layout.gutter, paddingTop: 24, paddingBottom: 6 },
+  cardGroup: { borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg, overflow: 'hidden' },
+  cardRow: { paddingHorizontal: Layout.gutter, minHeight: 56 },
 
-  reviewHero: { alignItems: 'center', gap: 6, paddingTop: Spacing.lg, paddingBottom: Spacing.xl },
-  reviewLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  total: { fontFamily: Fonts.display, fontSize: FontSize.md, color: Colors.cream },
-  noteField: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingHorizontal: 14, borderRadius: 12, backgroundColor: Colors.midGrey, marginTop: Spacing.md },
-  noteInput: { flex: 1, fontSize: FontSize.md - 1, color: Colors.white, paddingVertical: Spacing.sm },
-  noteCount: { fontSize: FontSize.xs, color: Colors.mutedWhite },
+  // Review
+  reviewHero: { alignItems: 'center', gap: 4, paddingTop: Spacing.md, paddingBottom: Spacing.sm },
+  reviewLabel: { ...Type.subhead, color: Colors.labelSecondary },
+  firstGroup: { marginTop: Spacing.md },
+  totalGroup: { marginTop: Spacing.sm },
+  noteField: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: Layout.rowHeightCompact, paddingHorizontal: Layout.gutter },
+  noteInput: { ...Type.body, flex: 1, color: Colors.white, paddingVertical: 10 },
+  noteCount: { ...Type.footnote, color: Colors.labelTertiary, fontVariant: ['tabular-nums'] },
   noteCountError: { color: Colors.danger },
-  failRows: { alignSelf: 'stretch', marginTop: Spacing.sm },
+  failRows: { alignSelf: 'stretch', marginTop: Spacing.md },
 })

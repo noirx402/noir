@@ -560,7 +560,7 @@ const styles = StyleSheet.create({
   progressFill: { height: 3, backgroundColor: Colors.gold },
   netStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: Spacing.md, paddingVertical: 6, backgroundColor: Colors.midGrey },
   netDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.testnet },
-  netText: { color: Colors.silver, fontSize: FontSize.xs },
+  netText: { color: Colors.labelSecondary, fontSize: FontSize.xs },
   web: { flex: 1, backgroundColor: Colors.white },
   toolbar: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', height: 56, borderTopWidth: 1, borderTopColor: Gradient.panel },
 })

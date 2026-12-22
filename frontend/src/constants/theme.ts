@@ -7,6 +7,7 @@
  * @deprecated Use DesignTokens from '@/constants/designTokens' instead
  */
 
+import { StyleSheet } from 'react-native'
 import { DesignTokens } from './designTokens'
 
 // Backward compatible color exports
@@ -46,11 +47,40 @@ export const Colors = {
   // Text/glyphs on a gold fill
   onGold: DesignTokens.colors.special.onGold,
 
+  // Apple-style additions (iOS dark semantics) — prefer these in new code
+  /** Gold at ~16%: tinted-button and selected-row background. */
+  goldTint: DesignTokens.colors.brand.goldTint,
+  /** Gold for links / text labels on dark. */
+  goldText: DesignTokens.colors.brand.goldText,
+  info: DesignTokens.colors.semantic.info,
+  /** iOS secondaryLabel (same value as mutedWhite). */
+  labelSecondary: DesignTokens.colors.label.secondary,
+  /** iOS tertiaryLabel — chevrons, placeholders, hints. */
+  labelTertiary: DesignTokens.colors.label.tertiary,
+  labelQuaternary: DesignTokens.colors.label.quaternary,
+  /** Grouped section / card surface (#1C1C1E). */
+  groupedBg: DesignTokens.colors.surface.card,
+  /** Elevated surface: sheets, popups, menus, segmented thumb (#2C2C2E). */
+  elevatedBg: DesignTokens.colors.gradient.elevated,
+  /** Hairline separator colour — use with StyleSheet.hairlineWidth. */
+  separator: DesignTokens.colors.separator.hairline,
+  separatorOpaque: DesignTokens.colors.separator.opaque,
+  /** Translucent fills that work on any surface (inputs, tracks, chips). */
+  fill: DesignTokens.colors.fill.primary,
+  fillSecondary: DesignTokens.colors.fill.secondary,
+  fillTertiary: DesignTokens.colors.fill.tertiary,
+  fillQuaternary: DesignTokens.colors.fill.quaternary,
+  /** Segmented-control thumb. */
+  thumb: DesignTokens.colors.surface.thumb,
+  /** Tab bar / toolbar material. */
+  material: DesignTokens.colors.special.material,
+
   // Legacy aliases
   accentGreen: DesignTokens.colors.semantic.success,
   accentRed: DesignTokens.colors.semantic.danger,
   accentYellow: DesignTokens.colors.semantic.warning,
   overlay: DesignTokens.colors.special.overlay,
+  overlayLight: DesignTokens.colors.special.overlayLight,
 }
 
 /** Gradient stops and near-black elevations. See DesignTokens.colors.gradient. */
@@ -117,8 +147,28 @@ export const BorderRadius = {
   full: DesignTokens.borderRadius.full,
 }
 
-// Brand font families (Jost geometric sans; loaded in app/_layout via expo-font)
+/**
+ * Apple text styles (system font). Spread into a style:
+ *   title: { ...Type.headline, color: Colors.white }
+ * See DESIGN.md §4.
+ */
+export const Type = DesignTokens.textStyles
+
+/** Layout metrics: gutters, row heights, radii, button + bar heights. */
+export const Layout = {
+  ...DesignTokens.layout,
+  /** 1 physical pixel — use for every separator. */
+  hairline: StyleSheet.hairlineWidth,
+}
+
+/**
+ * Brand font families (Jost geometric sans; loaded in app/_layout via expo-font).
+ * Brand moments only: the NOIR wordmark, splash/Welcome. UI text uses the
+ * system font via `Type` (DESIGN.md §4).
+ */
 export const Fonts = {
+  /** The wordmark face. Same as `display`. */
+  brand: DesignTokens.fontFamily.display,
   display: DesignTokens.fontFamily.display,
   displayMd: DesignTokens.fontFamily.displayMd,
   displayRg: DesignTokens.fontFamily.displayRg,

@@ -224,12 +224,12 @@ const styles = StyleSheet.create({
   },
   textWrap: { flex: 1 },
   title: {
-    fontSize: FontSize.sm,
+    fontSize: 15,
     fontWeight: FontWeight.semibold,
     color: Colors.white,
   },
   message: {
-    fontSize: FontSize.xs,
+    fontSize: 13,
     color: Colors.mutedWhite,
     marginTop: 2,
     lineHeight: FontSize.xs * DesignTokens.typography.lineHeight.normal,

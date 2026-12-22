@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { View, Text, StyleSheet } from 'react-native'
+import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
@@ -17,12 +17,12 @@ import { formatAmount, shortAddress } from '@/lib/txFormat'
 import { openReceipt } from '@/lib/receipt'
 import { startLocalTx, settleLocalTx, dropLocalTx } from '@/lib/localTx'
 import { describeContractError } from '@/domain/contractErrors'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Layout } from '@/constants/theme'
+import { Group, GroupValueRow } from '@/components/ui/List'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { KeyValueRow } from '@/components/ui/List'
 import { Button } from '@/components/Button'
 import { AmountText } from '@/screens/SendScreen'
 import { ErrorState } from '@/components/ui/ErrorState'
@@ -247,28 +247,33 @@ export function AgentFundScreen() {
           />
         </>
       ) : (
-        <View style={styles.review}>
-          <View style={styles.reviewHero}>
-            <Text style={styles.reviewLabel}>You’re adding</Text>
-            <AmountText value={formatAmount(Math.round(value * 100))} size={44} asset={unit} />
+        <View style={styles.flex}>
+          {/* Scrolls on a small phone / large font; the Confirm button stays pinned below. */}
+          <ScrollView style={styles.flex} contentContainerStyle={styles.reviewContent} showsVerticalScrollIndicator={false}>
+            <View style={styles.reviewHero}>
+              <Text style={styles.reviewLabel}>You’re adding</Text>
+              <AmountText value={formatAmount(Math.round(value * 100))} size={44} asset={unit} />
+            </View>
+            <Group footer={copy.explainer} style={styles.reviewGroup}>
+              <GroupValueRow label="From" value="Main wallet" />
+              <GroupValueRow label="To" value={mode === 'topup' ? cardLabel : `${cardLabel} tap balance`} />
+              <GroupValueRow label="Network fee" value="~0.00001 XLM" last />
+            </Group>
+          </ScrollView>
+          <View style={styles.reviewFooter}>
+            {lookupMissing ? (
+              <Text style={styles.lookupError} accessibilityLiveRegion="polite">
+                This card’s agent key isn’t on this phone, so it can’t be topped up from here.
+              </Text>
+            ) : null}
+            <Button
+              label="Confirm"
+              icon="finger-print-outline"
+              onPress={submit}
+              disabled={lookupMissing}
+              fullWidth
+            />
           </View>
-          <KeyValueRow label="From" value="Main wallet" />
-          <KeyValueRow label="To" value={mode === 'topup' ? cardLabel : `${cardLabel} tap balance`} />
-          <KeyValueRow label="Network fee" value="~0.00001 XLM" last />
-          <Text style={styles.explainer}>{copy.explainer}</Text>
-          <View style={styles.flex} />
-          {lookupMissing ? (
-            <Text style={styles.lookupError} accessibilityLiveRegion="polite">
-              This card’s agent key isn’t on this phone, so it can’t be topped up from here.
-            </Text>
-          ) : null}
-          <Button
-            label="Confirm"
-            icon="finger-print-outline"
-            onPress={submit}
-            disabled={lookupMissing}
-            fullWidth
-          />
         </View>
       )}
 
@@ -286,9 +291,11 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex: { flex: 1 },
   missing: { color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.xxl },
-  review: { flex: 1, paddingHorizontal: 20, paddingBottom: Spacing.lg },
+  reviewContent: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md },
+  reviewGroup: { marginTop: 0 },
+  reviewFooter: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
   reviewHero: { alignItems: 'center', gap: 6, paddingTop: Spacing.lg, paddingBottom: Spacing.xl },
-  reviewLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite },
+  reviewLabel: { fontSize: 15, color: Colors.labelSecondary },
   lookupError: { fontSize: FontSize.sm, color: Colors.danger, textAlign: 'center', paddingBottom: Spacing.md },
   explainer: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, lineHeight: 19, paddingTop: Spacing.md },
 })

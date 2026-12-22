@@ -6,15 +6,16 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Layout } from '@/constants/theme'
 import { Button } from '@/components/Button'
 import { Avatar } from '@/components/Avatar'
 import { Card } from '@/components/Card'
 import { Toast } from '@/components/Toast'
 import { WalletSwitcher } from '@/components/WalletSwitcher'
+import { stellarService } from '@/services/stellar-service'
 import { useAppStore } from '@/store/useAppStore'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { SectionLabel, ListRow, TextAction } from '@/components/ui/List'
+import { SectionLabel, ListRow, TextAction, ListSection } from '@/components/ui/List'
 
 export function ProfileScreen() {
   const router = useRouter()
@@ -71,14 +72,20 @@ export function ProfileScreen() {
             <View style={styles.edit}>
               <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Display name" placeholderTextColor={Colors.mutedWhite} maxLength={32} autoFocus accessibilityLabel="Display name" />
               <Button label="Save" onPress={handleSave} fullWidth />
-              <TextAction label="Cancel" color={Colors.mutedWhite} onPress={() => { setEditing(false); setName(user?.displayName || '') }} />
+              <TextAction label="Cancel" onPress={() => { setEditing(false); setName(user?.displayName || '') }} />
             </View>
           ) : (
-            <ListRow title="Display name" value={user?.displayName || 'Not set'} chevron last onPress={() => setEditing(true)} />
+            <ListSection first>
+              <ListRow title="Display name" value={user?.displayName || 'Not set'} chevron onPress={() => setEditing(true)} />
+            </ListSection>
           )}
 
-          <SectionLabel title="Wallets" />
-          <WalletSwitcher onImportRequest={() => router.push('/import-wallet')} />
+          <SectionLabel title="Accounts" />
+          <WalletSwitcher
+            onImportRequest={() => router.push('/import-wallet')}
+            // A new account starts unfunded; Friendbot opens it on Testnet only.
+            onAccountCreated={(pub) => { if (stellarService.networkName === 'testnet') stellarService.fundAccount(pub).catch(() => {}) }}
+          />
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -90,13 +97,13 @@ export function ProfileScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex: { flex: 1 },
-  content: { paddingHorizontal: 20, paddingBottom: Spacing.xxl },
+  content: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xxl },
   hero: { alignItems: 'center', gap: 8, paddingVertical: Spacing.md },
-  avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: '#5a4a2c', alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontFamily: Fonts.display, fontSize: 28, color: Colors.cream },
-  name: { fontFamily: Fonts.display, fontSize: 20, color: Colors.cream, marginTop: 6 },
+  avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: Colors.goldTint, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontWeight: '600', fontSize: 30, color: Colors.goldText },
+  name: { fontWeight: '700', fontSize: 20, color: Colors.white, marginTop: 6 },
   addr: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  addrText: { fontFamily: Fonts.mono, fontSize: FontSize.xs, color: Colors.mutedWhite },
+  addrText: { fontFamily: Fonts.mono, fontSize: 13, color: Colors.mutedWhite },
   edit: { gap: Spacing.sm, paddingTop: Spacing.sm },
-  input: { height: 52, paddingHorizontal: Spacing.md, borderRadius: 14, backgroundColor: Colors.midGrey, color: Colors.white, fontSize: FontSize.md },
+  input: { height: 52, paddingHorizontal: Spacing.md, borderRadius: 12, backgroundColor: Colors.midGrey, color: Colors.white, fontSize: 17 },
 })

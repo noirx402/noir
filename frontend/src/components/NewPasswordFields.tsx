@@ -101,14 +101,14 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
 const styles = StyleSheet.create({
   field: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    backgroundColor: Colors.midGrey, borderRadius: 14, borderWidth: 1, borderColor: 'transparent',
+    backgroundColor: Colors.groupedBg, borderRadius: 12, borderWidth: 1, borderColor: 'transparent',
     paddingHorizontal: Spacing.md, minHeight: 54, marginBottom: Spacing.md,
   },
   fieldActive: { borderColor: colorWithOpacity(Colors.gold, 0.6) },
   fieldWarn: { borderColor: colorWithOpacity(Colors.danger, 0.6) },
-  input: { flex: 1, color: Colors.white, fontSize: FontSize.md, paddingVertical: Spacing.md },
+  input: { flex: 1, color: Colors.white, fontSize: 17, paddingVertical: Spacing.md },
   meterRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -Spacing.xs, marginBottom: Spacing.md },
   meterSeg: { flex: 1, height: 4, borderRadius: 2, backgroundColor: Colors.borderGrey },
-  meterLabel: { fontSize: FontSize.xs, fontWeight: FontWeight.semibold, marginLeft: Spacing.sm, minWidth: 90, textAlign: 'right' },
-  error: { color: Colors.danger, fontSize: FontSize.xs, marginTop: -Spacing.xs, marginBottom: Spacing.md },
+  meterLabel: { fontSize: 13, fontWeight: FontWeight.semibold, marginLeft: Spacing.sm, minWidth: 90, textAlign: 'right' },
+  error: { color: Colors.danger, fontSize: 13, marginTop: -Spacing.xs, marginBottom: Spacing.md },
 })

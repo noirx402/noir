@@ -12,7 +12,7 @@ vi.mock('@/services/stellar-service', () => ({
 }))
 
 import { walletService, accountPath } from '@/services/wallet'
-import { createAccount, switchAccount, addImportedWallet, removeAccount, parkedKeysKey, nextAccountIndex } from '@/services/accounts'
+import { createAccount, switchAccount, addImportedWallet, removeAccount, renameAccount, ensureActiveListed, parkedKeysKey, nextAccountIndex } from '@/services/accounts'
 import { useAppStore } from '@/store/useAppStore'
 
 // Public BIP-39 test vectors: never real funds.
@@ -97,6 +97,17 @@ describe('several accounts on one phone (Freighter-style)', () => {
     await removeAccount(b.stellarPublic)
     expect(mockSecure.has(parkedKeysKey(b.stellarPublic))).toBe(false)
     expect((await walletService.getWalletList()).map((w) => w.stellarPublic)).toEqual([a.stellarPublic])
+  })
+
+  it('the name chosen during setup replaces the default label, but never a chosen one', async () => {
+    const a = (await walletService.loadKeys())!
+    await renameAccount(a.stellarPublic, 'My Wallet')
+    useAppStore.setState({ user: { ...useAppStore.getState().user!, displayName: 'Ana' } })
+    await ensureActiveListed()
+    expect((await walletService.getWalletList())[0].label).toBe('Ana')
+    await renameAccount(a.stellarPublic, 'Savings')
+    await ensureActiveListed()
+    expect((await walletService.getWalletList())[0].label).toBe('Savings')
   })
 
   it('nextAccountIndex counts only accounts on the same phrase', () => {

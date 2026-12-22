@@ -124,7 +124,8 @@ class NFCService {
     }
   }
 
-  async readTag(timeoutMs = 5000): Promise<NFCTag | null> {
+  /** 15 s by default: finding the phone's NFC spot takes most people longer than 5. */
+  async readTag(timeoutMs = 15_000): Promise<NFCTag | null> {
     if (!NfcManager || !NfcTech) return null
     if (!(await this.isSupported())) return null
 
@@ -178,7 +179,8 @@ class NFCService {
         ndefUrl: firstNdefUrl(tag.ndefMessage),
       }
     } catch (error) {
-      logger.error('NFC readTag error:', error)
+      // No tag in time, or the user cancelled: normal, the screen offers a retry.
+      logger.warn('NFC readTag:', (error as Error)?.message ?? error)
       return null
     } finally {
       try {

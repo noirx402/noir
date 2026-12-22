@@ -1,7 +1,7 @@
 import '../global.css'
 import 'react-native-get-random-values'
 import 'expo-crypto'
-import { isUnlocked, isOpenRoute, lockSession } from '@/services/session'
+import { isUnlocked, isOpenRoute, lockSession, rememberRoute, takeRememberedRoute } from '@/services/session'
 import { Buffer } from 'buffer'
 
 if (typeof global.Buffer === 'undefined') {
@@ -39,7 +39,7 @@ if (typeof (global as any).EventTarget === 'undefined') {
 }
 
 import { useEffect, useState, useRef } from 'react'
-import { Stack, useRouter, usePathname } from 'expo-router'
+import { Stack, useRouter, usePathname, useGlobalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { StyleSheet, AppState, Linking, Alert, AppStateStatus } from 'react-native'
@@ -211,11 +211,22 @@ export default function RootLayout() {
   // screen (expo-router skips the splash then). Until the wallet is unlocked
   // in this run, every screen but setup and the lock goes to /lock first.
   const guardPath = usePathname()
+  const guardParams = useRef<Record<string, string | string[] | undefined>>({})
+  guardParams.current = useGlobalSearchParams()
   useEffect(() => {
     // The Stack mounts only when both are ready; navigating earlier throws.
     if (!ready || !fontsReady) return
     const { isOnboarded } = useAppStore.getState()
-    if (isOnboarded && !isUnlocked() && !isOpenRoute(guardPath)) router.replace('/lock')
+    if (isOnboarded && !isUnlocked() && !isOpenRoute(guardPath)) {
+      // A link opened the app on this screen: come back to it after unlocking.
+      rememberRoute(guardPath, guardParams.current)
+      router.replace('/lock')
+      return
+    }
+    if (isOnboarded && !isOpenRoute(guardPath)) {
+      const next = takeRememberedRoute()
+      if (next && next.pathname !== guardPath) router.push(next as never)
+    }
   }, [ready, fontsReady, guardPath, router])
 
   // Auto-lock: decided on RETURN to the foreground, never by a timer firing

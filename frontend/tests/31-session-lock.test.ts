@@ -19,3 +19,19 @@ describe('cold-start session lock', () => {
     }
   })
 })
+
+describe('a link opened while locked', () => {
+  it('is returned once, only after unlocking, and only for reviewable screens', async () => {
+    const s = await import('@/services/session')
+    s.lockSession()
+    s.rememberRoute('/export-keys', {})
+    s.rememberRoute('/send', { to: 'GABC', amount: undefined })
+    expect(s.takeRememberedRoute()).toBeNull()
+    s.markUnlocked()
+    expect(s.takeRememberedRoute()).toEqual({ pathname: '/send', params: { to: 'GABC' } })
+    expect(s.takeRememberedRoute()).toBeNull()
+    s.rememberRoute('/settings/export-keys', {})
+    expect(s.takeRememberedRoute()).toBeNull()
+    s.lockSession()
+  })
+})

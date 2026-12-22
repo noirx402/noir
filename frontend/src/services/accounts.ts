@@ -25,6 +25,9 @@ const OLD_AGENT_KEYS = ['x402.agent.secret', 'x402.agent.public', 'x402.agent.bu
 export const parkedKeysKey = (pub: string) => `wallet_keys.${pub}`
 export const parkedCardsKey = (pub: string) => `wallet_cards.${pub}`
 
+/** The label a new wallet gets before the user names it. */
+const DEFAULT_LABEL = 'My Wallet'
+
 interface ParkedCards {
   /** SecureStore entries of this account's card agents, verbatim. */
   store: Record<string, string>
@@ -100,6 +103,11 @@ export async function ensureActiveListed(): Promise<void> {
       accountIndex: keys.accountIndex ?? 0,
       rootPublic: keys.rootPublic,
     })
+  }
+  // Wallets made before the account list keep the name chosen during setup.
+  const name = useAppStore.getState().user?.displayName?.trim()
+  if (list.length <= 1 && name && name !== DEFAULT_LABEL && (list[0]?.label ?? keys.label ?? DEFAULT_LABEL) === DEFAULT_LABEL) {
+    await renameAccount(keys.stellarPublic, name)
   }
   const idx = (await walletService.getWalletList()).findIndex((w) => w.stellarPublic === keys.stellarPublic)
   await setItem(StorageKeys.ACTIVE_WALLET_INDEX, Math.max(0, idx))

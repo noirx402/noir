@@ -131,7 +131,6 @@ async function activate(keys: WalletKeys): Promise<void> {
   useAppStore.setState({ pendingTxHashes: (sameNetwork && parked?.pendingTxHashes) || [] })
   s.setTransactions((sameNetwork && parked?.transactions) || [])
   s.setBalance({ xlm: 0 })
-  s.setBalanceStale(true)
   if (s.user) s.setUser({ ...s.user, stellarPublicKey: pub })
   // The active account's parked copies are stale from now on; drop them.
   await removeItem(parkedKeysKey(pub))

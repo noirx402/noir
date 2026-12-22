@@ -48,7 +48,6 @@ interface AppState {
 
   network: StellarNetwork
   security: SecuritySettings
-  balanceStale: boolean
   storeVersion: string
 
   setUser: (user: User | null) => void
@@ -62,7 +61,6 @@ interface AppState {
   removeTransaction: (id: string) => void
   setBalance: (balance: Balance) => void
   updateBalance: (updates: Partial<Balance>) => void
-  setBalanceStale: (val: boolean) => void
   setIsOnboarded: (val: boolean) => void
   setIsWalletCreated: (val: boolean) => void
   setIsScanning: (val: boolean) => void
@@ -93,7 +91,6 @@ const initialState = {
     backgroundLockTimeoutSec: 60,
     deviceUnlockEnabled: true,
   } as SecuritySettings,
-  balanceStale: false,
   storeVersion: STORE_VERSION_HASH,
 }
 
@@ -130,7 +127,6 @@ export const useAppStore = create<AppState>()(
       setBalance: (balance) => set({ balance }),
       updateBalance: (updates) =>
         set((s) => ({ balance: { ...s.balance, ...updates } })),
-      setBalanceStale: (balanceStale) => set({ balanceStale }),
       setIsOnboarded: (isOnboarded) => set({ isOnboarded }),
       setIsWalletCreated: (isWalletCreated) => set({ isWalletCreated }),
       setIsScanning: (isScanning) => set({ isScanning }),
@@ -145,7 +141,7 @@ export const useAppStore = create<AppState>()(
         setActiveContractNetwork(network)
         // Balance and history belong to the old network — clear them so the
         // UI refetches instead of showing testnet data under a mainnet badge.
-        set((s) => (s.network === network ? { network } : { network, balance: { ...s.balance, xlm: 0 }, transactions: [] }))
+        set((s) => (s.network === network ? { network } : { network, balance: { xlm: 0 }, transactions: [] }))
       },
       setBackgroundLockTimeoutSec: (sec) =>
         set((s) => ({ security: { ...s.security, backgroundLockTimeoutSec: sec } })),

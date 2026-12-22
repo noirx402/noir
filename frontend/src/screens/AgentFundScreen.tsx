@@ -99,7 +99,7 @@ export function AgentFundScreen() {
     let cancelled = false
     if (!user?.stellarPublicKey) return
     if (mode === 'escrow' && !token) return
-    stellarService.getBalance(user.stellarPublicKey)
+    stellarService.getBalanceStrict(user.stellarPublicKey)
       .then((bal) => {
         if (cancelled) return
         const a = mode === 'escrow' && token ? assetOfToken(token, bal.tokens ?? []) : 'native'

@@ -16,7 +16,6 @@ vi.mock('@/services/stellar-service', () => ({
     fundAccount: vi.fn().mockResolvedValue(true),
     submitPayment: vi.fn().mockResolvedValue({ hash: 'test-mock-hash' }),
     submitCreateAccount: vi.fn().mockResolvedValue({ hash: 'test-create-hash' }),
-    getBalance: vi.fn().mockResolvedValue({ xlm: 500 }),
     getBalanceStrict: vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 }),
     invokeContract: vi.fn().mockResolvedValue('mock-invoke-hash'),
     readContract: vi.fn().mockResolvedValue('0'),
@@ -175,7 +174,6 @@ describe('x402 multi-agent logic', () => {
     walletMod.walletService.__reset?.()
     const { stellarService } = await import('@/services/stellar-service')
     ;(stellarService.accountExists as ReturnType<typeof vi.fn>).mockResolvedValue(true)
-    ;(stellarService.getBalance as ReturnType<typeof vi.fn>).mockResolvedValue({ xlm: 500 })
     ;(stellarService.getBalanceStrict as ReturnType<typeof vi.fn>).mockResolvedValue({ xlm: 500, subentryCount: 0 })
   })
 
@@ -778,7 +776,7 @@ describe('x402 escrow funding (payment_escrow)', () => {
     vi.spyOn(AppConfig.stellar, 'paymentEscrowContract', 'get').mockReturnValue('CESCROW')
     ;(stellarService.walletAddressScVal as any) = vi.fn().mockReturnValue({})
     ;(stellarService.deviceHashScVal as any) = vi.fn().mockReturnValue({})
-    ;(stellarService.getBalance as any) = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
+    ;(stellarService.getBalanceStrict as any) = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
     ;(stellarService.invokeContractAndWait as any) = vi.fn().mockResolvedValue('fund-hash')
 
     const wallet = Keypair.random()
@@ -846,7 +844,7 @@ describe('x402 escrow safety (production paths)', () => {
 
   it('fundEscrow refuses before signing when the wallet cannot keep its reserve', async () => {
     const { sdk, stellarService, x402, InsufficientFundsError } = await setup()
-    stellarService.getBalance = vi.fn().mockResolvedValue({ xlm: 20, subentryCount: 0 })
+    stellarService.getBalanceStrict = vi.fn().mockResolvedValue({ xlm: 20, subentryCount: 0 })
     stellarService.invokeContractAndWait = vi.fn()
     vi.spyOn(x402, 'getDeviceOwnership').mockResolvedValueOnce({ status: 'mine', owner: 'G', agent: '', createdAt: null, active: true })
     await expect(x402.fundEscrow({
@@ -857,7 +855,7 @@ describe('x402 escrow safety (production paths)', () => {
 
   it('fundEscrow refuses a tag that is not registered to this wallet (funds would be stranded)', async () => {
     const { sdk, stellarService, x402, DeviceNotLinkedError, DeviceOwnedByOtherWalletError } = await setup()
-    stellarService.getBalance = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
+    stellarService.getBalanceStrict = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
     stellarService.invokeContractAndWait = vi.fn()
     const secret = sdk.Keypair.random().secret()
 

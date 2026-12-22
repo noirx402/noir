@@ -56,7 +56,7 @@ export async function loadCardBalances(devices: Device[], owner?: string): Promi
       else logger.debug('card balances: escrow read failed', tap.reason?.message)
       if (token.status === 'fulfilled') unit = tokenLabel(token.value)
     }
-    return [d.id, { agentCents: agent ? Math.round(agent.balanceStroops / 100_000) : null, tapCents, unit }]
+    return [d.id, { agentCents: agent && agent.balanceStroops !== null ? Math.round(agent.balanceStroops / 100_000) : null, tapCents, unit }]
   }))
   return Object.fromEntries(entries)
 }

@@ -9,7 +9,7 @@ vi.mock('@/services/secureStorage', () => ({
 vi.mock('@/services/stellar-service', () => ({
   stellarService: {
     networkName: 'testnet',
-    getBalance: vi.fn(),
+    getBalanceStrict: vi.fn(),
     invokeContractAndWait: vi.fn().mockResolvedValue('hash'),
     invokeContract: vi.fn(),
     readContract: vi.fn(),
@@ -64,19 +64,32 @@ describe('card token (USDC by default)', () => {
     vi.spyOn(x402, 'getAgentPolicy').mockResolvedValue(null)
     const secret = sdk.Keypair.random().secret()
 
-    svc.getBalance.mockResolvedValue({ xlm: 1000, subentryCount: 0, tokens: [] })
+    svc.getBalanceStrict.mockResolvedValue({ xlm: 1000, subentryCount: 0, tokens: [] })
     await expect(x402.fundEscrow({ walletSecret: secret, deviceHashHex: 'f'.repeat(64), amountXlm: 5 })).rejects.toThrow(/Add USDC/)
 
-    svc.getBalance.mockResolvedValue({ xlm: 1000, subentryCount: 1, tokens: [{ ...USDC, balance: '3.0000000', limit: '1000' }] })
+    svc.getBalanceStrict.mockResolvedValue({ xlm: 1000, subentryCount: 1, tokens: [{ ...USDC, balance: '3.0000000', limit: '1000' }] })
     await expect(x402.fundEscrow({ walletSecret: secret, deviceHashHex: 'f'.repeat(64), amountXlm: 5 })).rejects.toThrow(/You have 3 USDC/)
     expect(svc.invokeContractAndWait).not.toHaveBeenCalled()
 
-    svc.getBalance.mockResolvedValue({ xlm: 1000, subentryCount: 1, tokens: [{ ...USDC, balance: '30.0000000', limit: '1000' }] })
+    svc.getBalanceStrict.mockResolvedValue({ xlm: 1000, subentryCount: 1, tokens: [{ ...USDC, balance: '30.0000000', limit: '1000' }] })
     await x402.fundEscrow({ walletSecret: secret, deviceHashHex: 'f'.repeat(64), amountXlm: 5 })
     const call = svc.invokeContractAndWait.mock.calls[0][0]
     expect(call.method).toBe('fund_escrow')
     expect(sdk.scValToNative(call.args[0])).toBe(tokenContractOf(USDC))
     expect(sdk.scValToNative(call.args[3])).toBe(50_000_000n)
+  })
+
+  it('a failed balance read is not reported as "Add USDC" or insufficient funds', async () => {
+    const { sdk, svc, x402 } = await setup()
+    vi.spyOn(x402, 'getDeviceOwnership').mockResolvedValue({ status: 'mine', owner: 'G', agent: '', createdAt: null, active: true } as any)
+    vi.spyOn(x402, 'getEscrowToken').mockResolvedValue(null)
+    vi.spyOn(x402, 'getAgentPolicy').mockResolvedValue(null)
+    svc.invokeContractAndWait.mockClear()
+    svc.getBalanceStrict.mockRejectedValue(Object.assign(new Error('Request timed out'), { response: { status: 504 } }))
+    const err = await x402.fundEscrow({ walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 5 }).catch((e) => e)
+    expect(err.message).toMatch(/Couldn’t check your balance/)
+    expect(err.message).not.toMatch(/Add USDC|insufficient/i)
+    expect(svc.invokeContractAndWait).not.toHaveBeenCalled()
   })
 
   it('claims each token in turn and skips one with nothing pending', async () => {

@@ -20,7 +20,7 @@ import { stellarService } from '@/services/stellar-service'
 
 await stellarService.fundAccount(publicKey)          // Friendbot
 await stellarService.accountExists(publicKey)         // Check existence
-await stellarService.getBalance(publicKey)            // XLM + tokens
+await stellarService.getBalanceStrict(publicKey)      // XLM + tokens; throws unless 404
 await stellarService.invokeContract({ contractId, method, args, signerSecret })
 await stellarService.readContract({ contractId, method, args, source })
 await stellarService.registerDevice({ contractId, deviceHashHex, walletSecret })

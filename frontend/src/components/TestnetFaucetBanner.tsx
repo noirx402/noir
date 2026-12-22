@@ -5,9 +5,10 @@ import { Button } from '@/components/Button'
 import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { useAppStore } from '@/store/useAppStore'
 import { stellarService } from '@/services/stellar-service'
+import { refreshStoredBalance } from '@/lib/refreshBalance'
 
 export function TestnetFaucetBanner() {
-  const { user, balance, network, setBalance } = useAppStore()
+  const { user, balance, network } = useAppStore()
   const [funding, setFunding] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -24,8 +25,9 @@ export function TestnetFaucetBanner() {
     try {
       const success = await stellarService.fundAccount(user.stellarPublicKey)
       if (success) {
-        const onChain = await stellarService.getBalance(user.stellarPublicKey)
-        setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount, tokens: onChain.tokens })
+        // Funding worked; a failed balance read afterwards keeps the stored
+        // balance (Home refreshes it) instead of writing a false 0.
+        await refreshStoredBalance(user.stellarPublicKey)
         setDismissed(true)
       } else {
         setFailed(true)

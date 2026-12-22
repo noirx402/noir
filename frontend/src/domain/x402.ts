@@ -296,7 +296,8 @@ export interface AgentWallet {
   publicKey: string
   label: string
   deviceHash?: string
-  balanceStroops: number
+  /** XLM in the agent wallet, in stroops; null when Horizon couldn't be read. */
+  balanceStroops: number | null
   spendingBudgetStroops: number
   totalSpentStroops: number
   isActive: boolean
@@ -388,11 +389,13 @@ async function loadAgentMeta(index: number): Promise<AgentWallet | null> {
   const remainingBudget = budgetRaw ? parseInt(budgetRaw, 10) : DEFAULT_BUDGET_STROOPS
   const totalSpent = Math.max(0, DEFAULT_BUDGET_STROOPS - remainingBudget)
 
-  let balanceStroops = 0
+  // Unknown, not 0, when Horizon can't be read: an empty card and a slow
+  // network need different words on screen.
+  let balanceStroops: number | null = null
   try {
-    const onChain = await stellarService.getBalance(publicKey)
+    const onChain = await stellarService.getBalanceStrict(publicKey)
     balanceStroops = Math.floor(onChain.xlm * 10_000_000)
-  } catch { /* non-critical */ }
+  } catch { /* shown as unavailable */ }
 
   return {
     index,
@@ -635,7 +638,7 @@ export const x402 = {
     const secret = await SecureStore.getItemAsync(legacySecretKey(index))
     if (!secret) return 0
     const kp = Keypair.fromSecret(secret)
-    const bal = await stellarService.getBalance(kp.publicKey())
+    const bal = await stellarService.getBalanceStrict(kp.publicKey())
     return bal.xlm
   },
 
@@ -1136,7 +1139,13 @@ export const x402 = {
     // Refuse up front rather than letting the token transfer fail on-chain:
     // the account must keep its base reserve after the deposit.
     const token = params.token ?? await this.cardToken(params.deviceHashHex, walletPub)
-    const bal = await stellarService.getBalance(walletPub)
+    let bal: Awaited<ReturnType<typeof stellarService.getBalanceStrict>>
+    try {
+      bal = await stellarService.getBalanceStrict(walletPub)
+    } catch (e: any) {
+      // A failed read is not an empty wallet: don't say "insufficient" or "add USDC".
+      throw new Error(`Couldn’t check your balance, so nothing was sent. ${humanizeStellarError(e)}`)
+    }
     const asset = assetOfToken(token, bal.tokens ?? [])
     if (!asset) throw new Error('This card holds a token this wallet doesn’t recognise.')
     if (asset === 'native') {

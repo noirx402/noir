@@ -345,7 +345,7 @@ export function DeviceProvisioningScreen() {
     if (ok) {
       await stellarService.waitForAccount(pk)
       try {
-        const bal = await stellarService.getBalance(pk)
+        const bal = await stellarService.getBalanceStrict(pk)
         setBalanceXlm(bal.xlm.toFixed(2))
       } catch {
         setBalanceXlm('—')

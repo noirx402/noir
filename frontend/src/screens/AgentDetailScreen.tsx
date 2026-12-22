@@ -452,7 +452,7 @@ export function AgentDetailScreen() {
   // One balance per card, in its own token, same as the Agents list and Dashboard.
   const limitUnit = switching ? tokenChoice : unit
   const totalCents = cardTotalCents({
-    agentCents: agent && escrowBalance !== null ? Math.round(agent.balanceStroops / 100_000) : null,
+    agentCents: agent && agent.balanceStroops !== null && escrowBalance !== null ? Math.round(agent.balanceStroops / 100_000) : null,
     tapCents: escrowBalance === null ? null : Number(escrowBalance / 100_000n),
     unit,
   })
@@ -473,7 +473,7 @@ export function AgentDetailScreen() {
   // Taps pay from the tap balance, so "Top up" adds to that. Fee XLM has its own row.
   const openFund = () => router.push({ pathname: '/agent-fund/[id]', params: { id: device!.id, mode: 'escrow' } })
   const openFees = () => router.push({ pathname: '/agent-fund/[id]', params: { id: device!.id, mode: 'topup' } })
-  const agentXlm = agent ? agent.balanceStroops / 10_000_000 : 0
+  const agentXlm = (agent?.balanceStroops ?? 0) / 10_000_000
   const explorer = (pub: string) =>
     Linking.openURL(`https://stellar.expert/explorer/${storeNetwork === 'testnet' ? 'testnet' : 'public'}/account/${pub}`)
 
@@ -548,7 +548,7 @@ export function AgentDetailScreen() {
 
         {agent && (
           <Group header="Network fees" footer="Taps pay from the tap balance. This XLM only pays Stellar’s network fees, and Stellar keeps 1 XLM of it in the card’s account.">
-            <GroupRow icon="flash-outline" title="XLM for fees" subtitle="Add more" value={`${formatAmount(Math.floor(agentXlm * 100))} XLM`} chevron onPress={openFees} last={!canReturnXlm} />
+            <GroupRow icon="flash-outline" title="XLM for fees" subtitle="Add more" value={agent?.balanceStroops == null ? '—' : `${formatAmount(Math.floor(agentXlm * 100))} XLM`} chevron onPress={openFees} last={!canReturnXlm} />
             {canReturnXlm && (
               <GroupRow icon="arrow-undo-outline" title={returningXlm ? 'Returning…' : 'Return spare XLM'} subtitle="To your main wallet" chevron last onPress={returningXlm ? undefined : handleReturnXlm} />
             )}

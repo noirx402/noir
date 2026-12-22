@@ -127,6 +127,28 @@ describe('owner phone: handling a relayed tap', () => {
   })
 })
 
+describe('NTAG 424: a request that waits for the owner is not a copied tap', () => {
+  it('approves on a later poll, but the same tap under another request is still a replay', async () => {
+    const sun: CardSunConfig = { metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16), uid: '04DE5F1EACC040', lastCounter: 60 }
+    const proof = { picc: 'ef963ff7828658a599f3041510671e88', cmac: '94eed9ee65337086' }
+    let stored = sun
+    let answer: boolean | null = null // app in the background: no answer yet
+    const { d, paid } = deps({ getSun: async () => stored, setSun: async (_h, c) => { stored = c }, confirm: async () => answer, isKnownPayee: async () => false })
+    const req = request(3, { sun: proof })
+    expect((await handleOwnerRequest('r1', req, card, d)).outcome).toBe('waiting')
+    expect(stored.lastCounter).toBe(60)
+    expect(stored.pending).toEqual({ id: 'r1', counter: 61 })
+    // Someone replays the same tap under a new request id meanwhile.
+    expect(await handleOwnerRequest('r2', request(3, { sun: proof }), card, d)).toEqual({ outcome: 'declined', reason: 'Copied or replayed tap' })
+    // The owner opens the app and approves the original.
+    answer = true
+    expect((await handleOwnerRequest('r1', req, card, d)).outcome).toBe('paid')
+    expect(paid).toHaveLength(1)
+    expect(stored.lastCounter).toBe(61)
+    expect(stored.pending).toBeUndefined()
+  })
+})
+
 describe('anyone can ask a card for money: auto-approve needs a payee you approved before', () => {
   it('a fresh NTAG 424 tap from a new payee still asks, then that payee is remembered', async () => {
     const sun: CardSunConfig = { metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16), uid: '04DE5F1EACC040', lastCounter: 60 }

@@ -111,7 +111,13 @@ export async function setAutoApprove(hash: string, stroops: bigint): Promise<voi
 }
 
 /** NTAG 424 DNA keys for a card, kept only on the owner's phone. */
-export interface CardSunConfig extends SunKeys { uid: string; lastCounter: number }
+export interface CardSunConfig extends SunKeys {
+  uid: string
+  /** Counter of the last tap whose request was finished (paid or declined). */
+  lastCounter: number
+  /** A tap that verified but is still waiting for the owner: its request id and counter. */
+  pending?: { id: string; counter: number }
+}
 export async function getCardSun(hash: string): Promise<CardSunConfig | null> {
   const raw = await secureGetItem(sunKey(hash))
   return raw ? (JSON.parse(raw) as CardSunConfig) : null
@@ -186,7 +192,12 @@ const REFUSAL_TEXT: Record<string, string> = {
  */
 export async function handleOwnerRequest(id: string, signed: SignedPaymentRequest, card: OwnerCard, deps: OwnerDeps): Promise<OwnerOutcome> {
   const now = deps.now?.() ?? Date.now()
+  // The tap counter is committed only once the request is final, so a
+  // request that waits for the owner can be checked again on the next poll
+  // without looking like a copied tap.
+  let finishSun = async () => {}
   const decline = async (reason: string): Promise<OwnerOutcome> => {
+    await finishSun().catch(() => {})
     await deps.report(id, card, { status: 'declined', reason }).catch(() => {})
     return { outcome: 'declined', reason }
   }
@@ -204,9 +215,19 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
   const sun = await deps.getSun(card.deviceHash)
   if (sun) {
     if (!signed.request.sun) return decline('This card needs its tap proof (NTAG 424), and none was sent')
-    const r = verifySun(signed.request.sun, sun, { expectedUid: sun.uid, lastCounter: sun.lastCounter })
+    // Another request still waiting holds its counter too: a copy of that tap
+    // under a new request id is a replay.
+    const floor = sun.pending && sun.pending.id !== id ? Math.max(sun.lastCounter, sun.pending.counter) : sun.lastCounter
+    const r = verifySun(signed.request.sun, sun, { expectedUid: sun.uid, lastCounter: floor })
     if (!r.ok) return decline(r.reason === 'replayed' ? 'Copied or replayed tap' : 'Tap proof didn’t verify')
-    await deps.setSun(card.deviceHash, { ...sun, lastCounter: r.counter })
+    const counter = r.counter
+    await deps.setSun(card.deviceHash, { ...sun, pending: { id, counter } })
+    finishSun = async () => {
+      finishSun = async () => {}
+      const now = (await deps.getSun(card.deviceHash)) ?? sun
+      const pending = now.pending?.id === id ? undefined : now.pending
+      await deps.setSun(card.deviceHash, { ...now, lastCounter: Math.max(now.lastCounter, counter), pending })
+    }
   }
 
   const [policy, periodRemaining, escrowBalance, autoApproveCap] = await Promise.all([
@@ -242,6 +263,7 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
   await deps.markSeen(signed.request.nonce)
   try {
     const txHash = await deps.pay(card, signed.request.merchant, BigInt(signed.request.amount), signed.request.asset)
+    await finishSun().catch(() => {})
     await deps.report(id, card, { status: 'paid', txHash }).catch(() => {})
     return { outcome: 'paid', txHash }
   } catch (e) {

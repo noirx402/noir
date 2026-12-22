@@ -1,7 +1,7 @@
 import { View, TextInput, StyleSheet } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 
 interface SearchBarProps {
   value: string
@@ -31,7 +31,7 @@ export function SearchBar({
         accessibilityRole="search"
       />
       {value.length > 0 && (
-        <PressableScale onPress={() => { onChangeText(''); onClear?.() }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        <PressableScale onPress={() => { onChangeText(''); onClear?.() }} hitSlop={13}
           accessibilityLabel="Clear search"
           accessibilityHint="Clears the current search text"
           accessibilityRole="button"
@@ -48,16 +48,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: Colors.midGrey,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 44,
+    borderRadius: Layout.groupRadius,
+    paddingHorizontal: Spacing.md,
+    minHeight: 44,
     gap: Spacing.sm,
   },
   input: {
     flex: 1,
-    fontSize: 17,
+    fontSize: Type.body.fontSize,
     color: Colors.white,
-    height: '100%',
+    minHeight: 44,
     padding: 0,
   },
 })

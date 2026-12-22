@@ -1,3 +1,5 @@
+import { Platform } from 'react-native'
+
 /**
  * Design Tokens - Centralized design system constants
  * 
@@ -146,7 +148,7 @@ export const DesignTokens = {
     display: 'Jost-SemiBold',   // Wordmark, headings, balance numerals
     displayMd: 'Jost-Medium',   // Eyebrows, labels, tab labels
     displayRg: 'Jost-Regular',  // Geometric body accents
-    mono: 'monospace',          // Addresses, hashes
+    mono: Platform.OS === 'ios' ? 'Menlo' : 'monospace', // Addresses, hashes (iOS has no "monospace" family)
   },
 
   /**

@@ -10,13 +10,12 @@
  *   usable from any screen or plain module (replaces native Alert.alert,
  *   which renders as a stock Android box outside the brand).
  *
- * Both share one plain frame: an elevated near-black card with a hairline
- * border. Sheets close by swipe-down or backdrop tap (no ✕ / Cancel).
+ * Both share one plain frame: a flat grouped surface, no border. Sheets close by swipe-down or backdrop tap (no ✕ / Cancel).
  * See DESIGN.md → "Popups".
  */
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
-  View, Text, StyleSheet, Modal, Animated, Easing, Pressable, KeyboardAvoidingView, Platform, ScrollView,
+  View, Text, StyleSheet, Modal, Animated, Easing, Pressable, KeyboardAvoidingView, Platform, ScrollView, PanResponder,
   useWindowDimensions,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -25,7 +24,7 @@ import { useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Button } from '@/components/Button'
 import { PressableScale } from '@/components/brand/PressableScale'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { Colors, Spacing, FontScaleCap, Layout, Type } from '@/constants/theme'
 import { GroupedRow, GroupedSection } from '@/components/ui/List'
 
 export type PopupTone = 'brand' | 'danger' | 'success' | 'warning'
@@ -41,7 +40,7 @@ export interface PopupDetail {
   label: string
   value: string
   mono?: boolean
-  /** Gold, Jost — for the number the user is actually agreeing to. */
+  /** Semibold on its own row — for the number the user is actually agreeing to. */
   emphasis?: boolean
 }
 
@@ -155,6 +154,8 @@ export function Dialog({
   children, dismissible = true,
 }: DialogProps) {
   const { mounted, t } = usePresence(visible)
+  const insets = useSafeAreaInsets()
+  const { height } = useWindowDimensions()
 
   useEffect(() => {
     if (visible && tone === 'danger') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {})
@@ -170,11 +171,19 @@ export function Dialog({
         <Backdrop t={t} onPress={dismissible ? close : undefined} />
         <Animated.View style={[styles.dialogWrap, { opacity: t, transform: [{ scale }] }]} accessibilityViewIsModal>
           <Frame>
-            <View style={styles.dialogBody}>
-              <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={FontScaleCap.display}>{title}</Text>
-              {!!message && <Text style={styles.message}>{message}</Text>}
-              {details && details.length > 0 && <PopupDetails rows={details} />}
-              {children}
+            {/* With large text the message scrolls; the buttons stay on screen. */}
+            <View style={[styles.dialogBody, { maxHeight: height - insets.top - insets.bottom - Spacing.xxl }]}>
+              <ScrollView
+                style={styles.dialogScroll}
+                contentContainerStyle={styles.dialogScrollContent}
+                bounces={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={FontScaleCap.row}>{title}</Text>
+                {!!message && <Text style={styles.message}>{message}</Text>}
+                {details && details.length > 0 && <PopupDetails rows={details} />}
+                {children}
+              </ScrollView>
               <View style={styles.actions}>
                 {onConfirm && (
                   <Button
@@ -225,8 +234,26 @@ export function Sheet({ visible, onClose, title, subtitle, icon, tone = 'brand',
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
   const { mounted, t } = usePresence(visible)
+
+  // Swipe down on the grabber or title to close.
+  const drag = useRef(new Animated.Value(0)).current
+  const closeRef = useRef<(() => void) | null>(null)
+  closeRef.current = dismissible ? onClose : null
+  useEffect(() => { if (visible) drag.setValue(0) }, [visible, drag])
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => !!closeRef.current && g.dy > 6 && g.dy > Math.abs(g.dx),
+    onPanResponderMove: (_, g) => drag.setValue(Math.max(0, g.dy)),
+    onPanResponderRelease: (_, g) => {
+      if (closeRef.current && (g.dy > 90 || g.vy > 0.8)) closeRef.current()
+      else Animated.timing(drag, { toValue: 0, duration: 160, useNativeDriver: true }).start()
+    },
+    onPanResponderTerminate: () => {
+      Animated.timing(drag, { toValue: 0, duration: 160, useNativeDriver: true }).start()
+    },
+  })).current
+
   if (!mounted) return null
-  const translateY = t.interpolate({ inputRange: [0, 1], outputRange: [420, 0] })
+  const translateY = Animated.add(t.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), drag)
   // Never taller than the screen minus the status bar: on a 360×785dp phone
   // with large text a signature request can outgrow it, so the content
   // scrolls and the Sign / Cancel footer stays at thumb reach.
@@ -236,10 +263,25 @@ export function Sheet({ visible, onClose, title, subtitle, icon, tone = 'brand',
     <Modal transparent visible animationType="none" statusBarTranslucent onRequestClose={dismissible ? onClose : () => {}}>
       <KeyboardAvoidingView style={styles.bottom} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Backdrop t={t} onPress={dismissible ? onClose : undefined} />
-        <Animated.View style={[styles.sheetWrap, { maxHeight, transform: [{ translateY }] }]} accessibilityViewIsModal>
+        <Animated.View style={[styles.sheetWrap, { maxHeight, transform: [{ translateY }] }]} accessibilityViewIsModal onAccessibilityEscape={dismissible ? onClose : undefined}>
           <Frame sheet>
             <View style={[styles.sheetBody, { paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.sm }]}>
-              <View style={styles.handle} />
+              <View
+                {...pan.panHandlers}
+                style={styles.handleArea}
+                accessible={dismissible}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                onAccessibilityTap={dismissible ? onClose : undefined}
+              >
+                <View style={styles.handle} />
+              </View>
+              {(!!title || !!icon) && (
+                <View {...pan.panHandlers} style={styles.sheetHeader}>
+                  {icon && <PopupIcon name={icon} tone={tone} />}
+                  {!!title && <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={FontScaleCap.row}>{title}</Text>}
+                </View>
+              )}
               <ScrollView
                 style={styles.sheetScroll}
                 contentContainerStyle={styles.sheetScrollContent}
@@ -247,13 +289,7 @@ export function Sheet({ visible, onClose, title, subtitle, icon, tone = 'brand',
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
               >
-                {(!!title || !!icon) && (
-                  <View style={styles.sheetHeader}>
-                    {icon && <PopupIcon name={icon} tone={tone} />}
-                    {!!title && <Text style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={FontScaleCap.display}>{title}</Text>}
-                    {!!subtitle && <Text style={styles.message}>{subtitle}</Text>}
-                  </View>
-                )}
+                {!!subtitle && <Text style={[styles.message, styles.sheetSubtitle]}>{subtitle}</Text>}
                 {children}
               </ScrollView>
               {footer && <View style={styles.sheetFooter}>{footer}</View>}
@@ -453,12 +489,14 @@ const styles = StyleSheet.create({
   sheetFrame: { flexShrink: 1, borderTopLeftRadius: Layout.sheetRadius, borderTopRightRadius: Layout.sheetRadius },
 
   dialogWrap: { width: '100%', maxWidth: 340 },
-  dialogBody: { alignItems: 'center', paddingHorizontal: Layout.gutter, paddingTop: 20, paddingBottom: Spacing.sm },
+  dialogBody: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.lg, paddingBottom: Spacing.sm },
+  dialogScroll: { flexGrow: 0, flexShrink: 1 },
+  dialogScrollContent: { alignItems: 'center' },
 
   icon: { marginBottom: Spacing.sm },
 
   title: { ...Type.title3, color: Colors.white, textAlign: 'center' },
-  message: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', marginTop: 6, maxWidth: 320 },
+  message: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', marginTop: Spacing.sm, maxWidth: 320 },
 
   details: { alignSelf: 'stretch' },
   detailsSection: { marginTop: Spacing.md },
@@ -467,17 +505,20 @@ const styles = StyleSheet.create({
   warningIcon: { marginTop: 1 },
   warningText: { ...Type.footnote, flex: 1 },
 
-  actions: { alignSelf: 'stretch', marginTop: 20, gap: Spacing.xs },
+  actions: { alignSelf: 'stretch', marginTop: Spacing.lg, gap: Spacing.xs },
   secondary: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { ...Type.body, color: Colors.goldText },
 
   sheetWrap: { width: '100%' },
-  sheetBody: { flexShrink: 1, paddingHorizontal: Layout.gutter, paddingTop: 6 },
+  sheetBody: { flexShrink: 1, paddingHorizontal: Layout.gutter },
   sheetScroll: { flexGrow: 0, flexShrink: 1 },
   sheetScrollContent: { paddingBottom: Spacing.xs },
   // Grabber: 36×5, tertiary label, like a UISheetPresentationController.
-  handle: { alignSelf: 'center', width: Layout.grabberWidth, height: Layout.grabberHeight, borderRadius: 2.5, backgroundColor: Colors.labelTertiary, marginBottom: 12 },
-  sheetHeader: { alignItems: 'center', paddingHorizontal: Spacing.sm, paddingTop: 4 },
+  handle: { alignSelf: 'center', width: Layout.grabberWidth, height: Layout.grabberHeight, borderRadius: 2.5, backgroundColor: Colors.labelTertiary, },
+  // The whole strip is the swipe target, not just the 5dp pill.
+  handleArea: { height: 28, paddingTop: 6, marginHorizontal: -Layout.gutter },
+  sheetHeader: { alignItems: 'center', paddingHorizontal: Spacing.sm },
+  sheetSubtitle: { alignSelf: 'center' },
   sheetFooter: { marginTop: Spacing.md, gap: Spacing.xs },
   signNote: { ...Type.footnote, color: Colors.labelSecondary, textAlign: 'center', marginTop: 12 },
 })

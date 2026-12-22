@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Ionicons } from '@expo/vector-icons'
 import { Button } from '@/components/Button'
 import { TextAction } from '@/components/ui/List'
-import { Colors, Type } from '@/constants/theme'
+import { Colors, Type, Layout, Spacing } from '@/constants/theme'
 import { CARD_LIMITS } from '@/domain/x402'
 
 const SEEN_KEY = 'noir.agentIntroSeen'
@@ -114,26 +114,22 @@ export function AgentIntro({ onDone }: { onDone: () => void }) {
   )
 }
 
-// TODO(design-tokens): iOS label colours; move to designTokens with the design-system pass.
-const LABEL2 = 'rgba(235,235,245,0.6)'
-const GROUPED = Colors.groupedBg
-
 // Apple "welcome" page: centred symbol, title and lead; feature points below
 // in a grouped panel; dots + filled button pinned at the bottom.
 const styles = StyleSheet.create({
   wrap: { flex: 1 },
   scroll: { flex: 1 },
-  body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 16 },
-  art: { alignSelf: 'center', marginBottom: 16 },
-  step: { fontSize: 13, color: Colors.gold, fontWeight: '600', textAlign: 'center', marginBottom: 6, fontVariant: ['tabular-nums'] },
+  body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.md },
+  art: { alignSelf: 'center', marginBottom: Spacing.md },
+  step: { ...Type.footnote, ...Type.num, textAlign: 'center', marginBottom: Spacing.xs },
   title: { ...Type.title1, textAlign: 'center' },
-  text: { fontSize: 17, lineHeight: 22, color: LABEL2, textAlign: 'center', marginTop: 8 },
-  points: { marginTop: 24, gap: 14, padding: 16, borderRadius: 12, backgroundColor: GROUPED },
+  text: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', marginTop: Spacing.sm },
+  points: { marginTop: Spacing.lg, gap: Spacing.md, padding: Spacing.md, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
   point: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   pointIcon: { marginTop: 1 },
-  pointText: { flex: 1, fontSize: 15, color: Colors.white, lineHeight: 20 },
-  footer: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, gap: 8 },
+  pointText: { ...Type.subhead, flex: 1, color: Colors.white },
+  footer: { paddingHorizontal: Layout.gutter, paddingVertical: Spacing.sm, gap: Spacing.sm },
   dots: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingBottom: 8 },
-  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: 'rgba(235,235,245,0.3)' },
+  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: Colors.fill },
   dotOn: { backgroundColor: Colors.gold },
 })

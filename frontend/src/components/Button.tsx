@@ -11,7 +11,7 @@ import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
  * - `secondary` / `tinted`  gold at ~16% with a gold label
  * - `gray`     neutral fill, white label (Cancel, neutral alternatives)
  * - `ghost` / `plain`  text only, gold label
- * - `danger`   filled red, white label; `success` filled green
+ * - `danger`   filled red, white label; `success` filled green, dark label
  */
 type ButtonVariant = 'primary' | 'secondary' | 'tinted' | 'gray' | 'ghost' | 'plain' | 'danger' | 'success'
 type ButtonSize = 'small' | 'medium' | 'large'
@@ -68,7 +68,8 @@ export function Button({
   }
 
   const labelColor = (() => {
-    if (isDisabled) return Colors.labelTertiary
+    // A loading button keeps its own colours, so the pulse is visible at once.
+    if (disabled && !loading) return Colors.labelTertiary
     switch (variant) {
       case 'primary':
         return Colors.onGold
@@ -77,6 +78,9 @@ export function Button({
       case 'ghost':
       case 'plain':
         return Colors.goldText
+      // White on the green fill is barely readable (1.9:1); the dark label is 9:1.
+      case 'success':
+        return Colors.onGold
       default:
         return Colors.white
     }
@@ -95,7 +99,7 @@ export function Button({
           styles[variant],
           styles[size],
           isDisabled && styles.disabled,
-          isDisabled && variant !== 'ghost' && variant !== 'plain' && styles.disabledFill,
+          disabled && !loading && variant !== 'ghost' && variant !== 'plain' && styles.disabledFill,
           fullWidth && styles.fullWidth,
           style,
         ]}

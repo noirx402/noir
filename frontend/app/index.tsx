@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { View, Animated, StyleSheet } from 'react-native'
 import { useRouter } from 'expo-router'
+import { useReducedMotion } from 'react-native-reanimated'
 import { useAppStore } from '@/store/useAppStore'
 import { hasPassword } from '@/services/appPassword'
 import { Colors, Spacing } from '@/constants/theme'
@@ -28,6 +29,7 @@ export default function Index() {
     return () => { unsub?.(); clearTimeout(fallback) }
   }, [hydrated])
 
+  const reduced = useReducedMotion()
   const opacity = useRef(new Animated.Value(0)).current
   const scale = useRef(new Animated.Value(0.8)).current
   const brandOpacity = useRef(new Animated.Value(0)).current
@@ -48,6 +50,12 @@ export default function Index() {
   }, [router])
 
   useEffect(() => {
+    if (reduced) {
+      for (const v of [opacity, scale, brandOpacity]) v.setValue(1)
+      brandSlide.setValue(0)
+      setReadyToRoute(true)
+      return
+    }
     Animated.sequence([
       Animated.parallel([
         Animated.timing(opacity, { toValue: 1, duration: 400, useNativeDriver: true }),
@@ -58,7 +66,7 @@ export default function Index() {
         Animated.timing(brandSlide, { toValue: 0, duration: 300, useNativeDriver: true }),
       ]),
     ]).start(() => setReadyToRoute(true))
-  }, [opacity, scale, brandOpacity, brandSlide])
+  }, [reduced, opacity, scale, brandOpacity, brandSlide])
 
   // Route once the animation finishes, the minimum splash time elapses, AND
   // the persisted store has hydrated (so isOnboarded reflects real state).

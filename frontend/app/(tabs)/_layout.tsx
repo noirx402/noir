@@ -1,8 +1,8 @@
 import { Tabs } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
-import { View, StyleSheet, ColorValue } from 'react-native'
+import { View, Text, StyleSheet, ColorValue } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Colors, Type, Layout } from '@/constants/theme'
+import { Colors, Type, Layout, FontScaleCap } from '@/constants/theme'
 
 type IoniconName = keyof typeof Ionicons.glyphMap
 
@@ -18,9 +18,9 @@ function TabIcon({ name, color, focused }: { name: string; color: ColorValue; fo
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets()
-  // Gesture-nav phones report insets.bottom = 0; keep a minimum so labels
-  // never sit on the screen edge.
-  const bottom = Math.max(insets.bottom, 6)
+  // Labels keep 4dp clear of the system nav bar, and a minimum of 8dp from the
+  // screen edge on phones that report no inset.
+  const bottom = Math.max(insets.bottom + 4, 8)
 
   return (
     <Tabs
@@ -39,11 +39,10 @@ export default function TabLayout() {
         },
         tabBarActiveTintColor: Colors.gold,
         tabBarInactiveTintColor: Colors.labelSecondary,
-        tabBarLabelStyle: {
-          ...Type.caption2,
-          fontWeight: '500',
-          marginTop: 2,
-        },
+        // The bar has a fixed height, so its labels stop growing at the display cap.
+        tabBarLabel: ({ color, children }) => (
+          <Text style={[styles.tabLabel, { color }]} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>{children}</Text>
+        ),
         tabBarItemStyle: { minHeight: 48 },
       }}
     >
@@ -80,6 +79,7 @@ export default function TabLayout() {
 }
 
 const styles = StyleSheet.create({
+  tabLabel: { ...Type.caption2, fontWeight: '500', marginTop: 2 },
   tabIcon: {
     alignItems: 'center',
     justifyContent: 'center',

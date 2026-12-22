@@ -5,8 +5,9 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import * as Haptics from 'expo-haptics'
 import { useRouter } from 'expo-router'
 import { Transaction } from '@/types'
-import { isIncomingTx, formatAmount, formatSignedAmount } from '@/lib/txFormat'
-import { Colors, Spacing, Type, Layout } from '@/constants/theme'
+import { isIncomingTx, formatAmount, formatSignedAmount, txTitle } from '@/lib/txFormat'
+import { txCounterparty } from '@/components/ui/format'
+import { Colors, Spacing, Type, Layout, FontScaleCap } from '@/constants/theme'
 
 interface TransactionItemProps {
   transaction: Transaction
@@ -39,7 +40,9 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
   }
 
   const failed = transaction.status === 'failed'
-  const time = new Date(transaction.createdAt).toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })
+  const time = new Date(transaction.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const title = txTitle(transaction)
+  const direction = isIncoming ? 'Received' : 'Sent'
   const amountColor = failed ? Colors.labelSecondary : isIncoming ? Colors.success : Colors.white
 
   return (
@@ -47,7 +50,7 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
       style={styles.container}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`Transaction ${transaction.merchantName}, ${amountStr}, ${config.label}`}
+      accessibilityLabel={`${title}, ${direction} ${amountStr}, ${time}, ${config.label}`}
       accessibilityHint="Opens the transaction"
       testID={testID}
     >
@@ -55,11 +58,11 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
         <Ionicons name={failed ? 'close' : isIncoming ? 'arrow-down' : 'arrow-up'} size={18} color={failed ? Colors.danger : isIncoming ? Colors.success : Colors.white} />
       </View>
       <View style={styles.info}>
-        <Text style={styles.merchant} numberOfLines={1}>{transaction.merchantName}</Text>
-        <Text style={styles.meta} numberOfLines={1}>{isIncoming ? 'Received' : 'Sent'} · {time}</Text>
+        <Text style={styles.merchant} numberOfLines={1}>{title}</Text>
+        <Text style={styles.meta} numberOfLines={1}>{txCounterparty(transaction) || direction} · {time}</Text>
       </View>
       <View style={styles.amountSection}>
-        <Text style={[styles.amount, { color: amountColor }, failed && styles.struck]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{formatSignedAmount(transaction)}</Text>
+        <Text style={[styles.amount, { color: amountColor }, failed && styles.struck]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={FontScaleCap.row}>{formatSignedAmount(transaction)}</Text>
         {transaction.status !== 'confirmed' && <Text style={[styles.status, { color: config.color }]}>{config.label}</Text>}
       </View>
       <View style={styles.separator} />

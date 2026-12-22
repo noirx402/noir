@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { View, Text, StyleSheet, useWindowDimensions } from 'react-native'
+import { View, Text, StyleSheet, Linking, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { useRouter, useLocalSearchParams } from 'expo-router'
@@ -53,15 +53,17 @@ export default function ScanQrRoute() {
     if (picked.canceled || !picked.assets?.[0]?.uri) return
     try {
       const found = await scanFromURLAsync(picked.assets[0].uri, ['qr'])
-      if (!found.length) { setPhotoError('No QR code found in that picture.'); return }
+      if (!found.length) { setPhotoError('No QR code found in that picture. Try a clearer one, cropped to the code.'); return }
       handleData(found[0].data)
     } catch {
-      setPhotoError('Couldn’t read that picture.')
+      setPhotoError('Couldn’t open that picture. Try another one.')
     }
   }
 
-  if (!permission) return null
+  if (!permission) return <View style={styles.container} />
   if (!permission.granted) {
+    // Once denied for good, the system won't ask again: only Settings can turn it on.
+    const blocked = !permission.canAskAgain
     return (
       <View style={[styles.permissionScreen, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, Spacing.md) }]}>
         <View style={styles.permissionContent}>
@@ -69,13 +71,16 @@ export default function ScanQrRoute() {
           <Text style={styles.permissionTitle} accessibilityRole="header">Allow camera access</Text>
           <Text style={styles.permissionDesc}>
             Noir uses the camera only to scan QR codes: a Stellar address, a payment request or a QR Ph code.
+            {blocked ? ' Turn on Camera for Noir in Settings, then come back.' : ''}
           </Text>
           {photoError ? <Text style={styles.photoError}>{photoError}</Text> : null}
         </View>
         <View style={styles.permissionFooter}>
-          <Button label="Allow camera" icon="camera-outline" onPress={requestPermission} fullWidth />
+          {blocked
+            ? <Button label="Open Settings" icon="settings-outline" onPress={() => { Linking.openSettings().catch(() => {}) }} fullWidth />
+            : <Button label="Allow camera" icon="camera-outline" onPress={requestPermission} fullWidth />}
           <TextAction label="Choose from photos" icon="images-outline" onPress={fromPhotos} />
-          <TextAction label="Cancel" color={Colors.mutedWhite} onPress={() => router.back()} />
+          <TextAction label="Cancel" color={Colors.labelSecondary} onPress={() => router.back()} />
         </View>
       </View>
     )
@@ -91,21 +96,21 @@ export default function ScanQrRoute() {
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={handleBarcodeScanned}
       />
-      <View style={[styles.overlay, { paddingTop: insets.top + Spacing.sm, paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.md }]}>
+      <View style={[styles.overlay, { paddingTop: insets.top + Spacing.sm }]}>
         <View style={styles.header}>
           <PressableScale style={styles.close} onPress={() => router.back()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
             <Ionicons name="close" size={26} color={Colors.white} />
           </PressableScale>
           <Text style={styles.headerTitle} accessibilityRole="header">Scan QR code</Text>
-          <View style={styles.close} />
+          <View style={styles.closeSpacer} />
         </View>
         <View style={styles.scanArea}>
           <View style={[styles.scanFrame, { width: frame, height: frame }]} />
           <Text style={styles.hint}>Point the camera at a QR Ph code, a Stellar address or a payment request</Text>
         </View>
-        <View style={styles.bottom}>
-          <Button label="Choose from photos" icon="images-outline" variant="secondary" onPress={fromPhotos} accessibilityLabel="Choose a QR code from Photos" />
-          {photoError ? <Text style={styles.photoError}>{photoError}</Text> : null}
+        <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, Spacing.md) }]}>
+          {photoError ? <Text style={styles.photoError} accessibilityLiveRegion="polite">{photoError}</Text> : null}
+          <Button label="Choose from photos" icon="images-outline" variant="secondary" onPress={fromPhotos} accessibilityLabel="Choose a QR code from Photos" fullWidth />
         </View>
       </View>
     </View>
@@ -120,12 +125,14 @@ const styles = StyleSheet.create({
   permissionDesc: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', maxWidth: 320 },
   permissionFooter: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, gap: 4 },
   overlay: { flex: 1, justifyContent: 'space-between' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.sm },
-  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { ...Type.headline, color: Colors.white },
-  scanArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Layout.gutter },
+  // The camera can show anything behind these, so each carries its own dark backing.
+  close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.overlay },
+  closeSpacer: { width: 44 },
+  headerTitle: { ...Type.headline, paddingHorizontal: 12, paddingVertical: 6, borderRadius: Layout.groupRadius, overflow: 'hidden', backgroundColor: Colors.overlay },
+  scanArea: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter },
   scanFrame: { borderWidth: 3, borderColor: Colors.gold, borderRadius: 24 },
-  bottom: { alignItems: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter },
+  bottom: { alignItems: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, backgroundColor: Colors.surfaceBg },
   photoError: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
-  hint: { ...Type.subhead, color: Colors.white, marginTop: Spacing.lg, textAlign: 'center', paddingHorizontal: Spacing.xl, textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4 },
+  hint: { ...Type.subhead, color: Colors.white, marginTop: Spacing.lg, maxWidth: 320, textAlign: 'center', paddingHorizontal: 12, paddingVertical: Spacing.sm, borderRadius: Layout.groupRadius, overflow: 'hidden', backgroundColor: Colors.overlay },
 })

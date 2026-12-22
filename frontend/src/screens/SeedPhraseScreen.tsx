@@ -1,11 +1,12 @@
-import { colorWithOpacity } from '@/constants/designTokens'
 import { useState, useEffect } from 'react'
 import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { Button } from '@/components/Button'
+import { ErrorMessage } from '@/components/ErrorMessage'
+import { ScreenHeader } from '@/components/ScreenHeader'
 import { addImportedWallet } from '@/services/accounts'
 import { walletService, WalletKeys } from '@/services/wallet'
 import { usePreventScreenCapture } from 'expo-screen-capture'
@@ -27,6 +28,7 @@ export function SeedPhraseScreen({ onNext, onBack }: SeedPhraseScreenProps) {
   const [revealed, setRevealed] = useState(false)
   const [loading, setLoading] = useState(false)
   const [stage, setStage] = useState(0)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     walletService.generateMnemonic().then((m) => setPhrase(m.split(' ')))
@@ -37,6 +39,7 @@ export function SeedPhraseScreen({ onNext, onBack }: SeedPhraseScreenProps) {
     // button into its disabled/loading state.
     if (loading) return
     setStage(0)
+    setFailed(false)
     setLoading(true)
     // Key derivation is CPU-heavy and blocks the JS thread — put the
     // full-screen progress up first so the app never looks frozen.
@@ -50,68 +53,55 @@ export function SeedPhraseScreen({ onNext, onBack }: SeedPhraseScreenProps) {
       await onNext(keys)
     } catch (e) {
       logger.error('Failed to save keys:', e)
+      setFailed(true)
       setLoading(false)
     }
   }
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <PressableScale onPress={onBack} style={styles.backBtn}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="chevron-back" size={26} color={Colors.white} />
-        </PressableScale>
-
-        <Text style={styles.title}>Write down your recovery phrase</Text>
-        <Text style={styles.subtitle}>
-          These 12 words are the only way back into your wallet. Keep them offline, in order.
+      <ScreenHeader variant="large" title="Your recovery phrase" onBackPress={onBack} />
+      <ScrollView style={styles.flex} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <Text style={styles.lead}>
+          Write down these 12 words in order and keep them offline. They’re the only way back into your wallet.
         </Text>
-
-        <View style={styles.warningBox}>
-          <Ionicons name="shield-outline" size={20} color={Colors.warning} />
-          <Text style={styles.warningText}>
-            Anyone with this phrase can take all your funds. Screenshots and copying are blocked here.
-          </Text>
-        </View>
 
         <View style={styles.phraseBox}>
           {!revealed ? (
-            <PressableScale style={styles.revealBtn} onPress={() => setRevealed(true)}
-              accessibilityLabel="Show"
+            <PressableScale
+              style={styles.revealBtn}
+              onPress={() => setRevealed(true)}
+              disabled={phrase.length === 0}
+              accessibilityLabel="Reveal recovery phrase"
             >
-              <Ionicons name="eye-outline" size={24} color={Colors.gold} />
-              <Text style={styles.revealText}>Tap to reveal phrase</Text>
+              <Ionicons name="eye-outline" size={28} color={Colors.goldText} />
+              <Text style={styles.revealText}>Tap to reveal</Text>
+              <Text style={styles.revealHint}>Make sure nobody can see your screen.</Text>
             </PressableScale>
           ) : (
             <View style={styles.phraseGrid}>
               {phrase.map((word, i) => (
-                <View key={i} style={styles.wordRow}>
-                  <Text style={styles.wordNum}>{i + 1}.</Text>
-                  <Text style={styles.word} numberOfLines={1}>{word}</Text>
+                <View key={i} style={styles.wordRow} accessible accessibilityLabel={`Word ${i + 1}, ${word}`}>
+                  <Text style={styles.wordNum}>{i + 1}</Text>
+                  <Text style={styles.word} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{word}</Text>
                 </View>
               ))}
             </View>
           )}
         </View>
 
-        {revealed && (
-          <Text style={styles.copyNote}>
-            Copying is disabled on purpose — the clipboard syncs across your devices and is
-            readable by other apps. Write the words down instead.
+        <View style={styles.note}>
+          <Ionicons name="shield-outline" size={18} color={Colors.warning} />
+          <Text style={styles.noteText}>
+            Anyone with these words can take your funds. Screenshots and copying are blocked here, so use pen and paper.
           </Text>
-        )}
-
-        <View style={styles.actions}>
-          <Button
-            label="I’ve written it down"
-            onPress={handleConfirm}
-            loading={loading}
-            disabled={!revealed}
-          />
         </View>
       </ScrollView>
+
+      <View style={styles.footer}>
+        {failed && <ErrorMessage variant="inline" message="Couldn’t save the wallet on this phone. Try again." />}
+        <Button label="I’ve written it down" onPress={handleConfirm} loading={loading} disabled={!revealed} fullWidth />
+      </View>
 
       <ProcessingOverlay
         visible={loading}
@@ -128,20 +118,19 @@ const GENERATE_STEPS = ['Deriving your keys', 'Encrypting them on this phone', '
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  scrollContent: { padding: Spacing.lg, paddingTop: Spacing.md, flexGrow: 1 },
-  backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
-  title: { ...Type.title1, marginTop: Spacing.md },
-  subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
-  warningBox: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.lg },
-  warningText: { flex: 1, fontSize: 13, color: Colors.labelSecondary, lineHeight: 19 },
-  phraseBox: { backgroundColor: Colors.midGrey, borderRadius: 12, padding: Spacing.md, marginTop: Spacing.lg, minHeight: 180, alignItems: 'center', justifyContent: 'center' },
-  revealBtn: { alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.xl },
-  revealText: { fontSize: 17, color: Colors.gold, fontWeight: FontWeight.semibold },
-  // Two columns: room for the longest BIP39 words (8 letters) — never wraps.
-  phraseGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: Spacing.sm, width: '100%' },
-  wordRow: { flexDirection: 'row', alignItems: 'center', width: '50%', paddingVertical: 6, paddingRight: Spacing.sm },
-  wordNum: { fontSize: 13, color: Colors.mutedWhite, width: 24, textAlign: 'right', marginRight: 4 },
-  word: { flex: 1, fontSize: 17, color: Colors.white, fontWeight: FontWeight.medium },
-  copyNote: { fontSize: 13, color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.md, lineHeight: 18 },
-  actions: { marginTop: Spacing.xl, gap: Spacing.md },
+  flex: { flex: 1 },
+  body: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingBottom: Spacing.lg },
+  lead: { ...Type.body, color: Colors.labelSecondary, marginBottom: Spacing.lg },
+  phraseBox: { backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, padding: Spacing.md, minHeight: 264, justifyContent: 'center' },
+  revealBtn: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.xs },
+  revealText: { ...Type.headline, color: Colors.goldText, marginTop: Spacing.xs },
+  revealHint: { ...Type.footnote, textAlign: 'center' },
+  // Two columns: room for the longest BIP39 words (8 letters), so none wraps.
+  phraseGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  wordRow: { flexDirection: 'row', alignItems: 'baseline', width: '50%', paddingVertical: Spacing.sm, paddingRight: Spacing.sm, gap: Spacing.sm },
+  wordNum: { ...Type.footnote, ...Type.num, minWidth: 20, textAlign: 'right' },
+  word: { ...Type.headline, flex: 1 },
+  note: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md, paddingHorizontal: Layout.gutter },
+  noteText: { ...Type.footnote, flex: 1 },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { View, Text, StyleSheet, Share } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
-import { Colors, Spacing, FontSize, Fonts, Type } from '@/constants/theme'
+import { Colors, Spacing, Fonts, Type, FontScaleCap } from '@/constants/theme'
 import { buildPaymentRequestUri } from '@/lib/paymentQr'
 import { formatAmount } from '@/lib/txFormat'
 import { useHorizonPayments } from '@/hooks/useHorizonPayments'
@@ -55,7 +55,7 @@ export function PaymentRequestQr({ address, amountXlm, onPaid }: PaymentRequestQ
         <QRCode value={uri} size={208} backgroundColor={Colors.white} color={Colors.black} />
       </View>
       {amountXlm ? (
-        <Text style={styles.amount}>{formatAmount(Math.round(amountXlm * 100))} <Text style={styles.asset}>XLM</Text></Text>
+        <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={FontScaleCap.display}>{formatAmount(Math.round(amountXlm * 100))} <Text style={styles.asset}>XLM</Text></Text>
       ) : null}
       <View style={styles.statusRow} accessibilityLiveRegion="polite">
         {status === 'live' ? <VerifyingPulse size={16} /> : null}
@@ -70,11 +70,11 @@ export function PaymentRequestQr({ address, amountXlm, onPaid }: PaymentRequestQ
 }
 
 const styles = StyleSheet.create({
-  wrap: { alignItems: 'center', gap: 14 },
+  wrap: { alignItems: 'center', gap: Spacing.md },
   qrCard: { padding: Spacing.md, backgroundColor: Colors.white, borderRadius: 20 },
   amount: { ...Type.display, fontSize: 34, lineHeight: 42 },
-  asset: { fontWeight: '500', fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
+  asset: { ...Type.title3, fontFamily: Fonts.displayRg, color: Colors.labelSecondary },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  status: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  hint: { fontSize: FontSize.xs, color: Colors.mutedWhite },
+  status: { ...Type.subhead, flexShrink: 1, textAlign: 'center' },
+  hint: { ...Type.footnote, textAlign: 'center' },
 })

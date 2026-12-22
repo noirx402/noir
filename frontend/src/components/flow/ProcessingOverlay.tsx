@@ -58,8 +58,8 @@ export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle
         {steps && steps.length > 0 && (
           <View style={styles.steps} accessibilityRole="list">
             {steps.map((s) => (
-              <View key={s.label} style={styles.stepRow}>
-                <View style={[styles.stepDot, s.state === 'done' && styles.stepDotDone, s.state === 'active' && styles.stepDotActive]}>
+              <View key={s.label} style={styles.stepRow} accessible accessibilityLabel={`${s.label}, ${s.state === 'done' ? 'done' : s.state === 'active' ? 'in progress' : 'waiting'}`}>
+                <View style={styles.stepDot}>
                   {s.state === 'done' && <Ionicons name="checkmark" size={16} color={Colors.gold} />}
                   {s.state === 'active' && <VerifyingPulse size={14} />}
                 </View>
@@ -78,15 +78,13 @@ export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle
 const styles = StyleSheet.create({
   container: { flex: 1, justifyContent: 'space-between', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.lg },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm },
-  title: { ...Type.title2, textAlign: 'center', marginTop: Spacing.lg },
-  subtitle: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', maxWidth: 320 },
+  title: { ...Type.title2, alignSelf: 'stretch', textAlign: 'center', marginTop: Spacing.lg },
+  subtitle: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', alignSelf: 'stretch' },
   // Steps sit in one inset-grouped block, like an iOS progress checklist.
-  steps: { gap: 14, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.md, marginBottom: Spacing.md, backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius },
+  steps: { gap: Spacing.md, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.md, marginBottom: Spacing.md, backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius },
   stepRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stepDot: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
-  stepDotDone: {},
-  stepDotActive: {},
   stepLabel: { ...Type.body, flexShrink: 1 },
   stepLabelPending: { color: Colors.labelSecondary },
-  footnote: { ...Type.footnote, textAlign: 'center' },
+  footnote: { ...Type.footnote, alignSelf: 'stretch', textAlign: 'center' },
 })

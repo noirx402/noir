@@ -16,7 +16,7 @@ import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { DesignTokens, colorWithOpacity } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, BorderRadius, Type } from '@/constants/theme'
 import { ToastType } from '@/types'
 
 interface ToastProps {
@@ -201,7 +201,7 @@ const styles = StyleSheet.create({
     elevation: 12,
   },
   card: {
-    backgroundColor: Colors.cardBg,
+    backgroundColor: Colors.elevatedBg,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
     overflow: 'hidden',
@@ -224,15 +224,13 @@ const styles = StyleSheet.create({
   },
   textWrap: { flex: 1 },
   title: {
-    fontSize: 15,
-    fontWeight: FontWeight.semibold,
+    ...Type.subhead,
+    fontWeight: '600',
     color: Colors.white,
   },
   message: {
-    fontSize: 13,
-    color: Colors.mutedWhite,
+    ...Type.footnote,
     marginTop: 2,
-    lineHeight: FontSize.xs * DesignTokens.typography.lineHeight.normal,
   },
   close: {
     width: 44,

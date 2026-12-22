@@ -3,7 +3,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { PressableScale } from '@/components/brand/PressableScale'
 import * as Haptics from 'expo-haptics'
 import { useRouter } from 'expo-router'
-import { Colors, Spacing, Type, Layout } from '@/constants/theme'
+import { Colors, Spacing, Type, Layout, FontScaleCap } from '@/constants/theme'
 import { ReactNode } from 'react'
 
 interface ScreenHeaderProps {
@@ -39,7 +39,7 @@ export function ScreenHeader({
   }
 
   // Large: iOS large-title layout — nav row (back + actions) with the title
-  // left-aligned underneath at 34/41 bold.
+  // left-aligned underneath (Type.largeTitle, Jost).
   if (variant === 'large') {
     return (
       <View style={styles.largeWrap} testID={testID}>
@@ -51,7 +51,7 @@ export function ScreenHeader({
           ) : <View />}
           {rightAction}
         </View>
-        <Text style={styles.largeTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} accessibilityRole="header">{title}</Text>
+        <Text style={styles.largeTitle} numberOfLines={2} maxFontSizeMultiplier={FontScaleCap.display} accessibilityRole="header">{title}</Text>
         {subtitle && <Text style={styles.largeSubtitle} numberOfLines={2}>{subtitle}</Text>}
       </View>
     )
@@ -86,11 +86,11 @@ export function ScreenHeader({
       </View>
 
       <View style={styles.centerSection}>
-        <Text style={titleStyle} numberOfLines={1} accessibilityRole="header">
+        <Text style={titleStyle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={FontScaleCap.row} accessibilityRole="header">
           {title}
         </Text>
         {subtitle && (
-          <Text style={styles.subtitle} numberOfLines={1}>
+          <Text style={styles.subtitle} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.row}>
             {subtitle}
           </Text>
         )}
@@ -111,7 +111,6 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xs,
     minHeight: Layout.navBarHeight + Spacing.sm,
   },
-  containerLarge: {},
   containerMinimal: {
     paddingVertical: 0,
   },
@@ -140,7 +139,6 @@ const styles = StyleSheet.create({
     color: Colors.white,
     textAlign: 'center',
   },
-  titleLarge: {},
   titleMinimal: {
     ...Type.subhead,
     fontWeight: '600',

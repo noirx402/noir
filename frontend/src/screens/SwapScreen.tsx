@@ -11,6 +11,7 @@ import { useRouter, useGlobalSearchParams } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { Colors, Spacing, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { GroupedSection, ListRow, TextAction } from '@/components/ui/List'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { NumericKeypad } from '@/components/NumericKeypad'
@@ -18,7 +19,7 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { SignSheet } from '@/components/popup/Popup'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
-import { AssetChip, AmountText } from '@/screens/SendScreen'
+import { AssetChip, AmountText, exactAmount, formatAvailable, isUnconfirmed } from '@/screens/SendScreen'
 import { useAppStore } from '@/store/useAppStore'
 import { stellarService } from '@/services/stellar-service'
 import { KNOWN_ASSETS, knownAsset } from '@/domain/assets'
@@ -27,6 +28,7 @@ import { spendableBalance, minimumBalance, toStellarAmount, BASE_FEE_XLM } from 
 import { TRUSTLINE_RESERVE_XLM, swapTokens } from '@/lib/tokens'
 import { openReceipt } from '@/lib/receipt'
 
+const fmt = formatAvailable
 const idOf = (a: SwapAsset) => (a === 'native' ? 'native' : `${a.code}:${a.issuer}`)
 
 export function SwapScreen() {
@@ -59,6 +61,9 @@ export function SwapScreen() {
   const [quote, setQuote] = useState<{ receive: string; path: SwapAsset[]; for: string } | null>(null)
   const [quoting, setQuoting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The price couldn't be fetched: offer another go (bumping `attempt` asks again). */
+  const [quoteFailed, setQuoteFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -77,23 +82,25 @@ export function SwapScreen() {
   useEffect(() => {
     setQuote(null)
     setError(null)
-    if (amountNum <= 0 || sameAsset(from, to)) return
+    setQuoteFailed(false)
+    // Also clears “Getting a price…” when the amount is deleted mid-quote.
+    if (amountNum <= 0 || sameAsset(from, to)) { setQuoting(false); return }
     let live = true
     setQuoting(true)
     const t = setTimeout(async () => {
       try {
         const q = await stellarService.swapQuote({ from, to, amount: toStellarAmount(amountNum) })
         if (!live) return
-        if (!q || Number(q.receive) <= 0) setError(`No market for ${swapLabel(from)} → ${swapLabel(to)} right now.`)
+        if (!q || Number(q.receive) <= 0) setError(`Nobody is trading ${swapLabel(from)} for ${swapLabel(to)} at this amount right now. Try a smaller amount or another token.`)
         else setQuote({ ...q, for: key })
       } catch {
-        if (live) setError('Couldn’t get a price from Stellar. Check your connection.')
+        if (live) { setError('Couldn’t get a price from Stellar. Check your connection and try again.'); setQuoteFailed(true) }
       } finally {
         if (live) setQuoting(false)
       }
     }, 400)
     return () => { live = false; clearTimeout(t) }
-  }, [key])
+  }, [key, attempt])
 
   const min = quote ? safeMin(quote.receive) : null
   const ready = !!quote && quote.for === key && !!min && !tooMuch && !xlmShort && amountNum > 0
@@ -115,19 +122,23 @@ export function SwapScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       openReceipt(router, {
         title: `Swapped ${swapLabel(from)} → ${swapLabel(to)}`,
-        amountCents: Math.round(amountNum * 100),
+        // Not rounded to cents: the receipt shows every decimal that was swapped.
+        amountCents: amountNum * 100,
         assetCode: swapLabel(from),
         direction: 'out',
         status: 'confirmed',
         createdAt: new Date().toISOString(),
         counterpartyLabel: 'Received at least',
-        counterparty: `${min} ${swapLabel(to)}`,
+        counterparty: `${exactAmount(min)} ${swapLabel(to)}`,
         hash,
         note: 'Swapped on the Stellar DEX',
       })
     } catch (e: any) {
       setConfirm(false)
-      setError(e?.message ?? String(e))
+      const raw = e?.message ? String(e.message) : String(e)
+      setError(isUnconfirmed(raw)
+        ? 'Stellar didn’t answer in time, so this swap may still go through. Check your balances before you try again.'
+        : raw)
     } finally {
       setBusy(false)
     }
@@ -137,7 +148,7 @@ export function SwapScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScreenHeader title="Swap" onBackPress={() => router.back()} />
-      <View style={styles.area}>
+      <ScrollView style={styles.flex} contentContainerStyle={styles.area} alwaysBounceVertical={false} showsVerticalScrollIndicator={false}>
         <View style={styles.pair}>
           <AssetChip code={swapLabel(from)} asset={from} onPress={() => setPicking(picking === 'from' ? null : 'from')} />
           <PressableScale onPress={flip} accessibilityRole="button" accessibilityLabel="Swap direction" style={styles.flip}>
@@ -145,54 +156,62 @@ export function SwapScreen() {
           </PressableScale>
           <AssetChip code={swapLabel(to)} asset={to} onPress={() => setPicking(picking === 'to' ? null : 'to')} />
         </View>
-        {picking && (
-          <ScrollView style={styles.list} nestedScrollEnabled showsVerticalScrollIndicator={false}>
-            {list.map((o, i) => {
+        {picking ? (
+          <GroupedSection first header={picking === 'from' ? 'Pay with' : 'Get'} style={styles.stretch}>
+            {list.map((o) => {
               const on = sameAsset(o.asset, picking === 'from' ? from : to)
               return (
-                <PressableScale key={idOf(o.asset)} style={[styles.option, i > 0 && styles.optionSep]} onPress={() => choose(o.asset)} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${picking === 'from' ? 'Pay with' : 'Get'} ${swapLabel(o.asset)}`}>
-                  <TokenIcon asset={o.asset} size={32} />
-                  <View style={styles.optionBody}>
-                    <Text style={styles.optionText} numberOfLines={1}>{swapLabel(o.asset)}</Text>
-                    <Text style={styles.optionSub} numberOfLines={1}>{o.sub}</Text>
-                  </View>
-                  {on ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : null}
-                </PressableScale>
+                <ListRow
+                  key={idOf(o.asset)}
+                  iconNode={<TokenIcon asset={o.asset} size={30} />}
+                  title={swapLabel(o.asset)}
+                  subtitle={o.sub}
+                  right={on ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : undefined}
+                  onPress={() => choose(o.asset)}
+                  accessibilityLabel={`${picking === 'from' ? 'Pay with' : 'Get'} ${swapLabel(o.asset)}, ${o.sub}${on ? ', selected' : ''}`}
+                />
               )
             })}
-          </ScrollView>
+          </GroupedSection>
+        ) : (
+          <>
+            <AmountText value={amount} asset={swapLabel(from)} />
+            <View style={styles.availRow}>
+              <Text style={styles.avail} numberOfLines={1} adjustsFontSizeToFit>Available {fmt(available)} {swapLabel(from)}</Text>
+              <PressableScale style={styles.maxPill} onPress={() => setAmount(toStellarAmount(available))} disabled={available <= 0} accessibilityRole="button" accessibilityLabel="Swap the maximum">
+                <Text style={styles.maxText}>Max</Text>
+              </PressableScale>
+            </View>
+            {/* Why this is less than Send shows: the new token locks some XLM. */}
+            {addsTrustline && from === 'native' ? <Text style={styles.fee} maxFontSizeMultiplier={FontScaleCap.row}>{TRUSTLINE_RESERVE_XLM} XLM is set aside to add {swapLabel(to)}</Text> : null}
+            {/* Always one line tall, so the amount doesn't jump when the price lands. */}
+            <Text style={styles.receive} maxFontSizeMultiplier={FontScaleCap.row} accessibilityLiveRegion="polite">
+              {quoting ? 'Getting a price…' : quote ? `You get about ${fmt(Number(quote.receive))} ${swapLabel(to)}` : ' '}
+            </Text>
+            <Text style={styles.fee} maxFontSizeMultiplier={FontScaleCap.row}>
+              Network fee {toStellarAmount(BASE_FEE_XLM * (addsTrustline ? 2 : 1))} XLM{addsTrustline && from !== 'native' ? `. Adding ${swapLabel(to)} sets aside ${TRUSTLINE_RESERVE_XLM} XLM.` : ''}
+            </Text>
+            {error ? <View style={styles.stretch}><ErrorMessage message={error} variant="inline" /></View>
+              : tooMuch ? <Text style={styles.warn}>You have {exactAmount(available)} {swapLabel(from)} to swap. Enter a smaller amount.</Text>
+              : xlmShort ? <Text style={styles.warn}>{addsTrustline ? `Getting ${swapLabel(to)} sets aside ${TRUSTLINE_RESERVE_XLM} XLM, plus the fee. Add XLM first.` : 'You need a little XLM for the network fee. Add XLM first.'}</Text>
+              : null}
+            {quoteFailed ? <TextAction label="Try again" icon="refresh" onPress={() => setAttempt((n) => n + 1)} /> : null}
+          </>
         )}
-        <AmountText value={amount} asset={swapLabel(from)} />
-        <View style={styles.availRow}>
-          <Text style={styles.avail} numberOfLines={1} adjustsFontSizeToFit>Available {fmt(available)} {swapLabel(from)}</Text>
-          <PressableScale style={styles.maxPill} onPress={() => setAmount(toStellarAmount(available))} disabled={available <= 0} accessibilityRole="button" accessibilityLabel="Swap the maximum">
-            <Text style={styles.maxText}>Max</Text>
-          </PressableScale>
-        </View>
-        <Text style={styles.receive} numberOfLines={2} maxFontSizeMultiplier={FontScaleCap.row}>
-          {quoting ? 'Getting a price…' : quote ? `You get ≈ ${fmt(Number(quote.receive))} ${swapLabel(to)}` : ' '}
-        </Text>
-        <Text style={styles.fee} maxFontSizeMultiplier={FontScaleCap.row}>
-          Network fee {toStellarAmount(BASE_FEE_XLM * (addsTrustline ? 2 : 1))} XLM{addsTrustline ? ` · adds ${swapLabel(to)} (${TRUSTLINE_RESERVE_XLM} XLM reserve)` : ''}
-        </Text>
-        {error ? <ErrorMessage message={error} variant="inline" />
-          : tooMuch ? <Text style={styles.warn}>More than you have</Text>
-          : xlmShort ? <Text style={styles.warn}>{addsTrustline ? `Getting ${swapLabel(to)} sets aside ${TRUSTLINE_RESERVE_XLM} XLM, plus the fee. Add XLM first.` : 'You need a little XLM for the network fee.'}</Text>
-          : null}
-      </View>
-      <NumericKeypad value={amount} onChangeValue={setAmount} allowDecimal />
+      </ScrollView>
+      <NumericKeypad value={amount} onChangeValue={(v) => { setPicking(null); setAmount(v) }} allowDecimal />
       <View style={styles.footer}>
         <Button label="Review swap" onPress={() => setConfirm(true)} disabled={!ready} fullWidth />
       </View>
 
       <SignSheet
         visible={confirm}
-        title={`Swap ${toStellarAmount(amountNum)} ${swapLabel(from)}?`}
+        title={`Swap ${exactAmount(amountNum)} ${swapLabel(from)} for ${swapLabel(to)}?`}
         message="The swap goes through only if you get at least the minimum."
         warning="Prices move. If the price drops below the minimum, nothing is swapped but the network fee is still spent."
         details={quote && min ? [
-          { label: 'You get about', value: `${quote.receive} ${swapLabel(to)}` },
-          { label: `Minimum (${DEFAULT_SLIPPAGE_BPS / 100}% slippage)`, value: `${min} ${swapLabel(to)}`, emphasis: true },
+          { label: 'You get about', value: `${exactAmount(quote.receive)} ${swapLabel(to)}` },
+          { label: `At least (${DEFAULT_SLIPPAGE_BPS / 100}% less)`, value: `${exactAmount(min)} ${swapLabel(to)}`, emphasis: true },
           { label: 'Rate', value: `1 ${swapLabel(from)} ≈ ${rate(toStellarAmount(amountNum), quote.receive).toPrecision(4)} ${swapLabel(to)}` },
           { label: 'Route', value: [swapLabel(from), ...quote.path.map(swapLabel), swapLabel(to)].join(' → ') },
           ...(to !== 'native' ? [{ label: `${swapLabel(to)} issuer`, value: knownAsset(network, to)?.domain ?? short(to.issuer), mono: !knownAsset(network, to) }] : []),
@@ -218,28 +237,19 @@ function safeMin(receive: string): string | null {
   try { return minReceive(receive) } catch { return null }
 }
 function short(g: string) { return `${g.slice(0, 4)}…${g.slice(-4)}` }
-function fmt(n: number) {
-  return n >= 1 ? (Math.floor(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) : n.toLocaleString('en-US', { maximumFractionDigits: 7 })
-}
-
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  area: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Layout.gutter, minHeight: 0 },
+  flex: { flex: 1 },
+  stretch: { alignSelf: 'stretch' },
+  area: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.sm },
   pair: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.xs, maxWidth: '100%' },
   flip: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  // Inset-grouped picker, capped so the keypad never leaves the screen.
-  list: { alignSelf: 'stretch', flexGrow: 0, maxHeight: 176, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
-  option: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: Layout.rowHeightCompact, paddingHorizontal: Layout.gutter, paddingVertical: 8 },
-  optionSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.separator, marginLeft: Layout.gutter, paddingLeft: 0 },
-  optionBody: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
-  optionText: { ...Type.body, color: Colors.white },
-  optionSub: { ...Type.footnote, flexShrink: 1, color: Colors.labelSecondary, textAlign: 'right' },
   availRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, maxWidth: '100%' },
   avail: { ...Type.subhead, flexShrink: 1, color: Colors.labelSecondary, fontVariant: ['tabular-nums'] },
   maxPill: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, backgroundColor: Colors.groupedBg },
-  maxText: { ...Type.subhead, fontWeight: '600', color: Colors.gold },
-  receive: { ...Type.headline, color: Colors.white, textAlign: 'center', fontVariant: ['tabular-nums'] },
-  fee: { ...Type.footnote, color: Colors.labelTertiary, textAlign: 'center' },
-  warn: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
+  maxText: { ...Type.subhead, fontWeight: '600', color: Colors.goldText },
+  receive: { ...Type.headline, alignSelf: 'stretch', color: Colors.white, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  fee: { ...Type.footnote, alignSelf: 'stretch', color: Colors.labelTertiary, textAlign: 'center' },
+  warn: { ...Type.footnote, alignSelf: 'stretch', color: Colors.warning, textAlign: 'center' },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

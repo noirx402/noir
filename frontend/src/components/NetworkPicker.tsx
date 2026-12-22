@@ -5,7 +5,7 @@ import * as Haptics from 'expo-haptics'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { useAppStore } from '@/store/useAppStore'
 import { confirmNetworkSwitch } from '@/lib/networkSwitch'
-import { Colors, Spacing, FontSize, Fonts, Gradient } from '@/constants/theme'
+import { Colors, Spacing, Gradient, Type, FontScaleCap } from '@/constants/theme'
 
 type Net = 'testnet' | 'mainnet'
 
@@ -22,7 +22,11 @@ const NETWORKS: { key: Net; label: string; sub: string; color: string }[] = [
  * Choosing the other network still goes through confirmNetworkSwitch.
  * Network colours live only here — never on buttons (DESIGN.md → Color).
  */
-export function NetworkPicker({ align = 'left' }: { align?: 'left' | 'right' }) {
+export function NetworkPicker({ align = 'left', compact }: {
+  align?: 'left' | 'right'
+  /** Dot + name without the chevron, for the crowded Home bar. */
+  compact?: boolean
+}) {
   const network = useAppStore((s) => s.network) as Net
   const setNetwork = useAppStore((s) => s.setNetwork)
   const chip = useRef<View>(null)
@@ -52,15 +56,15 @@ export function NetworkPicker({ align = 'left' }: { align?: 'left' | 'right' }) 
     <>
       <View ref={chip} collapsable={false} style={styles.chipWrap}>
       <PressableScale
-        style={styles.chip}
+        style={[styles.chip, compact && styles.chipCompact]}
         onPress={open}
         accessibilityRole="button"
         accessibilityLabel={`Network: ${active.label}. Change network`}
         accessibilityState={{ expanded: !!anchor }}
       >
         <View style={[styles.dot, { backgroundColor: active.color }]} />
-        <Text style={styles.chipText} numberOfLines={1}>{active.label}</Text>
-        <Ionicons name={anchor ? 'chevron-up' : 'chevron-down'} size={13} color={Colors.mutedWhite} />
+        <Text style={styles.chipText} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>{active.label}</Text>
+        {!compact && <Ionicons name={anchor ? 'chevron-up' : 'chevron-down'} size={13} color={Colors.mutedWhite} />}
       </PressableScale>
       </View>
 
@@ -98,15 +102,16 @@ export function NetworkPicker({ align = 'left' }: { align?: 'left' | 'right' }) 
 }
 
 const styles = StyleSheet.create({
-  // flex-start so the chip hugs its text in a column parent; the 4dp vertical
-  // padding brings the 36dp chip's touch area to 44dp.
-  chipWrap: { alignSelf: 'flex-start', paddingVertical: 4 },
+  // flex-start so the chip hugs its text in a column parent; the 5dp vertical
+  // padding brings the 34dp chip's touch area to 44dp.
+  chipWrap: { alignSelf: 'flex-start', paddingVertical: 5 },
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     minHeight: 34, paddingHorizontal: 12, borderRadius: 999, backgroundColor: Colors.fillTertiary,
   },
+  chipCompact: { paddingHorizontal: 10 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  chipText: { fontSize: 13, color: Colors.white, fontWeight: '500' },
+  chipText: { ...Type.footnote, color: Colors.white, fontWeight: '500' },
   backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: Colors.overlayLight },
   menu: {
     // iOS context menu: elevated surface, 13dp corners, soft shadow, no border.
@@ -118,6 +123,6 @@ const styles = StyleSheet.create({
   itemDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.separator },
   dotLg: { width: 10, height: 10, borderRadius: 5 },
   itemText: { flex: 1 },
-  itemLabel: { fontSize: 17, color: Colors.white },
-  itemSub: { fontSize: 13, color: Colors.mutedWhite, marginTop: 2 },
+  itemLabel: { ...Type.body },
+  itemSub: { ...Type.footnote, marginTop: 1 },
 })

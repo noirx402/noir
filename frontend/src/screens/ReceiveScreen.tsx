@@ -24,7 +24,8 @@ import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { keypadValueToNumber } from '@/lib/keypadInput'
 import { openReceipt } from '@/lib/receipt'
 import { startLocalTx, settleLocalTx } from '@/lib/localTx'
-import { formatAmount } from '@/lib/txFormat'
+import { exactAmount, shortAddr, groupAddress } from '@/screens/SendScreen'
+import { ErrorState } from '@/components/ui/ErrorState'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { TextAction } from '@/components/ui/List'
 import { Button } from '@/components/Button'
@@ -45,7 +46,6 @@ export function ReceiveScreen() {
   const token = params.asset ? balance.tokens?.find((t) => `${t.code}:${t.issuer}` === params.asset) : undefined
   const [mode, setMode] = useState<ReceiveMode>('address')
   const [showQr, setShowQr] = useState(false)
-  const [selectedAsset, setSelectedAsset] = useState<'XLM'>('XLM')
   const [amount, setAmount] = useState('')
   const [nfcState, setNfcState] = useState<'idle' | 'scanning' | 'processing'>('idle')
   const [nfcError, setNfcError] = useState('')
@@ -58,7 +58,7 @@ export function ReceiveScreen() {
     title: '',
   })
 
-  const address = user?.stellarPublicKey || 'GABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'
+  const address = user?.stellarPublicKey ?? ''
   const balanceAmount = balance.xlm
 
   const amountUnits = keypadValueToNumber(amount)
@@ -71,7 +71,7 @@ export function ReceiveScreen() {
 
   const shareAddress = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-    await Share.share({ message: `Send ${selectedAsset} to me on Noir: ${address}` })
+    await Share.share({ message: `Send ${token?.code ?? 'XLM'} to me on Noir: ${address}` })
   }
 
   const handleNfcReceive = useCallback(async () => {
@@ -165,7 +165,7 @@ export function ReceiveScreen() {
       setAmount('')
       openReceipt(router, {
         title: 'NFC payment received',
-        amountCents: Math.round(amountUnits * 100),
+        amountCents: amountUnits * 100, // unrounded: the receipt shows every decimal
         assetCode: 'XLM',
         direction: 'in',
         // Submitted, not yet final — the receipt says so honestly.
@@ -192,6 +192,22 @@ export function ReceiveScreen() {
 
   const name = user?.displayName?.trim() || 'My wallet'
 
+  // Never show an address or a QR that isn't this wallet's.
+  if (!address) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ScreenHeader title="Receive" onBackPress={() => router.back()} />
+        <ErrorState
+          icon="wallet-outline"
+          tone="neutral"
+          title="No wallet on this phone yet"
+          message="Create or import a wallet first, then you can receive here."
+          primary={{ label: 'Go back', onPress: () => router.back() }}
+        />
+      </SafeAreaView>
+    )
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <ScreenHeader title="Receive" onBackPress={() => router.back()} />
@@ -209,22 +225,22 @@ export function ReceiveScreen() {
             <View style={styles.qrCard}>
               <QRCode value={token ? buildPaymentRequestUri({ destination: address, asset: { code: token.code, issuer: token.issuer } }) : address} size={qrSize} backgroundColor={Colors.white} color={Colors.black} />
             </View>
-            <PressableScale style={styles.addressBox} onPress={copyAddress} accessibilityRole="button" accessibilityLabel="Copy address">
-              <Text style={styles.fullAddress} selectable>{address}</Text>
+            <PressableScale style={styles.addressBox} onPress={copyAddress} accessibilityRole="button" accessibilityLabel={`Your address ${address}. Copy`}>
+              <Text style={styles.fullAddress}>{groupAddress(address)}</Text>
             </PressableScale>
             <View style={styles.netNote}>
               <Ionicons name="information-circle-outline" size={16} color={network === 'mainnet' ? Colors.mainnet : Colors.testnet} />
-              <Text style={styles.netNoteText} numberOfLines={2}>Only send Stellar assets on {network === 'mainnet' ? 'Mainnet' : 'Testnet'}</Text>
+              <Text style={styles.netNoteText}>Only send Stellar assets on {network === 'mainnet' ? 'Mainnet' : 'Testnet'}</Text>
             </View>
             {token ? (
-              <Text style={styles.balanceLine}>Receiving {token.code} · issuer {token.issuer.slice(0, 4)}…{token.issuer.slice(-4)}. Balance {Number(token.balance).toLocaleString()} {token.code}</Text>
+              <Text style={styles.balanceLine}>This QR asks for {token.code} (issuer {shortAddr(token.issuer, 4, 4)}). You have {exactAmount(token.balance)} {token.code}.</Text>
             ) : (
-              <Text style={styles.balanceLine}>Balance {balanceAmount.toLocaleString()} XLM{balance.tokens?.length ? ` · also accepts ${balance.tokens.map((t) => t.code).join(', ')}` : ''}</Text>
+              <Text style={styles.balanceLine}>You have {exactAmount(balanceAmount)} XLM.{balance.tokens?.length ? ` You can also receive ${balance.tokens.map((t) => t.code).join(', ')}.` : ''}</Text>
             )}
           </ScrollView>
           <View style={styles.footerRow}>
-            <View style={styles.flex1}><Button label="Copy" icon="copy-outline" onPress={copyAddress} fullWidth /></View>
-            <View style={styles.flex1}><Button label="Share" icon="share-outline" variant="secondary" onPress={shareAddress} fullWidth /></View>
+            <View style={styles.flex1}><Button label="Copy" icon="copy-outline" onPress={copyAddress} accessibilityLabel="Copy address" fullWidth /></View>
+            <View style={styles.flex1}><Button label="Share" icon="share-outline" variant="secondary" onPress={shareAddress} accessibilityLabel="Share address" fullWidth /></View>
           </View>
         </>
       )}
@@ -241,7 +257,7 @@ export function ReceiveScreen() {
                 setAmount('')
                 openReceipt(router, {
                   title: 'QR payment received',
-                  amountCents: Math.round(p.amountXlm * 100),
+                  amountCents: p.amountXlm * 100,
                   assetCode: 'XLM',
                   direction: 'in',
                   status: 'confirmed',
@@ -277,7 +293,7 @@ export function ReceiveScreen() {
           <AmountEntry
             value={amount}
             onChangeValue={(v) => { setNfcError(''); setNotLinked(false); setFundCardId(null); setAmount(v) }}
-            caption="Paid from the card’s balance"
+            caption="Paid in XLM from the card’s own wallet, not its tap balance"
             error={nfcError || null}
             quickAmounts={[5, 10, 25, 50]}
             ctaLabel="Tap card to receive"
@@ -297,7 +313,7 @@ export function ReceiveScreen() {
         visible={nfcState !== 'idle'}
         variant={nfcState === 'scanning' ? 'nfc' : 'verify'}
         title={nfcState === 'scanning' ? 'Hold the card to your phone' : 'Authorizing payment'}
-        subtitle={`Receiving ${formatAmount(Math.round(amountUnits * 100))} XLM`}
+        subtitle={`Receiving ${exactAmount(amountUnits)} XLM`}
         steps={[
           { label: nfcState === 'scanning' ? 'Waiting for card' : 'Card detected', state: nfcState === 'scanning' ? 'active' : 'done' },
           { label: 'Agent signs the payment', state: nfcState === 'processing' ? 'active' : 'pending' },
@@ -325,10 +341,10 @@ const styles = StyleSheet.create({
   // QR on white, in a rounded card (like Wallet's pass barcode).
   qrCard: { padding: Spacing.md, backgroundColor: Colors.white, borderRadius: 20 },
   addressBox: { alignSelf: 'stretch', paddingHorizontal: Layout.gutter, paddingVertical: 12, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
-  fullAddress: { fontFamily: Fonts.mono, fontSize: 14, lineHeight: 20, color: Colors.white, textAlign: 'center' },
-  netNote: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+  fullAddress: { ...Type.subhead, fontFamily: Fonts.mono, color: Colors.white, textAlign: 'center' },
+  netNote: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, maxWidth: '100%' },
   netNoteText: { ...Type.footnote, flexShrink: 1 },
-  balanceLine: { ...Type.footnote, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  balanceLine: { ...Type.footnote, alignSelf: 'stretch', textAlign: 'center', fontVariant: ['tabular-nums'] },
   footerRow: { flexDirection: 'row', gap: Spacing.sm, paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
   nfcPrompt: { ...Type.subhead, textAlign: 'center', paddingHorizontal: Spacing.xl, paddingTop: Spacing.md },
 })

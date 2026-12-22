@@ -76,7 +76,7 @@ const styles = StyleSheet.create({
   message: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', maxWidth: 320 },
   detailsToggle: { minHeight: 44, justifyContent: 'center', marginTop: 4 },
   detailsLink: { ...Type.subhead, color: Colors.goldText },
-  raw: { alignSelf: 'stretch', fontFamily: Fonts.mono, fontSize: 12, color: Colors.labelSecondary, backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, padding: Spacing.md - 4 },
+  raw: { ...Type.caption1, alignSelf: 'stretch', fontFamily: Fonts.mono, backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, padding: Spacing.md - 4 },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md, gap: 4 },
   tag: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: Colors.fillTertiary, marginTop: 4 },
   tagDot: { width: 7, height: 7, borderRadius: 4 },

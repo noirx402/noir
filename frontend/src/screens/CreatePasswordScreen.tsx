@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { View, Text, StyleSheet, TextInput, KeyboardAvoidingView, Platform, ScrollView } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { View, Text, StyleSheet, TextInput, Keyboard, KeyboardAvoidingView, Platform, ScrollView } from 'react-native'
 import { unlockCopy } from '@/lib/unlockCopy'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -8,7 +8,7 @@ import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { NewPasswordFields, isNewPasswordReady } from '@/components/NewPasswordFields'
 import { hasPassword, setPassword, verifyPassword } from '@/services/appPassword'
-import { Colors, Spacing, FontSize, Fonts, Type } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { ProcessingOverlay, afterOverlayPaints, stepsAt } from '@/components/flow/ProcessingOverlay'
 
@@ -35,12 +35,17 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
 
   const canSave = isNewPasswordReady(pw, confirm) && (!isChange || current.length > 0) && !saving
 
+  const inFlight = useRef(false)
   const save = async () => {
-    if (!canSave) return
+    if (!canSave || inFlight.current) return
+    inFlight.current = true
     setSaving(true)
     setError(null)
-    // Password hashing blocks the JS thread — show the progress screen first.
+    // Password hashing blocks the JS thread for seconds: drop the keyboard and
+    // give a slow phone time to put the progress screen up first.
+    Keyboard.dismiss()
     await afterOverlayPaints()
+    await new Promise((resolve) => setTimeout(resolve, 200))
     try {
       if (isChange) {
         const result = await verifyPassword(current)
@@ -59,6 +64,8 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
     } catch (e: any) {
       setError(e?.message ?? 'Could not save your password. Try again.')
       setSaving(false)
+    } finally {
+      inFlight.current = false
     }
   }
 
@@ -66,15 +73,19 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
 
   return (
     <SafeAreaView style={styles.container}>
-      {onBack ? <ScreenHeader title={isChange ? 'Change password' : 'Wallet password'} onBackPress={onBack} /> : null}
+      {/* A pushed settings screen gets the compact bar; the forced first-run one looks like onboarding. */}
+      <ScreenHeader
+        variant={onBack ? 'default' : 'large'}
+        title={isChange ? 'Change password' : 'Create a password'}
+        showBack={!!onBack}
+        onBackPress={onBack}
+      />
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Ionicons name="key-outline" size={44} color={Colors.gold} style={styles.keyIcon} />
-          <Text style={styles.title}>{isChange ? 'Change wallet password' : 'Create wallet password'}</Text>
-          <Text style={styles.subtitle}>
+        <ScrollView style={styles.flex} contentContainerStyle={[styles.body, !!onBack && styles.bodyPushed]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Text style={styles.lead}>
             {isChange
               ? 'Enter your current password, then choose a new one.'
-              : `You’ll use this to unlock Noir. You can also turn on ${unlockCopy.setupHint} in Security settings.`}
+              : `You’ll use it to unlock Noir. You can also turn on ${unlockCopy.setupHint} in Security settings.`}
           </Text>
 
           {isChange && (
@@ -85,7 +96,7 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
                 value={current}
                 onChangeText={(v) => { setError(null); setCurrent(v) }}
                 placeholder="Current password"
-                placeholderTextColor={Colors.mutedWhite}
+                placeholderTextColor={Colors.labelTertiary}
                 secureTextEntry
                 autoFocus
                 autoCapitalize="none"
@@ -133,19 +144,18 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex: { flex: 1 },
-  body: { paddingHorizontal: 20, paddingTop: Spacing.xl, paddingBottom: Spacing.xl },
-  keyIcon: { alignSelf: 'center', marginBottom: Spacing.lg },
-  title: { ...Type.title1, textAlign: 'center' },
-  subtitle: { fontSize: 15, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 21, marginTop: Spacing.sm, marginBottom: Spacing.xl },
+  body: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.lg },
+  bodyPushed: { paddingTop: Spacing.sm },
+  lead: { ...Type.body, color: Colors.labelSecondary, marginBottom: Spacing.lg },
   field: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    backgroundColor: Colors.groupedBg, borderRadius: 12, borderWidth: 1, borderColor: 'transparent',
+    backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, borderWidth: 1, borderColor: 'transparent',
     paddingHorizontal: Spacing.md, minHeight: 54, marginBottom: Spacing.md,
   },
   fieldActive: { borderColor: colorWithOpacity(Colors.gold, 0.6) },
-  input: { flex: 1, color: Colors.white, fontSize: 17, paddingVertical: Spacing.md },
-  error: { color: Colors.danger, fontSize: 13, marginTop: -Spacing.xs, marginBottom: Spacing.md },
-  note: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
-  noteText: { flex: 1, color: Colors.mutedWhite, fontSize: 13, lineHeight: 18 },
-  footer: { paddingHorizontal: 20, paddingBottom: Spacing.lg },
+  input: { flex: 1, color: Colors.white, fontSize: Type.body.fontSize, paddingVertical: Spacing.md },
+  error: { ...Type.footnote, color: Colors.danger, marginBottom: Spacing.md },
+  note: { flexDirection: 'row', gap: Spacing.sm },
+  noteText: { ...Type.footnote, flex: 1 },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

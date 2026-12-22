@@ -80,8 +80,8 @@ const styles = StyleSheet.create({
   container: { flex: 1, justifyContent: 'flex-end', paddingBottom: Spacing.sm },
   amountBlock: { flex: 1, minHeight: 96, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter },
   amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, maxWidth: '100%' },
-  // Large and light, like the Apple Cash amount entry.
-  amount: { ...Type.display, fontSize: 56, lineHeight: 64, flexShrink: 1 },
+  // Large, like the Apple Cash amount entry.
+  amount: { ...Type.display, fontSize: 56, lineHeight: 68, flexShrink: 1 },
   amountEmpty: { color: Colors.labelTertiary },
   asset: { ...Type.title3, fontFamily: Fonts.displayRg, color: Colors.labelSecondary },
   caption: { ...Type.subhead, marginTop: 4, textAlign: 'center' },

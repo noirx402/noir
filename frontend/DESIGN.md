@@ -66,8 +66,13 @@ Styles carry a default colour (white; `subhead`/`footnote`/`caption*` secondary)
 | `subhead` | 15/20 | regular | Descriptions, small buttons, segmented labels |
 | `footnote` | 13/18 | regular | Section headers/footers, row subtitles |
 | `caption1` / `caption2` | 12/16, 11/13 | regular | Quick-action and tab labels |
-| `display` | 48/58 | Jost Medium | Hero balance; amount entry uses 56 |
+| `display` | 48/58 | Jost Medium | Hero balance; amount entry uses 56/68, card faces 36/44. Keep line height at 1.2× the size or Jost's commas clip |
 | `amount` | 17/22 | medium, tabular | Amounts in rows |
+
+**Amounts.** Lists and the Home balance use `formatListAmount` (`ui/format`):
+always 2 decimals, cut rather than rounded up, `<0.01` when a balance is too
+small to show. The token's own screen uses `formatFullAmount` (up to 7).
+A balance still loading is `…`; one that couldn't be read is `—`, never `0.00`.
 
 Sentence case everywhere. All numbers use tabular figures (`Type.num`).
 Geometry-bound text takes `maxFontSizeMultiplier={FontScaleCap.*}`; everything
@@ -93,14 +98,14 @@ else scales freely (check at font scale 1.3).
 | Lists | `ui/List`: `ListSection` (header/footer/`raised`/`first`), `ListRow` (icon tile — `iconColor` tint, gold by default — subtitle, `value`/`valueSub`, chevron, switch via `right`), `KeyValueRow` (wraps; `mono`, `copy`, `emphasis`), `ListControl` (label + control), `IconTile`, `PageTitle`, `SectionLabel`, `TextAction`. Legacy aliases: `Group`, `GroupedSection`, `GroupRow`, `GroupValueRow`, `GroupedRow`, `GroupControl`. |
 | Card face | `ui/CardFace` — Wallet-style card (ISO ratio, fits 360dp) |
 | Coins | `TokenIcon` (`tokenLogo()`); `brand/CurrencyToken` delegates to it |
-| Mode pickers | `ui/Segmented` — iOS segmented control (fill track, `Colors.thumb`) |
+| Mode pickers | `ui/Segmented` — 44dp segmented control (fill track, `Colors.thumb`) |
 | Headers | `ScreenHeader` (`variant="large"` = large title under the nav row) |
 | Errors / blocked | `ui/ErrorState` (+ `NetworkTag`) |
 | Empty lists | `EmptyState` (glyph · title · one line · tinted action) |
-| Network | `NetworkPicker` — fill chip + context menu, always confirms |
-| Accounts | `WalletSwitcher` — in Profile and as the Home account sheet |
+| Network | `NetworkPicker` — fill chip + context menu, always confirms (`compact` = no chevron, for Home) |
+| Accounts | `WalletSwitcher` — in Profile and as the Home account sheet. Edit shows the remove buttons; the phrase is named only when there is more than one |
 | Popups | `popup/Popup`: `Dialog`, `Sheet`, `SignSheet`, `popup.confirm/sign/notice()` — never `Alert.alert` |
-| Amounts | `flow/AmountEntry` (light 56pt amount, fill chips, keypad, button), `NumericKeypad` (60dp keys; 56 below 780dp tall, 52 below 700dp) |
+| Amounts | `flow/AmountEntry` (56pt amount, fill chips, keypad, button), `NumericKeypad` (60dp keys; 56 below 780dp tall, 52 below 700dp) |
 | Progress | `flow/ProcessingOverlay` (steps in a grouped block), `brand/VerifyingPulse` — never a bare spinner |
 | Brand moment | `brand/BrandMark`, `brand/BrandBackdrop` |
 
@@ -110,19 +115,22 @@ rows, icons sit in a rounded-square tile; quick actions are circles.
 ### Popups & sheets
 
 Dialog: `cardBg`, 14dp corners, title3 question, subhead context, one button +
-plain "Cancel". Sheets: grabber 36×5, 14dp top corners, close by swipe/backdrop.
+plain "Cancel". Sheets: grabber 36×5, 14dp top corners, close by swiping the grabber
+or title down, or by the backdrop. A popup opened from inside a sheet is a
+`Dialog` rendered in that sheet, not `popup.*` (iOS shows one modal per host).
 **Signing is always a bottom sheet** (`SignSheet` / `popup.sign()`).
 
 ## 7. Patterns
 
-- **Wallet home**: network chip · account (opens the Accounts sheet) ·
-  scan/bell → "Total balance" + light 48pt amount + freshness + address pill →
+- **Wallet home**: account (left, takes the free width, opens the Accounts
+  sheet) · compact network chip · scan/bell → "Total balance" + 48pt amount + freshness + address pill →
   five tinted circular quick actions (Send solid gold) → segmented
   Assets/Activity/Cards → one grouped section.
 - **Settings**: large title, Apple-ID-style account row, sections with
   gold-tinted icon tiles, destructive action alone in the last section.
 - **Money screens**: asset chip (with `TokenIcon`) → big amount → Available/Max
   → chips → keypad → one button. **Review**: grouped `KeyValueRow`s → Confirm.
+- **History rows**: what happened (`txTitle`) · who with + when · signed amount.
 - **Errors** (`ErrorState`): glyph · title · one sentence · one primary · plain
   secondary · "Technical details".
 - **Status** is coloured text (or a coloured dot), not a boxed pill.
@@ -161,7 +169,7 @@ No entrance animations on content. Honour `useReducedMotion()` (no scale).
 - When a device is detected, the glow should "pulse" or expand.
 
 #### 9.2.2 Typography for Amounts
-- Use `Type.display` (light, tabular) for transaction amounts — see §4.
+- Use `Type.display` (Jost, tabular) for transaction amounts — see §4.
 - Primary Currency: **PHP (₱)**. Secondary (dimmed): **XLM**.
 
 #### 9.2.3 Animations

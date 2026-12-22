@@ -9,19 +9,16 @@ import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { useAppStore } from '@/store/useAppStore'
 import { Keypair } from '@stellar/stellar-sdk/axios'
-import { x402, buildAgentPolicy, tokenLabel, defaultCardPolicy, CARD_LIMITS, type CardTokenChoice } from '@/domain/x402'
+import { x402, buildAgentPolicy, tokenLabel, defaultCardPolicy, CARD_LIMITS, DeviceOwnedByOtherWalletError, type CardTokenChoice } from '@/domain/x402'
 import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/services/paymentRelay'
 import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
 import { describeContractError } from '@/domain/contractErrors'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { Colors, FontScaleCap, Layout, Spacing, Type } from '@/constants/theme'
 import { Group, GroupControl, GroupRow, GroupValueRow } from '@/components/ui/List'
 import { CardFace } from '@/components/ui/CardFace'
-import { colorWithOpacity } from '@/constants/designTokens'
 import { Toast } from '@/components/Toast'
 import { TransactionItem } from '@/components/TransactionItem'
-import { EmptyState } from '@/components/EmptyState'
-import { LinearGradient } from 'expo-linear-gradient'
 import { logger } from '@/lib/logger'
 import { useHorizonPayments } from '@/hooks/useHorizonPayments'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
@@ -50,7 +47,7 @@ export function AgentDetailScreen() {
   const { user, devices, transactions, removeDevice, network: storeNetwork } = useAppStore()
   const [agent, setAgent] = useState<AgentWallet | null>(null)
   const [agentIndex, setAgentIndex] = useState<number | null>(null)
-  const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'info'; title: string; message?: string }>({
+  const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'info' | 'error'; title: string; message?: string }>({
     visible: false, type: 'success', title: '',
   })
   const [escrowBalance, setEscrowBalance] = useState<bigint | null>(null)
@@ -66,6 +63,11 @@ export function AgentDetailScreen() {
   // Real on-chain state from agent_registry — not just "we hold a local key".
   const [chainStatus, setChainStatus] = useState<AgentChainStatus | null>(null)
   const authorized = chainStatus === 'active'
+  // Frozen from this phone: Unfreeze is the way back (it re-applies limits), not a bare Authorize.
+  const [frozenByOwner, setFrozenByOwner] = useState(false)
+  useEffect(() => {
+    if (device) x402.isFrozen(device.deviceUidHash).then(setFrozenByOwner, () => {})
+  }, [device, chainStatus])
   // Registered card with no agent policy on-chain: frozen by its owner (or not yet synced).
   const frozen = chainStatus === 'missing' && device?.status === 'active'
   const autoSyncTried = useRef(false)
@@ -144,7 +146,7 @@ export function AgentDetailScreen() {
       })
       if (result?.outcome === 'registered') {
         setChainStatus('active')
-        setToast({ visible: true, type: 'success', title: 'Synced', message: 'Agent registered on-chain automatically' })
+        setToast({ visible: true, type: 'success', title: 'Card authorized', message: 'Its agent is now registered on Stellar.' })
         await loadAgent()
       } else if (result?.outcome === 'failed' || result?.outcome === 'skipped') {
         logger.warn('agent auto-sync:', result.outcome, result.reason)
@@ -177,7 +179,7 @@ export function AgentDetailScreen() {
       const { walletService } = await import('@/services/wallet')
       const keys = await walletService.loadKeys()
       if (!keys?.stellarSecret || !keys.agentPublic) {
-        setToast({ visible: true, type: 'info', title: 'Missing Keys', message: 'No wallet keys found' })
+        setToast({ visible: true, type: 'error', title: 'No wallet keys', message: 'This phone has no keys for your wallet. Import it again, then retry.' })
         return
       }
       await x402.registerDeviceAndAgentOnChain({
@@ -186,15 +188,15 @@ export function AgentDetailScreen() {
         agentPublicKey: agent?.publicKey ?? device.agentPublicKey ?? keys.agentPublic,
       })
       await loadAgent()
-      setToast({ visible: true, type: 'success', title: 'Registered', message: 'Device and agent registered on-chain' })
+      setToast({ visible: true, type: 'success', title: 'Card authorized', message: 'It can pay as soon as it has a balance.' })
     } catch (e: any) {
       const msg = e?.message ?? ''
       // x402 already treats AlreadyRegistered as success; #4 from agent_registry
       // is InvalidPolicy, so only #3 / the named error mean "already on-chain".
       if (msg.includes('AlreadyRegistered') || msg.includes('Error(Contract, #3)')) {
-        setToast({ visible: true, type: 'info', title: 'Already Registered', message: 'This device was already on-chain' })
+        setToast({ visible: true, type: 'info', title: 'Already authorized', message: 'This card was already registered on Stellar.' })
       } else {
-        setToast({ visible: true, type: 'info', title: 'Registration Failed', message: msg })
+        setToast({ visible: true, type: 'error', title: 'Couldn’t authorize the card', message: e instanceof DeviceOwnedByOtherWalletError ? e.message : describeContractError('agent_registry', e) })
       }
     } finally {
       setRegistering(false)
@@ -248,9 +250,9 @@ export function AgentDetailScreen() {
       logger.warn('unlinkDevice failed:', e?.message)
       setToast({
         visible: true,
-        type: 'info',
-        title: 'Remove failed',
-        message: `${describeContractError('payment_escrow', e)} Your device and funds are unchanged where the step did not complete — you can retry safely.`,
+        type: 'error',
+        title: 'Couldn’t revoke the card',
+        message: `${describeContractError('payment_escrow', e)} The card stays here until every step is done, so you can safely try again.`,
       })
     } finally {
       setRemoving(false)
@@ -277,9 +279,9 @@ export function AgentDetailScreen() {
       autoSyncTried.current = true // don't silently re-register a card the owner froze
       setChainStatus('missing')
       setPolicy(null)
-      setToast({ visible: true, type: 'success', title: 'Card frozen', message: 'The next tap will be refused on-chain.' })
+      setToast({ visible: true, type: 'success', title: 'Card frozen', message: 'Stellar will refuse its next tap.' })
     } catch (e: any) {
-      setToast({ visible: true, type: 'info', title: 'Freeze failed', message: describeContractError('agent_registry', e) })
+      setToast({ visible: true, type: 'error', title: 'Couldn’t freeze the card', message: describeContractError('agent_registry', e) })
     } finally {
       setLimitsBusy(null)
     }
@@ -331,7 +333,7 @@ export function AgentDetailScreen() {
       await loadAgent()
       setToast({ visible: true, type: 'success', title: frozen ? 'Card unfrozen' : 'Limits saved' })
     } catch (e: any) {
-      setToast({ visible: true, type: 'info', title: 'Couldn’t save limits', message: describeContractError('agent_registry', e) })
+      setToast({ visible: true, type: 'error', title: 'Couldn’t save limits', message: describeContractError('agent_registry', e) })
     } finally {
       setLimitsBusy(null)
     }
@@ -362,7 +364,7 @@ export function AgentDetailScreen() {
       }, 'push')
     } catch (e: any) {
       logger.warn('withdrawEscrow failed:', e?.message)
-      setToast({ visible: true, type: 'info', title: 'Withdrawal failed', message: describeContractError('payment_escrow', e) })
+      setToast({ visible: true, type: 'error', title: 'Couldn’t withdraw', message: describeContractError('payment_escrow', e) })
     } finally {
       setWithdrawing(false)
     }
@@ -405,17 +407,17 @@ export function AgentDetailScreen() {
   const balanceXlm = totalCents == null ? '—' : formatAmount(totalCents)
   const limitText = policy === null ? '—'
     : policy.maxAmountStroops === 0n ? 'No limit'
-    : `${formatAmount(Number(policy.maxAmountStroops / 100_000n))} ${unit} per payment`
+    : `${formatAmount(Number(policy.maxAmountStroops / 100_000n))} ${unit}`
   const xlmOf = (v: bigint) => formatAmount(Number(v / 100_000n))
-  const dailyText = policy === null ? '—' : policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} ${unit} a day`
+  const dailyText = policy === null ? '—' : policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} ${unit}`
   const leftText = !dailyLeft || dailyLeft.remaining === null ? null
     : `${xlmOf(dailyLeft.remaining)} ${unit} · resets ${dailyLeft.resetsAt?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? ''}`
   const statusText = chainStatus === null ? 'Checking Stellar…'
-    : authorized ? 'Authorized on-chain'
+    : authorized ? 'Authorized on Stellar'
     : chainStatus === 'expired' ? 'Authorization expired'
-    : chainStatus === 'mismatch' ? 'Different agent on-chain'
+    : chainStatus === 'mismatch' ? 'Different agent on Stellar'
     : registering ? 'Syncing to Stellar…' : 'Not authorized'
-  const statusColor = authorized ? Colors.success : chainStatus === null || registering ? Colors.mutedWhite : Colors.warning
+  const statusColor = authorized ? Colors.success : chainStatus === null || registering ? Colors.labelSecondary : Colors.warning
   // One funding action: "Top up" funds the agent wallet, which taps pay from.
   const openFund = () => router.push({ pathname: '/agent-fund/[id]', params: { id: device!.id } })
   const explorer = (pub: string) =>
@@ -438,9 +440,9 @@ export function AgentDetailScreen() {
         title={device.label}
         onBackPress={() => router.back()}
         rightAction={
-          <View style={styles.live} accessibilityLabel={liveStatus === 'live' ? 'Live updates on' : 'Live updates reconnecting'}>
-            <View style={[styles.liveDot, { backgroundColor: liveStatus === 'live' ? Colors.success : Colors.mutedWhite }]} />
-            <Text style={[styles.liveText, liveStatus === 'live' && { color: Colors.success }]}>{liveStatus === 'live' ? 'Live' : 'Sync'}</Text>
+          <View style={styles.live} accessible accessibilityLabel={liveStatus === 'live' ? 'Live updates on' : 'Live updates reconnecting'}>
+            <View style={[styles.liveDot, { backgroundColor: liveStatus === 'live' ? Colors.success : Colors.labelTertiary }]} />
+            <Text style={[styles.liveText, liveStatus === 'live' && { color: Colors.success }]} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>{liveStatus === 'live' ? 'Live' : 'Sync'}</Text>
           </View>
         }
       />
@@ -460,7 +462,7 @@ export function AgentDetailScreen() {
           statusColor={statusColor}
           style={styles.card}
         />
-        {chainStatus === 'missing' && !registering && (
+        {chainStatus === 'missing' && !registering && !frozenByOwner && (
           <Button label="Authorize on Stellar" onPress={handleRegister} fullWidth style={styles.authorize} />
         )}
 
@@ -475,7 +477,7 @@ export function AgentDetailScreen() {
 
         <Group header="Activity">
           {agentTxs.length === 0 ? (
-            <Text style={[Type.footnote, styles.empty]}>No payments yet. Tap this card on a Noir terminal, or use NFC tap on the Receive screen.</Text>
+            <Text style={styles.empty}>No payments yet. Tap this card on another phone running Noir to pay.</Text>
           ) : (
             <View style={styles.txs}>{agentTxs.map((tx) => <TransactionItem key={tx.id} transaction={tx} />)}</View>
           )}
@@ -507,7 +509,7 @@ export function AgentDetailScreen() {
           <>
             <Group
               header={frozen ? 'Unfreeze with limits' : 'Change limits'}
-              footer={`Taps on another phone reach this one for approval. Under the auto-approve amount, a fresh NTAG 424 tap to someone you’ve paid before pays at once; anything else you confirm here. The daily limit is enforced on Stellar.${escrowBalance === 0n ? ' The tap balance is empty, so you can switch the token.' : ''}`}
+              footer={`When this card is tapped on another phone, you approve the payment here. Up to the amount you pay without asking, a verified NTAG 424 tap to someone you’ve paid before goes through at once. Stellar enforces the limits.${escrowBalance === 0n ? ' You can switch the token because the tap balance is empty.' : ''}`}
             >
               {escrowBalance === 0n && (
                 <GroupControl label="Pays with" value={tokenChoice === 'keep' ? unit : tokenChoice}>
@@ -593,9 +595,9 @@ export function AgentDetailScreen() {
 
 function QuickAction({ icon, label, onPress, disabled }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <PressableScale style={[styles.quick, disabled && styles.dimmed]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}>
-      <View style={styles.quickDisc}><Ionicons name={icon} size={22} color={Colors.gold} /></View>
-      <Text style={styles.quickLabel} numberOfLines={2} maxFontSizeMultiplier={1.3}>{label}</Text>
+    <PressableScale style={[styles.quick, disabled && styles.dimmed]} onPress={onPress} disabled={disabled} pressedScale={0.95} accessibilityRole="button" accessibilityLabel={label}>
+      <View style={styles.quickDisc}><Ionicons name={icon} size={22} color={Colors.goldText} /></View>
+      <Text style={styles.quickLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.3}>{label}</Text>
     </PressableScale>
   )
 }
@@ -604,19 +606,19 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   scroll: { flex: 1 },
   scrollContent: { paddingHorizontal: Layout.gutter },
-  live: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  live: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, paddingRight: Spacing.sm },
   liveDot: { width: 6, height: 6, borderRadius: 3 },
-  liveText: { fontSize: 13, color: Colors.labelSecondary, fontWeight: '500' },
-  card: { marginTop: 8 },
-  authorize: { marginTop: 16 },
+  liveText: { ...Type.footnote },
+  card: { marginTop: Spacing.sm },
+  authorize: { marginTop: Spacing.md },
   // Up to four actions share the row evenly, so it fits a 360 dp phone.
-  quickRow: { flexDirection: 'row', justifyContent: 'center', paddingTop: 24 },
-  quick: { flex: 1, maxWidth: 88, alignItems: 'center', gap: 8 },
-  quickDisc: { width: 50, height: 50, borderRadius: 25, backgroundColor: Colors.groupedBg, alignItems: 'center', justifyContent: 'center' },
-  quickLabel: { fontSize: 13, color: Colors.white, textAlign: 'center' },
+  quickRow: { flexDirection: 'row', justifyContent: 'center', paddingTop: Spacing.lg },
+  quick: { flex: 1, maxWidth: 88, alignItems: 'center', gap: Spacing.sm },
+  quickDisc: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.goldTint, alignItems: 'center', justifyContent: 'center' },
+  quickLabel: { ...Type.caption1, color: Colors.white, textAlign: 'center', paddingHorizontal: 2 },
   dimmed: { opacity: 0.4 },
-  empty: { paddingHorizontal: 16, paddingVertical: 14 },
-  txs: { paddingHorizontal: 16 },
-  saveLimits: { marginTop: 16 },
-  revoke: { marginTop: 32 },
+  empty: { ...Type.subhead, padding: Layout.gutter },
+  txs: { paddingHorizontal: Layout.gutter },
+  saveLimits: { marginTop: Spacing.md },
+  revoke: { marginTop: Spacing.xl },
 })

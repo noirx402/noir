@@ -10,7 +10,7 @@ import Animated, {
   Easing,
   useReducedMotion,
 } from 'react-native-reanimated'
-import { Colors, Spacing, FontSize, FontWeight } from '@/constants/theme'
+import { Colors, Spacing, Type } from '@/constants/theme'
 
 const NOIR_MARK = require('../../../assets/noir-mark.png')
 
@@ -88,8 +88,8 @@ export function VerifyingPulse({ size = 176, label, color = Colors.gold }: Verif
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center' },
   label: {
-    fontSize: FontSize.sm,
-    fontWeight: FontWeight.medium,
+    ...Type.subhead,
+    fontWeight: '500',
     marginTop: Spacing.sm,
     textAlign: 'center',
   },
@@ -99,8 +99,8 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   compactLabel: {
-    fontSize: FontSize.sm,
-    fontWeight: FontWeight.medium,
+    ...Type.subhead,
+    fontWeight: '500',
   },
 })
 

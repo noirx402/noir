@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect } from 'react'
 import { View, Text, StyleSheet, ScrollView, Platform, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -14,9 +13,8 @@ import { stellarService } from '@/services/stellar-service'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
-import { PressableScale } from '@/components/brand/PressableScale'
 import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Layout } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { Group, GroupRow } from '@/components/ui/List'
 import { logger } from '@/lib/logger'
 import { openReceipt } from '@/lib/receipt'
@@ -226,7 +224,7 @@ export function MerchantPosScreen() {
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
       }
-      setLastError(err?.message ?? 'Unknown error')
+      setLastError(err?.message ?? 'The payment didn’t go through. Check Activity before you try again.')
       setPaymentState('idle')
     } finally {
       setAwaitingOwner(false)
@@ -327,10 +325,11 @@ export function MerchantPosScreen() {
   const pulseSize = Math.round(Math.min(160, screenW * 0.4, screenH * 0.18))
   const waitingForCard = mode === 'receive' && paymentState === 'processing'
   const hint = mode === 'receive'
-    ? 'Hold the payer’s card to the back of the phone'
+    // The amount is entered as XLM, but a card linked elsewhere is charged in its own token.
+    ? `Tap the payer’s card to take this amount.${relayConfigured() ? ' A card from another wallet may pay it in USDC.' : ''}`
     : mode === 'send'
-      ? 'Hold the recipient’s card to the back of the phone'
-      : 'Show a QR the payer scans with any Stellar wallet'
+      ? 'Tap the recipient’s card to pay its owner.'
+      : 'Show a QR code the payer scans with any Stellar wallet.'
 
   return (
     <SafeAreaView style={styles.container}>
@@ -392,7 +391,7 @@ export function MerchantPosScreen() {
           <View style={styles.footer}>
             {mode === 'receive' ? (
               <Button
-                label={paymentState === 'processing' ? (awaitingOwner ? 'Waiting for the card’s owner…' : agentMode ? 'Agent signing…' : 'Processing…') : 'Ready to tap'}
+                label={paymentState === 'processing' ? (awaitingOwner ? 'Waiting for the card’s owner…' : agentMode ? 'Agent signing…' : 'Processing…') : 'Tap card to charge'}
                 onPress={handleTap}
                 disabled={!isActive || paymentState === 'processing'}
                 loading={paymentState === 'processing'}
@@ -403,7 +402,7 @@ export function MerchantPosScreen() {
             ) : mode === 'send' ? (
               <Button label="Tap card to pay" icon="radio" onPress={handleTapSend} disabled={!isActive || sendState !== 'idle'} fullWidth />
             ) : (
-              <Button label="Show QR" icon="qr-code-outline" onPress={() => setShowQr(true)} disabled={!isActive} fullWidth />
+              <Button label="Show QR code" icon="qr-code-outline" onPress={() => setShowQr(true)} disabled={!isActive} fullWidth />
             )}
           </View>
         </>
@@ -426,10 +425,10 @@ export function MerchantPosScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: Layout.gutter },
+  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter },
   segment: { marginHorizontal: Layout.gutter, marginTop: Spacing.xs },
   qrArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingVertical: Spacing.lg, paddingHorizontal: Layout.gutter },
-  hint: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 20, maxWidth: 320 },
+  hint: { ...Type.subhead, textAlign: 'center', maxWidth: 320 },
   claim: { marginTop: 0, marginHorizontal: Layout.gutter, marginBottom: Spacing.sm },
-  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

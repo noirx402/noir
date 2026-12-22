@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, Fonts, Layout, Type } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { Group, GroupValueRow } from '@/components/ui/List'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { ScreenHeader } from '@/components/ScreenHeader'
@@ -59,7 +59,7 @@ export function CardTapProofScreen() {
       setCurrent(cfg)
       setMetaKey(''); setFileKey('')
     } catch (e: any) {
-      setError(e?.message ?? 'Couldn’t read the card.')
+      setError(e?.message ?? 'Couldn’t read the card. Hold it flat on the back of the phone and try again.')
     } finally {
       setScanning(false)
     }
@@ -81,11 +81,11 @@ export function CardTapProofScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScreenHeader title="Tap proof" onBackPress={() => router.back()} />
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-          <Ionicons name="shield-checkmark-outline" size={40} color={Colors.gold} style={styles.icon} />
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          <Ionicons name="shield-checkmark-outline" size={48} color={Colors.gold} style={styles.icon} />
           <Text style={styles.title} accessibilityRole="header">NTAG 424 DNA tap proof</Text>
-          <Text style={styles.subtitle}>
+          <Text style={styles.lead}>
             An NTAG 424 card signs every tap. With its keys on this phone, a copied card or a recorded tap can’t ask you for a payment. The keys never leave this phone.
           </Text>
 
@@ -104,20 +104,24 @@ export function CardTapProofScreen() {
             <>
               <KeyField label="SDM Meta Read key" value={metaKey} onChange={setMetaKey} />
               <KeyField label="SDM File Read key" value={fileKey} onChange={setFileKey} />
-              {error ? <ErrorMessage message={error} variant="inline" /> : null}
               <Text style={styles.note}>
-                Set the card up for SUN with NXP TagXplorer or TagWriter first. Then enter its keys and tap it once: Noir checks them against that tap before saving.
+                Set the card up for SUN in NXP TagXplorer or TagWriter first, then enter its keys here. Noir checks them against one tap before saving.
               </Text>
-              <Button
-                label="Tap card to check and save"
-                icon="radio"
-                onPress={save}
-                disabled={scanning || metaKey.length < 32 || fileKey.length < 32}
-                fullWidth
-              />
             </>
           ) : null}
         </ScrollView>
+        {current === null && (
+          <View style={styles.footer}>
+            {error ? <ErrorMessage message={error} variant="inline" /> : null}
+            <Button
+              label="Tap card to check and save"
+              icon="radio"
+              onPress={save}
+              disabled={scanning || metaKey.length < 32 || fileKey.length < 32}
+              fullWidth
+            />
+          </View>
+        )}
       </KeyboardAvoidingView>
       <ProcessingOverlay visible={scanning} variant="nfc" title={`Hold ${device.label} to your phone`} subtitle="Checking its tap proof" />
     </SafeAreaView>
@@ -134,7 +138,7 @@ function KeyField({ label, value, onChange }: { label: string; value: string; on
           value={value}
           onChangeText={(v) => onChange(v.replace(/[^0-9a-fA-F]/g, '').slice(0, 32))}
           placeholder="32 hex characters"
-          placeholderTextColor={Colors.mutedWhite}
+          placeholderTextColor={Colors.labelTertiary}
           autoCapitalize="characters"
           autoCorrect={false}
           secureTextEntry
@@ -148,21 +152,23 @@ function KeyField({ label, value, onChange }: { label: string; value: string; on
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  body: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.sm },
+  flex: { flex: 1 },
+  body: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
   icon: { alignSelf: 'center', marginBottom: Spacing.sm },
   title: { ...Type.title2, textAlign: 'center' },
+  lead: { ...Type.subhead, textAlign: 'center', marginTop: Spacing.sm, marginBottom: Spacing.lg },
   group: { marginTop: 0 },
-  subtitle: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 21, marginBottom: Spacing.md },
-  fieldWrap: { gap: 6 },
-  fieldLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite },
+  fieldWrap: { gap: Spacing.sm, marginBottom: Spacing.md },
+  fieldLabel: { ...Type.footnote, paddingHorizontal: Layout.gutter },
   field: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    backgroundColor: Colors.groupedBg, borderRadius: 12, borderWidth: 1, borderColor: 'transparent',
+    backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, borderWidth: 1, borderColor: 'transparent',
     paddingHorizontal: Spacing.md, minHeight: 54,
   },
   fieldActive: { borderColor: colorWithOpacity(Colors.gold, 0.6) },
-  input: { flex: 1, color: Colors.white, fontSize: FontSize.md, paddingVertical: Spacing.md, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
-  counter: { fontSize: FontSize.xs, color: Colors.mutedWhite },
-  note: { fontSize: FontSize.xs, color: Colors.mutedWhite, lineHeight: 18, marginVertical: Spacing.sm },
+  input: { flex: 1, color: Colors.white, fontSize: Type.body.fontSize, paddingVertical: Spacing.md, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  counter: { ...Type.footnote, ...Type.num },
+  note: { ...Type.footnote, paddingHorizontal: Layout.gutter },
   actions: { marginTop: Spacing.lg },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

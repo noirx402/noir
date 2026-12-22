@@ -1,4 +1,3 @@
-import { colorWithOpacity } from '@/constants/designTokens'
 import { useState, useEffect, useRef, Fragment } from 'react'
 import {
   View,
@@ -9,6 +8,8 @@ import {
   Easing,
   Linking,
   ScrollView,
+  KeyboardAvoidingView,
+  Platform,
   useWindowDimensions,
 } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
@@ -21,14 +22,13 @@ import { Buffer } from 'buffer'
 import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useNfc } from '@/hooks/useNfc'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient, Layout, Type } from '@/constants/theme'
+import { Colors, Spacing, Fonts, Layout, Type } from '@/constants/theme'
 import { Group, GroupControl, GroupRow, GroupValueRow } from '@/components/ui/List'
 import { CardFace } from '@/components/ui/CardFace'
 import { Segmented } from '@/components/ui/Segmented'
 import { AgentIntro, agentIntroSeen } from '@/components/flow/AgentIntro'
 import { Sheet } from '@/components/popup/Popup'
 import { Button } from '@/components/Button'
-import { NoirLogo } from '@/components/brand/NoirLogo'
 import { x402, defaultCardPolicy, buildAgentPolicy, CARD_LIMITS, type CardTokenChoice, DeviceOwnedByOtherWalletError, type DeviceOwnership } from '@/domain/x402'
 import { walletService } from '@/services/wallet'
 import { stellarService } from '@/services/stellar-service'
@@ -38,7 +38,7 @@ import { useRouter } from 'expo-router'
 import { logger } from '@/lib/logger'
 import * as ClipboardX from 'expo-clipboard'
 import { ErrorState, NetworkTag } from '@/components/ui/ErrorState'
-import { KeyValueRow, TextAction } from '@/components/ui/List'
+import { TextAction } from '@/components/ui/List'
 import { tagSummary, type TagModel } from '@/lib/nfcHardware'
 import { TapGlyph } from '@/components/brand/BrandGlyph'
 
@@ -61,21 +61,6 @@ type Step =
 
 const LABELS = ['My Wallet Card', 'Daily Carry', 'Home Key']
 
-// Agent policy presets passed to agent_registry.register_agent.
-// Per-payment cap in XLM (0 = no cap) and authorization lifetime in days (0 = never expires).
-const SPEND_LIMITS = [
-  { label: 'No cap', value: 0 },
-  { label: '10 XLM', value: 10 },
-  { label: '25 XLM', value: 25 },
-  { label: '50 XLM', value: 50 },
-  { label: '100 XLM', value: 100 },
-]
-const EXPIRY_OPTIONS = [
-  { label: 'Never', value: 0 },
-  { label: '7 days', value: 7 },
-  { label: '30 days', value: 30 },
-  { label: '90 days', value: 90 },
-]
 const OTHER = 'Other'
 
 // Ordered provisioning phases shown in the progress tracker.
@@ -157,11 +142,14 @@ export function DeviceProvisioningScreen() {
   const [registerError, setRegisterError] = useState('')
   const [balanceXlm, setBalanceXlm] = useState<string | null>(null)
   const [funding, setFunding] = useState(false)
+  // null = still loading, which is not the same as empty.
+  const noXlm = balanceXlm !== null && Number(balanceXlm) === 0
   const [tagHash, setTagHash] = useState('')
   const [ownership, setOwnership] = useState<DeviceOwnership | null>(null)
   const [phase, setPhase] = useState<Phase>('keys')
   const [showErrorDetail, setShowErrorDetail] = useState(false)
   const inputRef = useRef<TextInput>(null)
+  const introScroll = useRef<ScrollView>(null)
   const pulse = useState(new Animated.Value(1))[0]
   const spin = useState(new Animated.Value(0))[0]
   const spinner = spin.interpolate({
@@ -261,7 +249,7 @@ export function DeviceProvisioningScreen() {
     setPhase('keys')
 
     try {
-      setStatusMessage('Loading wallet keys...')
+      setStatusMessage('Reading your wallet keys')
       const keys = await walletService.loadKeys()
       if (!keys?.stellarSecret) {
         setStep('error')
@@ -269,14 +257,14 @@ export function DeviceProvisioningScreen() {
         return
       }
 
-      setStatusMessage('Hashing device UID...')
+      setStatusMessage('Reading the card’s ID')
       const hashHex = tagHash || hashTagUid(tagUid)
 
       // Each NFC card gets its OWN agent (independent balance + budget).
       // If this device hash already has an agent (re-provisioning), reuse it;
       // otherwise allocate a fresh HD-derived agent index.
       setPhase('agent')
-      setStatusMessage('Creating agent for this card...')
+      setStatusMessage('Creating the card’s agent')
       let _agentPubKey: string
       try {
         const existingIdx = await x402.getAgentIndexForDevice(hashHex)
@@ -302,7 +290,7 @@ export function DeviceProvisioningScreen() {
 
       // ── Register device + agent sharing one Horizon account load ──
       setPhase('chain')
-      setStatusMessage('Registering device and agent on Stellar...')
+      setStatusMessage('Waiting for Stellar to confirm')
       try {
         // Already-registered is handled inside; anything else (incl.
         // agent_registry InvalidPolicy) must surface as an error.
@@ -321,7 +309,7 @@ export function DeviceProvisioningScreen() {
         throw e
       }
 
-      setStatusMessage('Confirmed on-chain!')
+      setStatusMessage('Confirmed on Stellar')
 
       const newDevice: Device = {
         id: hashHex,
@@ -347,7 +335,7 @@ export function DeviceProvisioningScreen() {
   const fundWallet = async () => {
     const pk = user?.stellarPublicKey
     if (!pk) return
-    setStatusMessage('Funding wallet via Friendbot...')
+    setStatusMessage('Getting free test XLM')
     const ok = await stellarService.fundAccount(pk, 5)
     if (ok) {
       await stellarService.waitForAccount(pk)
@@ -357,9 +345,9 @@ export function DeviceProvisioningScreen() {
       } catch {
         setBalanceXlm('—')
       }
-      setStatusMessage('Wallet funded!')
+      setStatusMessage('Done. Your wallet has test XLM.')
     } else {
-      setStatusMessage('Funding failed — check network connection')
+      setStatusMessage('Couldn’t get test XLM. Check your connection and try again.')
     }
   }
 
@@ -402,7 +390,7 @@ export function DeviceProvisioningScreen() {
   } else if (step === 'intro') {
     content = (
       <>
-        <ScrollView style={styles.flex} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView ref={introScroll} style={styles.flex} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {/* Live preview of the card being linked, Wallet style. */}
           <CardFace label={previewLabel} caption="Tap to pay" status="Ready to link" maxWidth={320} style={styles.preview} />
           <Text style={[Type.title2, styles.textCenter]} accessibilityRole="header">Link a card</Text>
@@ -420,14 +408,17 @@ export function DeviceProvisioningScreen() {
             ))}
             {label === OTHER && (
               <View style={styles.inputRow}>
-                <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold} ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.labelTertiary} value={customName} onChangeText={setCustomName} maxLength={32} accessibilityLabel="Card name" returnKeyType="done" />
+                <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold} ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.labelTertiary} value={customName} onChangeText={setCustomName} maxLength={32}
+                  // The field is the last row: bring it above the keyboard once that is up.
+                  onFocus={() => setTimeout(() => introScroll.current?.scrollToEnd({ animated: true }), 300)}
+                  accessibilityLabel="Card name" returnKeyType="done" />
               </View>
             )}
           </Group>
         </ScrollView>
         <View style={styles.footer}>
           <Button label="Scan card" icon="radio" onPress={handleScan} fullWidth />
-          <TextAction label="How card agents work" icon="information-circle-outline" color={Colors.mutedWhite} onPress={() => setShowIntro(true)} />
+          <TextAction label="How card agents work" icon="information-circle-outline" onPress={() => setShowIntro(true)} />
         </View>
       </>
     )
@@ -436,10 +427,10 @@ export function DeviceProvisioningScreen() {
       <>
         <View style={styles.center}>
           {step === 'scanning' ? <NfcScanPulse size={artSize} /> : <VerifyingPulse size={Math.round(artSize * 0.8)} />}
-          <Text style={styles.title}>{step === 'scanning' ? 'Hold your card to the phone' : 'Checking the card'}</Text>
-          <Text style={styles.body}>{step === 'scanning' ? 'Back of the phone, near the camera' : 'Making sure it isn’t linked to another wallet'}</Text>
+          <Text style={styles.title} accessibilityRole="header">{step === 'scanning' ? 'Hold your card to the phone' : 'Checking the card'}</Text>
+          <Text style={styles.body}>{step === 'scanning' ? 'Keep it flat on the back, near the camera.' : 'Making sure it isn’t linked to another wallet.'}</Text>
         </View>
-        <View style={styles.footer}><Button label="Cancel" variant="secondary" onPress={reset} fullWidth /></View>
+        <View style={styles.footer}><Button label="Cancel" variant="gray" onPress={reset} fullWidth /></View>
       </>
     )
   } else if (step === 'confirm') {
@@ -473,7 +464,7 @@ export function DeviceProvisioningScreen() {
         </View>
         <View style={styles.footer}>
           <Button label="Top up card" onPress={() => { const id = tagHash; reset(); router.replace(id ? `/agent-fund/${id}` : '/(tabs)/pos') }} fullWidth />
-          <TextAction label="Done" color={Colors.white} onPress={() => { reset(); router.replace('/(tabs)/pos') }} />
+          <TextAction label="Done" onPress={() => { reset(); router.replace('/(tabs)/pos') }} />
         </View>
       </>
     )
@@ -484,12 +475,12 @@ export function DeviceProvisioningScreen() {
         title="This card belongs to another wallet"
         message="It’s already registered on Stellar to a different owner, so it can’t be linked here."
         primary={{ label: 'Scan a different card', icon: 'radio', onPress: reset }}
-        secondary={{ label: 'View owner on explorer', color: Colors.gold, onPress: () => Linking.openURL(`https://stellar.expert/explorer/${onMainnet ? 'public' : 'testnet'}/account/${ownership.owner}`) }}
+        secondary={{ label: 'View owner on explorer', onPress: () => Linking.openURL(`https://stellar.expert/explorer/${onMainnet ? 'public' : 'testnet'}/account/${ownership.owner}`) }}
       >
-        <View style={styles.kvWrap}>
-          <KeyValueRow label="Owner" value={short(ownership.owner)} mono />
-          <KeyValueRow label="Linked" value={formatSecs(ownership.createdAt)} last />
-        </View>
+        <Group style={styles.errorGroup}>
+          <GroupValueRow label="Owner" value={short(ownership.owner)} mono />
+          <GroupValueRow label="Linked" value={formatSecs(ownership.createdAt)} />
+        </Group>
       </ErrorState>
     )
   } else if (step === 'already_linked') {
@@ -513,7 +504,7 @@ export function DeviceProvisioningScreen() {
       content = (
         <ErrorState icon={errorInfo.icon} tone="brand" title="Add XLM to get started" message="Stellar needs at least 2 XLM in a new wallet before it can sign. Send XLM here from an exchange or another wallet." details={errorInfo.raw}
           primary={{ label: 'Copy address', icon: 'copy-outline', onPress: copyMyAddress }}
-          secondary={{ label: 'Show QR code', color: Colors.white, onPress: () => router.push('/receive') }}>
+          secondary={{ label: 'Show QR code', onPress: () => router.push('/receive') }}>
           <NetworkTag network="mainnet" />
           <View style={styles.addrBox}>
             <Text style={styles.addrLabel}>Your address</Text>
@@ -529,7 +520,7 @@ export function DeviceProvisioningScreen() {
     } else {
       content = <ErrorState icon={errorInfo.icon} tone={k === 'offline' ? 'neutral' : k === 'tagRead' ? 'warning' : 'danger'} title={errorInfo.title} message={errorInfo.body} details={errorInfo.raw}
         primary={{ label: k === 'tagRead' ? 'Scan again' : 'Try again', icon: k === 'tagRead' ? 'radio' : 'refresh', onPress: reset }}
-        secondary={k === 'tagRead' ? { label: 'Cancel', onPress: close, color: Colors.white } : undefined} />
+        secondary={k === 'tagRead' ? { label: 'Cancel', onPress: close } : undefined} />
     }
   }
 
@@ -537,12 +528,13 @@ export function DeviceProvisioningScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.header}>
         {step !== 'registering' && (
-          <PressableScale onPress={close} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
+          <PressableScale style={styles.close} onPress={close} accessibilityRole="button" accessibilityLabel="Close">
             <Ionicons name="close" size={26} color={Colors.white} />
           </PressableScale>
         )}
       </View>
-      <View style={styles.flex}>{content}</View>
+      {/* The name field and Scan button stay above the keyboard. */}
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>{content}</KeyboardAvoidingView>
 
       <Sheet
         visible={step === 'confirm'}
@@ -551,12 +543,12 @@ export function DeviceProvisioningScreen() {
         subtitle="Sign once to link it. It works until you revoke it."
         footer={
           <>
-            {balanceXlm === '0' && <Text style={styles.sheetWarn}>Your wallet has no XLM yet — add some before linking.</Text>}
+            {noXlm && <Text style={styles.sheetWarn}>Your wallet has no XLM yet. Add some before linking.</Text>}
             <Button
-              label={funding ? 'Funding…' : balanceXlm === '0' ? 'No XLM to sign with' : 'Sign & link'}
+              label={funding ? 'Funding…' : noXlm ? 'No XLM to sign with' : 'Sign & link'}
               icon="finger-print-outline"
               onPress={handleRegister}
-              disabled={balanceXlm === '0' || funding}
+              disabled={noXlm || funding}
               fullWidth
             />
           </>
@@ -612,29 +604,30 @@ function StepRow({ done, active, label }: { done: boolean; active: boolean; labe
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: Layout.gutter, paddingVertical: 16 },
-  preview: { marginBottom: 24 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md },
+  preview: { marginBottom: Spacing.lg },
   textCenter: { textAlign: 'center' },
-  lead: { marginTop: 8, alignSelf: 'center', maxWidth: 320 },
-  inputRow: { paddingHorizontal: 16, paddingBottom: 12 },
+  lead: { marginTop: Spacing.sm, alignSelf: 'center', maxWidth: 320 },
+  inputRow: { paddingHorizontal: Layout.gutter, paddingBottom: Layout.gutter },
   sheetGroupFirst: { marginTop: 0 },
   flex: { flex: 1 },
-  header: { height: 56, paddingHorizontal: Spacing.md, justifyContent: 'center' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter, gap: 10 },
-  title: { ...Type.title2, textAlign: 'center', marginTop: 12 },
-  body: { fontSize: 15, color: Colors.labelSecondary, textAlign: 'center', lineHeight: 20, maxWidth: 320 },
-  customInput: { height: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: Colors.elevatedBg, color: Colors.white, fontSize: 17 },
-  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, paddingBottom: Spacing.lg, gap: 4 },
-  steps: { paddingHorizontal: 32, paddingBottom: Spacing.xl, gap: 18 },
-  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  stepMark: { width: 18, alignItems: 'center' },
-  stepDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.borderGrey },
-  stepLabel: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium },
-  stepLabelTodo: { color: Colors.mutedWhite },
-  kvWrap: { alignSelf: 'stretch', marginTop: Spacing.sm },
-  addrBox: { alignSelf: 'stretch', marginTop: Spacing.md, padding: 14, borderRadius: 14, backgroundColor: Colors.midGrey },
-  addrLabel: { fontSize: FontSize.xs, color: Colors.mutedWhite },
-  addr: { fontFamily: Fonts.mono, fontSize: FontSize.sm - 1, lineHeight: 20, color: Colors.white, marginTop: 4 },
-  status: { fontSize: FontSize.sm - 1, color: Colors.gold, marginTop: 6 },
-  sheetWarn: { fontSize: FontSize.sm - 1, color: Colors.warning, textAlign: 'center', marginBottom: Spacing.sm },
+  header: { height: Layout.navBarHeight + Spacing.sm, paddingHorizontal: Spacing.sm, justifyContent: 'center' },
+  close: { width: Layout.navBarHeight, height: Layout.navBarHeight, alignItems: 'center', justifyContent: 'center' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter, gap: Spacing.sm },
+  title: { ...Type.title2, textAlign: 'center', marginTop: Spacing.md },
+  body: { ...Type.subhead, textAlign: 'center', maxWidth: 320 },
+  customInput: { minHeight: 44, paddingHorizontal: 12, borderRadius: Layout.tileRadius, backgroundColor: Colors.elevatedBg, color: Colors.white, fontSize: Type.body.fontSize },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md, gap: Spacing.xs },
+  steps: { paddingHorizontal: Spacing.xl, paddingBottom: Spacing.xl, gap: Spacing.md },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  stepMark: { width: 20, alignItems: 'center' },
+  stepDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.fill },
+  stepLabel: { ...Type.subhead, color: Colors.white, flexShrink: 1 },
+  stepLabelTodo: { color: Colors.labelSecondary },
+  errorGroup: { alignSelf: 'stretch', marginTop: Spacing.md },
+  addrBox: { alignSelf: 'stretch', marginTop: Spacing.md, padding: Layout.gutter, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
+  addrLabel: { ...Type.footnote },
+  addr: { ...Type.footnote, fontFamily: Fonts.mono, lineHeight: 20, color: Colors.white, marginTop: Spacing.xs },
+  status: { ...Type.footnote, textAlign: 'center' },
+  sheetWarn: { ...Type.footnote, color: Colors.warning, textAlign: 'center', marginBottom: Spacing.sm },
 })

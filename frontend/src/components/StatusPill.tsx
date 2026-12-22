@@ -1,7 +1,7 @@
 import { View, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { colorWithOpacity } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, BorderRadius, Type } from '@/constants/theme'
 
 export type TxStatus = 'pending' | 'confirmed' | 'failed'
 
@@ -57,8 +57,8 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   text: {
-    fontSize: 13,
-    fontWeight: FontWeight.semibold,
+    ...Type.footnote,
+    fontWeight: '600',
   },
 })
 

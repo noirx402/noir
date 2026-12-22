@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, Animated, ScrollView } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useReducedMotion } from 'react-native-reanimated'
-import { Colors, Spacing, FontSize, Fonts, Type, Layout } from '@/constants/theme'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { TapGlyph } from '@/components/brand/BrandGlyph'
 import { BrandMark } from '@/components/brand/BrandMark'
 import { Button } from '@/components/Button'
@@ -15,7 +15,7 @@ interface WelcomeScreenProps {
 }
 
 const POINTS: { title: string; desc: string; icon: React.ReactNode }[] = [
-  { title: 'Any NFC card or sticker', desc: 'Link it once — it becomes your tap-to-pay key.', icon: <TapGlyph size={28} color={Colors.gold} /> },
+  { title: 'Any NFC card or sticker', desc: 'Link it once and pay by tapping it.', icon: <TapGlyph size={28} color={Colors.gold} /> },
   { title: 'Agents pay for you', desc: 'Each card has its own agent that signs the tap.', icon: <Ionicons name="flash-outline" size={28} color={Colors.gold} /> },
   { title: 'Your keys stay here', desc: 'Kept on this phone, behind your wallet password.', icon: <Ionicons name="key-outline" size={28} color={Colors.gold} /> },
 ]

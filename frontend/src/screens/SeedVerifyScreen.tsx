@@ -1,11 +1,13 @@
-import { colorWithOpacity } from '@/constants/designTokens'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type } from '@/constants/theme'
+import { Colors, Spacing, BorderRadius, Layout, Type } from '@/constants/theme'
 import { Button } from '@/components/Button'
+import { ErrorMessage } from '@/components/ErrorMessage'
+import { ScreenHeader } from '@/components/ScreenHeader'
+import { ListSection, ListRow } from '@/components/ui/List'
 import { usePreventScreenCapture } from 'expo-screen-capture'
 
 interface SeedVerifyScreenProps {
@@ -79,38 +81,27 @@ export function SeedVerifyScreen({ phrase, onComplete, onBack }: SeedVerifyScree
 
   return (
     <SafeAreaView style={styles.container}>
-      <PressableScale onPress={onBack} style={styles.backBtn}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        accessibilityLabel="Go back"
-      >
-        <Ionicons name="chevron-back" size={26} color={Colors.white} />
-      </PressableScale>
+      <ScreenHeader variant="large" title="Check your phrase" onBackPress={onBack} />
+      <ScrollView style={styles.flex} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <Text style={styles.lead}>Pick the word you wrote down for each number.</Text>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title}>Confirm your phrase</Text>
-        <Text style={styles.subtitle}>Pick the right word for each number.</Text>
-
-        <View style={styles.prompts}>
-          {indices.map((idx) => (
-            <View key={idx} style={[styles.promptRow, answers[idx] && styles.promptRowFilled]}>
-              <Text style={styles.promptNum}>Word #{idx + 1}</Text>
-              <Text style={[styles.promptAnswer, !answers[idx] && styles.promptEmpty]}>
-                {answers[idx] || '______'}
-              </Text>
-              {answers[idx] && (
-                <PressableScale onPress={() => removeAnswer(idx)}
-                  accessibilityLabel="Clear"
-                >
-                  <Ionicons name="close-circle" size={18} color={Colors.danger} />
-                </PressableScale>
-              )}
-            </View>
-          ))}
-        </View>
+        <ListSection first>
+          {indices.map((idx) => {
+            const answer = answers[idx]
+            return (
+              <ListRow
+                key={idx}
+                title={`Word ${idx + 1}`}
+                titleColor={Colors.labelSecondary}
+                value={answer || 'Not picked'}
+                valueColor={answer ? Colors.white : Colors.labelTertiary}
+                right={answer ? <Ionicons name="close-circle" size={20} color={Colors.labelTertiary} /> : undefined}
+                onPress={answer ? () => removeAnswer(idx) : undefined}
+                accessibilityLabel={answer ? `Word ${idx + 1}, ${answer}. Clear` : `Word ${idx + 1}, not picked`}
+              />
+            )
+          })}
+        </ListSection>
 
         <View style={styles.wordPool}>
           {shuffledWords.map((word, i) => {
@@ -119,47 +110,37 @@ export function SeedVerifyScreen({ phrase, onComplete, onBack }: SeedVerifyScree
               <PressableScale
                 key={`${word}-${i}`}
                 style={[styles.wordChip, used && styles.wordChipUsed]}
+                // 36dp chips, 8dp apart: 4dp of slop each way makes a 44dp target.
+                hitSlop={4}
                 onPress={() => !used && handleWordPress(word)}
                 disabled={used}
+                accessibilityLabel={word}
               >
-                <Text style={[styles.wordChipText, used && styles.wordChipTextUsed]}>{word}</Text>
+                <Text style={styles.wordChipText}>{word}</Text>
               </PressableScale>
             )
           })}
         </View>
-
-        {allAnswered && !isCorrect && (
-          <Text style={styles.errorText}>Some words are incorrect. Try again.</Text>
-        )}
-
-        <Button
-          label={isCorrect ? 'Continue' : 'Confirm'}
-          onPress={handleContinue}
-          loading={continuing}
-          disabled={!allAnswered || !isCorrect}
-        />
       </ScrollView>
+
+      <View style={styles.footer}>
+        {allAnswered && !isCorrect && (
+          <ErrorMessage variant="inline" message="Some words don’t match. Tap a word in the list to clear it, then pick again." />
+        )}
+        <Button label="Continue" onPress={handleContinue} loading={continuing} disabled={!allAnswered || !isCorrect} fullWidth />
+      </View>
     </SafeAreaView>
   )
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: Spacing.md, marginTop: Spacing.sm },
-  scrollContent: { padding: Spacing.lg, paddingBottom: Spacing.xxl },
-
-  title: { ...Type.title1, marginTop: Spacing.md },
-  subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
-  prompts: { gap: Spacing.sm, marginVertical: Spacing.xl },
-  promptRow: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: 1, borderBottomColor: Colors.midGrey, gap: Spacing.md },
-  promptRowFilled: {},
-  promptNum: { fontSize: 13, color: Colors.mutedWhite, width: 60 },
-  promptAnswer: { flex: 1, fontSize: 17, color: Colors.white, fontWeight: FontWeight.semibold },
-  promptEmpty: { color: Colors.mutedWhite, letterSpacing: 2 },
-  wordPool: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.xl, justifyContent: 'center' },
-  wordChip: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: BorderRadius.full, backgroundColor: Colors.midGrey },
-  wordChipUsed: { opacity: 0.3, backgroundColor: Colors.midGrey },
-  wordChipText: { fontSize: 15, color: Colors.white, fontWeight: FontWeight.medium },
-  wordChipTextUsed: { color: Colors.mutedWhite },
-  errorText: { fontSize: 15, color: Colors.danger, textAlign: 'center', marginBottom: Spacing.md },
+  flex: { flex: 1 },
+  body: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.lg },
+  lead: { ...Type.body, color: Colors.labelSecondary, marginBottom: Spacing.lg },
+  wordPool: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.lg, justifyContent: 'center' },
+  wordChip: { minHeight: 36, justifyContent: 'center', paddingHorizontal: Spacing.md, paddingVertical: Spacing.xs, borderRadius: BorderRadius.full, backgroundColor: Colors.midGrey },
+  wordChipUsed: { opacity: 0.3 },
+  wordChipText: { ...Type.subhead, color: Colors.white },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

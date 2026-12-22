@@ -5,15 +5,13 @@ import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type, Layout } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { Button } from '@/components/Button'
 
 const NOIR_MARK = require('../../assets/noir-mark.png')
 
 interface Slide {
   key: string
-  eyebrow: string
   title: string
   body: string
   art: () => React.ReactElement
@@ -22,24 +20,22 @@ interface Slide {
 const SLIDES: Slide[] = [
   {
     key: 'keys',
-    eyebrow: 'Self-custody',
     title: 'Your keys,\nyour wallet',
-    body: 'Your Stellar keys are created and kept on this phone, behind your wallet password. No one — not even Noir — can move your funds.',
+    body: 'Your Stellar keys are created and kept on this phone, behind your wallet password. Nobody else can move your funds, not even Noir.',
     art: () => (
       <View style={styles.artStage}>
         <Image source={NOIR_MARK} style={styles.mark} resizeMode="contain" />
         <View style={styles.badge}>
           <Ionicons name="shield-checkmark" size={14} color={Colors.gold} />
-          <Text style={styles.badgeText}>ON THIS PHONE</Text>
+          <Text style={styles.badgeText}>On this phone</Text>
         </View>
       </View>
     ),
   },
   {
     key: 'tap',
-    eyebrow: 'NFC + agents',
     title: 'Tap a card\nto pay',
-    body: 'Link an NFC card and it gets its own agent wallet. Tap the card on a phone and the agent signs the payment — no app, no QR code.',
+    body: 'Link an NFC card and it gets its own agent wallet. Tap the card on a phone and the agent signs the payment. No QR code needed.',
     art: () => (
       <View style={styles.artStage}>
         <NfcScanPulse size={220} />
@@ -48,7 +44,6 @@ const SLIDES: Slide[] = [
   },
   {
     key: 'limits',
-    eyebrow: 'On-chain rules',
     title: 'You stay\nin control',
     body: 'Every card pays through its own agent, enforced by a Stellar smart contract. Revoke a card anytime and its funds come back to you.',
     art: () => (
@@ -74,7 +69,9 @@ function PolicyLine({ icon, label, value, last }: { icon: keyof typeof Ionicons.
 
 /** First-launch walkthrough shown before create / import. */
 export function IntroScreen({ onDone }: { onDone: () => void }) {
-  const { width } = useWindowDimensions()
+  const { width, height } = useWindowDimensions()
+  // Shorter art on short phones, so the text never runs off the page.
+  const artHeight = Math.round(Math.min(260, height * 0.32))
   const scroller = useRef<ScrollView>(null)
   const [index, setIndex] = useState(0)
   const last = index === SLIDES.length - 1
@@ -97,7 +94,6 @@ export function IntroScreen({ onDone }: { onDone: () => void }) {
     <View style={styles.container}>
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <View style={styles.topBar}>
-          <Text style={styles.step}>{index + 1} / {SLIDES.length}</Text>
           {!last && (
             <PressableScale onPress={onDone} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Skip introduction">
               <Text style={styles.skip}>Skip</Text>
@@ -114,22 +110,22 @@ export function IntroScreen({ onDone }: { onDone: () => void }) {
           style={styles.pager}
         >
           {SLIDES.map((s) => (
-            <View key={s.key} style={[styles.slide, { width }]} accessibilityLabel={`${s.title.replace('\n', ' ')}. ${s.body}`}>
-              <View style={styles.artWrap}>{s.art()}</View>
-              <Text style={styles.eyebrow}>{s.eyebrow}</Text>
-              <Text style={styles.title}>{s.title}</Text>
+            // Scrolls on its own when a large font makes a page taller than the screen.
+            <ScrollView key={s.key} style={{ width }} contentContainerStyle={styles.slide} showsVerticalScrollIndicator={false} bounces={false}>
+              <View style={[styles.artWrap, { height: artHeight }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{s.art()}</View>
+              <Text style={styles.title} accessibilityRole="header">{s.title}</Text>
               <Text style={styles.body}>{s.body}</Text>
-            </View>
+            </ScrollView>
           ))}
         </ScrollView>
 
         <View style={styles.footer}>
-          <View style={styles.dots} accessibilityElementsHidden>
+          <View style={styles.dots} accessible accessibilityLabel={`Page ${index + 1} of ${SLIDES.length}`}>
             {SLIDES.map((s, i) => (
               <View key={s.key} style={[styles.dot, i === index && styles.dotActive]} />
             ))}
           </View>
-          <Button label={last ? 'Get started' : 'Next'} icon="arrow-forward" iconPosition="right" onPress={next} fullWidth />
+          <Button label={last ? 'Get started' : 'Next'} icon={last ? undefined : 'arrow-forward'} iconPosition="right" onPress={next} fullWidth />
         </View>
       </SafeAreaView>
     </View>
@@ -139,12 +135,11 @@ export function IntroScreen({ onDone }: { onDone: () => void }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   safe: { flex: 1 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.sm, minHeight: Layout.navBarHeight },
-  step: { ...Type.footnote, fontVariant: ['tabular-nums'] },
+  topBar: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.sm, minHeight: Layout.navBarHeight },
   skip: { ...Type.body, color: Colors.goldText },
   pager: { flex: 1 },
-  slide: { flex: 1, paddingHorizontal: Layout.gutter + 16, justifyContent: 'center' },
-  artWrap: { alignItems: 'center', justifyContent: 'center', height: 260, marginBottom: Spacing.xl },
+  slide: { flexGrow: 1, paddingHorizontal: Layout.gutter + 16, paddingVertical: Spacing.md, justifyContent: 'center' },
+  artWrap: { alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.xl },
   artStage: { width: 240, height: 240, alignItems: 'center', justifyContent: 'center' },
   mark: { width: 104, height: 110 },
   badge: {
@@ -157,7 +152,6 @@ const styles = StyleSheet.create({
   policyLineBorder: { borderBottomWidth: Layout.hairline, borderBottomColor: Colors.separator },
   policyLabel: { flex: 1, ...Type.subhead },
   policyValue: { ...Type.subhead, color: Colors.white, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  eyebrow: { ...Type.subhead, fontWeight: '600', color: Colors.goldText, marginBottom: Spacing.xs },
   title: { ...Type.largeTitle },
   body: { ...Type.body, color: Colors.labelSecondary, marginTop: Spacing.sm },
   footer: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md, gap: Spacing.lg },

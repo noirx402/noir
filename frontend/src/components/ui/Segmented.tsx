@@ -1,10 +1,10 @@
 import { View, Text, StyleSheet, StyleProp, ViewStyle } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
-import { Colors, Type } from '@/constants/theme'
+import { Colors, Type, FontScaleCap } from '@/constants/theme'
 
 /**
  * iOS segmented control — Receive / Send / Tap to Pay mode pickers.
- * Translucent fill track, raised thumb on the selected segment.
+ * 44dp tall, translucent fill track, raised thumb on the selected segment.
  */
 export function Segmented<T extends string>({ value, options, onChange, style }: {
   value: T
@@ -23,7 +23,7 @@ export function Segmented<T extends string>({ value, options, onChange, style }:
           accessibilityRole="tab"
           accessibilityState={{ selected: value === o.value }}
         >
-          <Text style={[styles.text, value === o.value && styles.textOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{o.label}</Text>
+          <Text style={[styles.text, value === o.value && styles.textOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} maxFontSizeMultiplier={FontScaleCap.row}>{o.label}</Text>
         </PressableScale>
       ))}
     </View>
@@ -32,7 +32,7 @@ export function Segmented<T extends string>({ value, options, onChange, style }:
 
 const styles = StyleSheet.create({
   segment: { flexDirection: 'row', padding: 2, borderRadius: 10, backgroundColor: Colors.fillTertiary },
-  item: { flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingVertical: 6, paddingHorizontal: 6, borderRadius: 8 },
+  item: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingVertical: 6, paddingHorizontal: 6, borderRadius: 8 },
   itemOn: {
     backgroundColor: Colors.thumb,
     shadowColor: Colors.black, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 4, elevation: 1,

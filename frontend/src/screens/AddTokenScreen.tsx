@@ -4,12 +4,12 @@ import { View, Text, StyleSheet, TextInput, ScrollView, KeyboardAvoidingView, Pl
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, FontWeight } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Fonts, Type, Layout } from '@/constants/theme'
+import { formatListAmount } from '@/components/ui/format'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
-import { SectionLabel, ListRow } from '@/components/ui/List'
+import { SectionLabel, ListSection, ListRow } from '@/components/ui/List'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { popup } from '@/components/popup/Popup'
 import { KNOWN_ASSETS, validateAsset, issuerLabel, type AssetRef } from '@/domain/assets'
@@ -71,39 +71,39 @@ export function AddTokenScreen() {
       <ScreenHeader title="Add token" onBackPress={() => router.back()} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-          <SectionLabel title="Popular" />
-          {KNOWN_ASSETS[network].map((k, i, all) => (
-            <ListRow
-              key={k.code + k.issuer}
-              iconNode={<TokenIcon asset={{ code: k.code, issuer: k.issuer }} size={30} />}
-              title={`${k.name}`}
-              subtitle={`${k.code} · ${k.domain}`}
-              value={held(k) ? 'Added' : undefined}
-              chevron={!held(k)}
-              disabled={held(k) || busy}
-              onPress={() => add(k, k.domain)}
-              last={i === all.length - 1}
-            />
-          ))}
+          <ListSection header="Popular" style={styles.first}>
+            {KNOWN_ASSETS[network].map((k) => (
+              <ListRow
+                key={k.code + k.issuer}
+                iconNode={<TokenIcon asset={{ code: k.code, issuer: k.issuer }} size={30} />}
+                title={k.name}
+                subtitle={`${k.code} · ${k.domain}`}
+                value={held(k) ? 'Added' : undefined}
+                chevron={!held(k)}
+                disabled={held(k) || busy}
+                onPress={() => add(k, k.domain)}
+              />
+            ))}
+          </ListSection>
 
-          <SectionLabel title="Any Stellar token" />
+          <SectionLabel title="Any Stellar token" inset />
           <View style={styles.field}>
             <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.input} value={code} onChangeText={(v) => setCode(v.replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase())}
-              placeholder="Code (e.g. USDC)" placeholderTextColor={Colors.mutedWhite} autoCapitalize="characters" autoCorrect={false}
+              placeholder="Code (e.g. USDC)" placeholderTextColor={Colors.labelSecondary} autoCapitalize="characters" autoCorrect={false}
               accessibilityLabel="Token code"
             />
           </View>
           <View style={styles.field}>
             <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={[styles.input, styles.mono]} value={issuer} onChangeText={(v) => setIssuer(v.trim().toUpperCase())}
-              placeholder="Issuer address (G…)" placeholderTextColor={Colors.mutedWhite} autoCapitalize="characters" autoCorrect={false}
+              placeholder="Issuer address (G…)" placeholderTextColor={Colors.labelSecondary} autoCapitalize="characters" autoCorrect={false}
               accessibilityLabel="Issuer address"
             />
           </View>
           {error ? <ErrorMessage message={error} variant="inline" /> : null}
           <Text style={styles.note}>
-            A token needs a trustline, which sets aside {TRUSTLINE_RESERVE_XLM} XLM. You get it back when you remove the token. You have {Math.max(0, balance.xlm).toLocaleString(undefined, { maximumFractionDigits: 2 })} XLM.
+            A token needs a trustline, which sets aside {TRUSTLINE_RESERVE_XLM} XLM. You get it back when you remove the token. You have {formatListAmount(balance.xlm)} XLM.
           </Text>
           <Button label="Add token" onPress={() => add({ code, issuer })} disabled={busy || !code || issuer.length !== 56} fullWidth />
         </ScrollView>
@@ -115,12 +115,13 @@ export function AddTokenScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  body: { paddingHorizontal: 20, paddingBottom: Spacing.xl, gap: Spacing.sm },
+  body: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xl, gap: Spacing.sm },
+  first: { marginTop: Spacing.sm, marginBottom: Spacing.md },
   field: {
-    backgroundColor: Colors.midGrey, borderRadius: 14, borderWidth: 1, borderColor: colorWithOpacity(Colors.gold, 0),
+    backgroundColor: Colors.midGrey, borderRadius: Layout.groupRadius,
     paddingHorizontal: Spacing.md, minHeight: 52, justifyContent: 'center',
   },
-  input: { color: Colors.white, fontSize: FontSize.md, paddingVertical: Spacing.sm },
-  mono: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: FontSize.sm },
-  note: { fontSize: FontSize.xs, color: Colors.mutedWhite, lineHeight: 18, marginVertical: Spacing.xs, fontWeight: FontWeight.regular },
+  input: { color: Colors.white, fontSize: Type.body.fontSize, paddingVertical: Spacing.sm },
+  mono: { fontFamily: Fonts.mono, fontSize: Type.subhead.fontSize },
+  note: { ...Type.footnote, paddingHorizontal: Layout.gutter, marginBottom: Spacing.sm },
 })

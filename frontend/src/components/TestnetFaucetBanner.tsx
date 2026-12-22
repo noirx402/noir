@@ -10,6 +10,7 @@ export function TestnetFaucetBanner() {
   const { user, balance, network, setBalance } = useAppStore()
   const [funding, setFunding] = useState(false)
   const [dismissed, setDismissed] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   if (network !== 'testnet' || balance.xlm > 0 || dismissed || !user?.stellarPublicKey) {
     return null
@@ -18,13 +19,22 @@ export function TestnetFaucetBanner() {
   const handleFund = async () => {
     if (!user?.stellarPublicKey) return
     setFunding(true)
-    const success = await stellarService.fundAccount(user.stellarPublicKey)
-    if (success) {
-      const onChain = await stellarService.getBalance(user.stellarPublicKey)
-      setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount })
+    setFailed(false)
+    // A failed request keeps the banner, so there is something to retry.
+    try {
+      const success = await stellarService.fundAccount(user.stellarPublicKey)
+      if (success) {
+        const onChain = await stellarService.getBalance(user.stellarPublicKey)
+        setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount })
+        setDismissed(true)
+      } else {
+        setFailed(true)
+      }
+    } catch {
+      setFailed(true)
+    } finally {
+      setFunding(false)
     }
-    setFunding(false)
-    setDismissed(true)
   }
 
   return (
@@ -32,9 +42,9 @@ export function TestnetFaucetBanner() {
       <View style={styles.tile}><Ionicons name="water" size={18} color={Colors.testnet} /></View>
       <View style={styles.textWrap}>
         <Text style={styles.title}>Empty Testnet wallet</Text>
-        <Text style={styles.subtitle}>Get free test XLM to try Noir</Text>
+        <Text style={[styles.subtitle, failed && styles.failed]} accessibilityLiveRegion="polite">{failed ? 'That didn’t work. Try again.' : 'Get free test XLM to try Noir'}</Text>
       </View>
-      <Button label={funding ? 'Funding…' : 'Get XLM'} size="small" onPress={handleFund} disabled={funding} accessibilityLabel="Get free test XLM" />
+      <Button label={funding ? 'Funding…' : 'Get XLM'} size="small" variant="tinted" onPress={handleFund} disabled={funding} accessibilityLabel="Get free test XLM" />
     </View>
   )
 }
@@ -45,4 +55,5 @@ const styles = StyleSheet.create({
   textWrap: { flex: 1, minWidth: 0 },
   title: { ...Type.subhead, color: Colors.white, fontWeight: '600' },
   subtitle: { ...Type.footnote, marginTop: 1 },
+  failed: { color: Colors.warning },
 })

@@ -1,12 +1,12 @@
-import { memo, useState, useEffect } from 'react'
-import { View, Text, StyleSheet, FlatList, ActivityIndicator } from 'react-native'
+import { memo, useCallback, useState, useEffect } from 'react'
+import { View, Text, StyleSheet, FlatList } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Type, Layout } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { EmptyState } from '@/components/EmptyState'
+import { ErrorState } from '@/components/ui/ErrorState'
 import { Notification } from '@/types'
 import { apiService } from '@/services/api'
 import { ScreenHeader } from '@/components/ScreenHeader'
@@ -44,19 +44,23 @@ export function NotificationsScreen() {
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    async function fetch() {
-      try {
-        const res = await apiService.getNotifications()
-        if (res?.notifications) setNotifications(res.notifications)
-      } catch {
-        // backend unavailable — empty state
-      } finally {
-        setLoading(false)
-      }
+  const [failed, setFailed] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setFailed(false)
+    try {
+      const res = await apiService.getNotifications()
+      if (res?.notifications) setNotifications(res.notifications)
+    } catch (e: any) {
+      // No gateway in this build, or one without notifications (404): nothing
+      // to show. Anything else is a real failure, not an empty inbox.
+      setFailed(apiService.configured && e?.status !== 404)
+    } finally {
+      setLoading(false)
     }
-    fetch()
   }, [])
+  useEffect(() => { load() }, [load])
 
   const unreadCount = notifications.filter((n) => !n.read).length
 
@@ -76,19 +80,27 @@ export function NotificationsScreen() {
         title="Notifications"
         onBackPress={() => router.back()}
         rightAction={unreadCount > 0 ? (
-          <PressableScale onPress={markAllRead} hitSlop={10} accessibilityRole="button" accessibilityLabel="Mark all read">
-            <Text style={styles.readAll}>Read all</Text>
+          <PressableScale style={styles.readAll} onPress={markAllRead} accessibilityRole="button" accessibilityLabel="Mark all as read">
+            <Ionicons name="checkmark-done" size={24} color={Colors.goldText} />
           </PressableScale>
         ) : undefined}
       />
       {loading ? (
         <View style={styles.loading}><VerifyingPulse size={120} /></View>
+      ) : failed ? (
+        <ErrorState
+          icon="cloud-offline-outline"
+          tone="neutral"
+          title="Couldn’t load notifications"
+          message="Check your connection and try again. Your wallet still works."
+          primary={{ label: 'Try again', icon: 'refresh', onPress: load }}
+        />
       ) : (
         <FlatList
           data={notifications}
           keyExtractor={(item) => item.id}
           renderItem={({ item, index }) => <NotificationRow item={item} last={index === notifications.length - 1} onPress={() => markRead(item.id)} />}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, notifications.length === 0 && styles.listEmpty]}
           ListEmptyComponent={<EmptyState icon="notifications-off-outline" title="You’re all caught up" description="Payments and card alerts show up here." />}
         />
       )}
@@ -111,7 +123,7 @@ const NotificationRow = memo(function NotificationRow({ item, onPress, last }: {
       }
       last={last}
       onPress={onPress}
-      style={!item.read ? styles.unread : undefined}
+      accessibilityLabel={`${item.read ? '' : 'Unread. '}${item.title}. ${item.body}. ${timeAgo(item.createdAt)}`}
     />
   )
 })
@@ -120,9 +132,9 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   listContent: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xxl, flexGrow: 1 },
-  readAll: { ...Type.body, color: Colors.goldText },
+  listEmpty: { justifyContent: 'center' },
+  readAll: { width: Layout.navBarHeight, height: Layout.navBarHeight, alignItems: 'center', justifyContent: 'center' },
   right: { alignItems: 'flex-end', gap: 6 },
-  time: { ...Type.caption1 },
+  time: { ...Type.caption1, ...Type.num },
   unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.gold },
-  unread: {},
 })

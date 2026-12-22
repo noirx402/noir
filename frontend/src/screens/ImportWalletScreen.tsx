@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { usePreventScreenCapture } from 'expo-screen-capture'
 import { View, Text, StyleSheet, TextInput, ScrollView, KeyboardAvoidingView, Platform } from 'react-native'
-import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Type } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
+import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { addImportedWallet } from '@/services/accounts'
@@ -30,7 +29,7 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
     const phrase = input.trim().toLowerCase()
 
     if (!walletService.validateMnemonic(phrase)) {
-      setError('Invalid recovery phrase. Check spelling and try again.')
+      setError('That recovery phrase isn’t valid. Check the spelling and the order of the words.')
       return
     }
 
@@ -47,60 +46,51 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
       setStage(2)
       await onComplete(keys)
     } catch (e: any) {
-      setError(e.message || 'Failed to import wallet')
+      setError(e.message || 'Couldn’t import the wallet. Try again.')
       setLoading(false)
     }
   }
 
+  const wordCount = input.trim().split(/\s+/).filter(Boolean).length
+
   return (
     <SafeAreaView style={styles.container}>
+      <ScreenHeader variant="large" title="Import a wallet" onBackPress={onBack} />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        <PressableScale onPress={onBack} style={styles.backBtn}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="chevron-back" size={26} color={Colors.white} />
-        </PressableScale>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Text style={styles.lead}>Enter your 12- or 24-word recovery phrase, with a space between words.</Text>
 
-        <Text style={styles.title}>Import a wallet</Text>
-        <Text style={styles.subtitle}>Enter your 12 or 24-word recovery phrase.</Text>
+          <View style={styles.inputBox}>
+            <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
+              style={styles.input}
+              value={input}
+              onChangeText={(t) => { setInput(t); setError(null) }}
+              placeholder="Recovery phrase"
+              placeholderTextColor={Colors.labelTertiary}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              // Keep the words out of the keyboard's learned suggestions and
+              // out of autofill: a keyboard that learns them can offer them later.
+              spellCheck={false}
+              autoComplete="off"
+              importantForAutofill="no"
+              keyboardType={Platform.OS === 'android' ? 'visible-password' : 'default'}
+              textAlignVertical="top"
+              accessibilityLabel="Recovery phrase"
+            />
+            <Text style={styles.wordCount}>{wordCount === 1 ? '1 word' : `${wordCount} words`}</Text>
+          </View>
 
-        <View style={styles.inputBox}>
-          <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
-            style={styles.input}
-            value={input}
-            onChangeText={(t) => { setInput(t); setError(null) }}
-            placeholder="Paste or type your recovery phrase..."
-            placeholderTextColor={Colors.mutedWhite}
-            multiline
-            autoCapitalize="none"
-            autoCorrect={false}
-            // Keep the words out of the keyboard's learned suggestions and
-            // out of autofill: a keyboard that learns them can offer them later.
-            spellCheck={false}
-            autoComplete="off"
-            importantForAutofill="no"
-            keyboardType={Platform.OS === 'android' ? 'visible-password' : 'default'}
-            textAlignVertical="top"
-          />
-          <Text style={styles.wordCount}>{input.trim().split(/\s+/).filter(Boolean).length} words</Text>
+          {error ? <ErrorMessage message={error} variant="inline" /> : null}
+        </ScrollView>
+
+        <View style={styles.footer}>
+          <Button label="Import wallet" loading={loading} onPress={handleImport} disabled={wordCount < 12 || loading} fullWidth />
         </View>
-
-        {error ? <ErrorMessage message={error} variant="card" onRetry={handleImport} /> : null}
-
-        <Button
-
-          style={{ marginTop: 20 }}
-          label={loading ? 'Importing…' : 'Import'}
-          loading={loading}
-          onPress={handleImport}
-          disabled={input.trim().split(/\s+/).filter(Boolean).length < 12 || loading}
-        />
-      </ScrollView>
       </KeyboardAvoidingView>
 
       <ProcessingOverlay
@@ -117,11 +107,10 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex: { flex: 1 },
-  scrollContent: { padding: Spacing.lg, paddingTop: Spacing.md, flexGrow: 1 },
-  backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
-  title: { ...Type.title1, marginTop: Spacing.md },
-  subtitle: { fontSize: 15, color: Colors.mutedWhite, marginTop: Spacing.sm, lineHeight: 22 },
-  inputBox: { backgroundColor: Colors.midGrey, borderRadius: 12, marginTop: Spacing.xl, overflow: 'hidden' },
-  input: { padding: Spacing.md, fontSize: 17, color: Colors.white, minHeight: 120, fontFamily: 'monospace', lineHeight: 24 },
-  wordCount: { fontSize: 13, color: Colors.mutedWhite, textAlign: 'right', paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm },
+  body: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingBottom: Spacing.lg },
+  lead: { ...Type.body, color: Colors.labelSecondary, marginBottom: Spacing.lg },
+  inputBox: { backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, marginBottom: Spacing.sm, overflow: 'hidden' },
+  input: { ...Type.body, lineHeight: 26, padding: Spacing.md, minHeight: 120 },
+  wordCount: { ...Type.footnote, ...Type.num, textAlign: 'right', paddingHorizontal: Spacing.md, paddingBottom: 12 },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

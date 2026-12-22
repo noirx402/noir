@@ -11,7 +11,7 @@ import Animated, {
   useReducedMotion,
 } from 'react-native-reanimated'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight } from '@/constants/theme'
+import { Colors, Spacing, Type } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 import { SignalRipple } from './SignalRipple'
 
@@ -90,8 +90,8 @@ export function NfcScanPulse({ size = 176, label, color = Colors.gold }: NfcScan
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center' },
   label: {
-    fontSize: FontSize.sm,
-    fontWeight: FontWeight.medium,
+    ...Type.subhead,
+    fontWeight: '500',
     marginTop: Spacing.sm,
     textAlign: 'center',
   },

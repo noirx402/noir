@@ -1,7 +1,6 @@
 import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
-import { colorWithOpacity } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, FontScaleCap } from '@/constants/theme'
+import { Colors, Spacing, BorderRadius, FontScaleCap, Type, Layout } from '@/constants/theme'
 import { TxFilter } from '@/types'
 
 interface FilterChip {
@@ -52,15 +51,16 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     gap: Spacing.sm,
-    paddingVertical: 8,
+    paddingVertical: Spacing.sm,
     // Inside the scroll content (not on the ScrollView) so chips line up with
-    // the 20px screen gutter yet still scroll edge-to-edge, and the last chip
+    // the screen gutter yet still scroll edge-to-edge, and the last chip
     // keeps its right padding when scrolled to the end.
-    paddingHorizontal: 16,
+    paddingHorizontal: Layout.gutter,
   },
   chip: {
     paddingHorizontal: Spacing.md,
-    paddingVertical: 6,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: BorderRadius.full,
     backgroundColor: Colors.fillTertiary,
   },
@@ -68,9 +68,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.goldTint,
   },
   label: {
-    fontSize: 15,
+    ...Type.subhead,
     color: Colors.white,
-    fontWeight: FontWeight.medium,
+    fontWeight: '500',
   },
   labelActive: {
     color: Colors.goldText,

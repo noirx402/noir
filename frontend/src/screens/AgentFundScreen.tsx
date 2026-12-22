@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { Keypair } from '@stellar/stellar-sdk/axios'
-import { PressableScale } from '@/components/brand/PressableScale'
 import { AmountEntry } from '@/components/flow/AmountEntry'
 import { ProcessingOverlay, stepsAt, type ProcessingStep } from '@/components/flow/ProcessingOverlay'
 import { useAppStore } from '@/store/useAppStore'
@@ -17,9 +15,8 @@ import { formatAmount, shortAddress } from '@/lib/txFormat'
 import { openReceipt } from '@/lib/receipt'
 import { startLocalTx, settleLocalTx, dropLocalTx } from '@/lib/localTx'
 import { describeContractError } from '@/domain/contractErrors'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Layout } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { Group, GroupValueRow } from '@/components/ui/List'
-import { colorWithOpacity } from '@/constants/designTokens'
 import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { ScreenHeader } from '@/components/ScreenHeader'
@@ -43,14 +40,14 @@ const COPY: Record<Mode, { title: string; explainer: string; cta: string; receip
   // agent wallet, which is what a tap pays from.
   topup: {
     title: 'Top up',
-    explainer: 'Moves XLM from your main wallet onto this card. Taps on this card pay from this balance. Revoking the card returns what’s left to your main wallet.',
+    explainer: 'Moves XLM from your main wallet to this card. If you revoke the card, what’s left comes back to your main wallet.',
     cta: 'Review',
     receiptTitle: 'Card top-up',
     note: 'Balance for',
   },
   escrow: {
     title: 'Add to tap balance',
-    explainer: 'Locks funds in the payment escrow contract for this card. Taps are paid from it instantly, within the card’s spending policy. You can withdraw what’s left at any time.',
+    explainer: 'Holds funds in a Stellar contract for this card. Taps are paid from it, within the card’s limits. You can withdraw what’s left at any time.',
     cta: 'Review deposit',
     receiptTitle: 'Tap balance deposit',
     note: 'Prepaid tap balance for',
@@ -153,14 +150,14 @@ export function AgentFundScreen() {
 
   const caption = spendable != null
     ? `Available ${formatAmount(Math.floor(spendable * 100))} ${unit} in your main wallet`
-    : balanceFailed ? 'Couldn’t check your balance' : 'Checking your balance…'
+    : balanceFailed ? 'Couldn’t check your balance. Check your connection.' : 'Checking your balance…'
   const cardLabel = device?.label ?? 'this card'
 
   const submit = async () => {
     if (!device || processing) return
     setError(null)
     const steps = (active: number) => stepsAt(
-      ['Finding your card', 'Signing with your wallet', mode === 'topup' ? 'Sending to your card' : 'Depositing to escrow contract', 'Confirming on Stellar'],
+      ['Finding your card', 'Signing with your wallet', mode === 'topup' ? 'Sending to your card' : 'Adding to the tap balance', 'Confirming on Stellar'],
       active,
     )
     // Progress screen first, immediately — everything slow happens under it.
@@ -180,7 +177,7 @@ export function AgentFundScreen() {
       if (mode === 'topup' && lookup.index == null) throw new Error('This card’s agent key isn’t on this phone, so it can’t be topped up from here.')
       setProcessing(steps(1))
       const keys = await keysP
-      if (!keys?.stellarSecret) throw new Error('No wallet keys found on this device')
+      if (!keys?.stellarSecret) throw new Error('This phone has no keys for your wallet. Import it again, then retry.')
       setProcessing(steps(2))
       reachedNetwork = true
 
@@ -290,12 +287,10 @@ export function AgentFundScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex: { flex: 1 },
-  missing: { color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.xxl },
   reviewContent: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md },
   reviewGroup: { marginTop: 0 },
-  reviewFooter: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
-  reviewHero: { alignItems: 'center', gap: 6, paddingTop: Spacing.lg, paddingBottom: Spacing.xl },
-  reviewLabel: { fontSize: 15, color: Colors.labelSecondary },
-  lookupError: { fontSize: FontSize.sm, color: Colors.danger, textAlign: 'center', paddingBottom: Spacing.md },
-  explainer: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, lineHeight: 19, paddingTop: Spacing.md },
+  reviewFooter: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
+  reviewHero: { alignItems: 'center', gap: Spacing.xs, paddingTop: Spacing.lg, paddingBottom: Spacing.xl },
+  reviewLabel: { ...Type.subhead },
+  lookupError: { ...Type.footnote, color: Colors.danger, textAlign: 'center', paddingBottom: Spacing.sm },
 })

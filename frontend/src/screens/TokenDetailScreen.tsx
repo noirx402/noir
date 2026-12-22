@@ -4,8 +4,9 @@ import { View, Text, StyleSheet, ScrollView, Linking, useWindowDimensions } from
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { Colors, Spacing, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
 import { GroupedRow, GroupedSection } from '@/components/ui/List'
+import { formatFullAmount } from '@/components/ui/format'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { TextAction } from '@/components/ui/List'
@@ -47,8 +48,8 @@ export function TokenDetailScreen() {
   }
 
   const removable = canRemoveTrustline(token)
-  const balanceText = Number(token.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 7 })
-  const amountSize = fitAmountSize(balanceText, 52, width - 2 * Layout.gutter - token.code.length * 13 - 6, fontScale)
+  const balanceText = formatFullAmount(token.balance)
+  const amountSize = fitAmountSize(balanceText, Type.display.fontSize, (width - 2 * Layout.gutter - token.code.length * 13 - 6) * 0.92, fontScale)
   const remove = async () => {
     const ok = await popup.sign({
       title: `Remove ${token.code}?`,
@@ -75,8 +76,8 @@ export function TokenDetailScreen() {
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.hero}>
           <TokenIcon asset={{ code: token.code, issuer: token.issuer }} size={56} />
-          <View style={styles.amountRow}>
-            <Text style={[styles.amount, { fontSize: amountSize }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
+          <View style={styles.amountRow} accessible accessibilityLabel={`${balanceText} ${token.code}`}>
+            <Text style={[styles.amount, { fontSize: amountSize, lineHeight: Math.round(amountSize * 1.2) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
               {balanceText}
             </Text>
             <Text style={styles.code} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>{token.code}</Text>
@@ -85,8 +86,8 @@ export function TokenDetailScreen() {
         </View>
 
         <View style={styles.actions}>
-          <Button label="Send" icon="arrow-up" onPress={() => router.push({ pathname: '/send', params: { asset: `${token.code}:${token.issuer}` } })} disabled={Number(token.balance) <= 0} style={{ flex: 1 }} />
-          <Button label="Receive" icon="arrow-down" variant="secondary" onPress={() => router.push({ pathname: '/receive', params: { asset: `${token.code}:${token.issuer}` } })} style={{ flex: 1 }} />
+          <View style={styles.action}><Button label="Send" icon="arrow-up" onPress={() => router.push({ pathname: '/send', params: { asset: `${token.code}:${token.issuer}` } })} disabled={Number(token.balance) <= 0} fullWidth /></View>
+          <View style={styles.action}><Button label="Receive" icon="arrow-down" variant="secondary" onPress={() => router.push({ pathname: '/receive', params: { asset: `${token.code}:${token.issuer}` } })} fullWidth /></View>
         </View>
 
         <GroupedSection header="About">
@@ -102,7 +103,7 @@ export function TokenDetailScreen() {
         <View style={styles.remove}>
           <TextAction
             label="Remove token"
-            color={removable ? Colors.danger : Colors.mutedWhite}
+            color={removable ? Colors.danger : Colors.labelSecondary}
             disabled={!removable || busy}
             onPress={remove}
           />
@@ -117,12 +118,13 @@ export function TokenDetailScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   body: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xl },
-  hero: { alignItems: 'center', gap: 6, paddingVertical: Spacing.lg },
+  hero: { alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.lg },
   amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6, maxWidth: '100%' },
-  amount: { flexShrink: 1, fontWeight: '300', letterSpacing: -0.5, color: Colors.white, fontVariant: ['tabular-nums'] },
-  code: { ...Type.title2, fontFamily: Fonts.displayRg, flexShrink: 0, color: Colors.labelSecondary },
+  amount: { ...Type.display, flexShrink: 1 },
+  code: { ...Type.title3, fontFamily: Fonts.displayRg, flexShrink: 0, color: Colors.labelSecondary },
   warn: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
   actions: { flexDirection: 'row', gap: Spacing.sm },
+  action: { flex: 1 },
   remove: { marginTop: Spacing.lg, alignItems: 'center' },
   removeHint: { ...Type.footnote, color: Colors.labelSecondary, textAlign: 'center' },
 })

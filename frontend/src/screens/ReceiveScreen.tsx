@@ -17,6 +17,7 @@ import { nfcService } from '@/services/nfc'
 import { stellarService } from '@/services/stellar-service'
 import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
+import { useBackTo } from '@/hooks/useBackTo'
 import { AmountEntry } from '@/components/flow/AmountEntry'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { keypadValueToNumber } from '@/lib/keypadInput'
@@ -148,7 +149,12 @@ export function ReceiveScreen() {
     setCardFix(null)
   }
 
+  // The active account's label (kept in step by services/accounts.ts).
   const name = user?.displayName?.trim() || 'My wallet'
+
+  // The QR is a step after the amount: Back returns to the amount, still typed in.
+  const onQr = mode === 'qr' && showQr
+  useBackTo(onQr, () => setShowQr(false))
 
   // Never show an address or a QR that isn't this wallet's.
   if (!address) {
@@ -168,7 +174,7 @@ export function ReceiveScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScreenHeader title="Receive" onBackPress={() => router.back()} />
+      <ScreenHeader title="Receive" onBackPress={() => (onQr ? setShowQr(false) : router.back())} />
       <Segmented
         value={mode}
         onChange={(m) => { resetNfc(); setShowQr(false); setMode(m) }}
@@ -305,7 +311,7 @@ export function ReceiveScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex1: { flex: 1 },
-  segment: { marginHorizontal: Layout.gutter, marginBottom: Spacing.xs },
+  segment: { marginHorizontal: Layout.gutter, marginTop: Spacing.xs, marginBottom: Spacing.xs },
   unit: { marginHorizontal: Layout.gutter, marginTop: Spacing.sm },
   addressArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.lg },
   walletName: { ...Type.headline, maxWidth: '100%' },

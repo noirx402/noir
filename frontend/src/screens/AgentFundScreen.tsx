@@ -298,7 +298,7 @@ export function AgentFundScreen() {
             ) : null}
             <Button
               label="Confirm"
-              icon="finger-print-outline"
+              icon="checkmark"
               onPress={submit}
               disabled={lookupMissing || feeShort || (mode === 'escrow' && fee === null)}
               fullWidth

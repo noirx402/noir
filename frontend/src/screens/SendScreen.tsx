@@ -465,7 +465,7 @@ export function SendScreen() {
         {error ? <ErrorMessage message={error} variant="inline" /> : null}
       </ScrollView>
       <View style={styles.footer}>
-        <Button label="Confirm & send" icon="finger-print-outline" onPress={() => setShowConfirm(true)} disabled={!memoValid || !recipientValid || amountNum <= 0} fullWidth />
+        <Button label="Confirm & send" icon="arrow-up" onPress={() => setShowConfirm(true)} disabled={!memoValid || !recipientValid || amountNum <= 0} fullWidth />
       </View>
 
       <SignSheet

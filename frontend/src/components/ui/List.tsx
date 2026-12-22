@@ -40,7 +40,7 @@ export function PageTitle({ title, subtitle, right }: { title: string; subtitle?
         <Text style={styles.pageTitleText} accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
         {!!subtitle && <Text style={styles.pageSub}>{subtitle}</Text>}
       </View>
-      {right}
+      {right ? <View style={styles.pageRight}>{right}</View> : null}
     </View>
   )
 }
@@ -294,6 +294,8 @@ function tint(hex: string): string | null {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   pageTitle: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.sm, gap: Spacing.md },
+  // Out of the row's height, so a tall control never pushes the title down.
+  pageRight: { alignSelf: 'flex-end', justifyContent: 'center', height: 40, marginBottom: 0 },
   pageTitleText: { ...Type.largeTitle },
   pageSub: { ...Type.subhead, marginTop: 2 },
 

@@ -341,7 +341,7 @@ export function SignSheet({
         <>
           <Button
             label={signLabel}
-            icon="finger-print-outline"
+            icon="create-outline"
             variant={tone === 'danger' ? 'danger' : 'primary'}
             onPress={onSign}
             loading={loading}

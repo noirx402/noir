@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { View, Text, StyleSheet, Platform, useWindowDimensions } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { Ionicons } from '@expo/vector-icons'
@@ -45,8 +46,17 @@ export function NumericKeypad({
   // 52dp keys so the amount, keypad and button all fit without scrolling.
   const { height: windowHeight } = useWindowDimensions()
   const keyHeight = windowHeight < 700 ? 52 : windowHeight < 780 ? 56 : 60
+  // Two quick taps can land before the first one re-renders. Building on the
+  // last value sent, not the last one drawn, keeps both digits.
+  const latest = useRef(value)
+  useLayoutEffect(() => { latest.current = value }, [value])
+  const change = (next: string) => {
+    latest.current = next
+    onChangeValue(next)
+  }
   const handlePress = (key: string) => {
     if (disabled) return
+    const current = latest.current
 
     // Haptic feedback
     if (hapticFeedback && Platform.OS !== 'web') {
@@ -58,19 +68,19 @@ export function NumericKeypad({
     }
 
     if (allowDecimal) {
-      onChangeValue(applyKeypadKey(value, key as KeypadKey, { maxDigits }))
+      change(applyKeypadKey(current, key as KeypadKey, { maxDigits }))
       return
     }
     if (key === 'clear') {
-      onChangeValue('')
+      change('')
       return
     }
     if (key === 'backspace') {
-      onChangeValue(value.slice(0, -1))
+      change(current.slice(0, -1))
       return
     }
-    if (value.length >= maxDigits) return
-    onChangeValue(value + key)
+    if (current.length >= maxDigits) return
+    change(current + key)
   }
 
   return (

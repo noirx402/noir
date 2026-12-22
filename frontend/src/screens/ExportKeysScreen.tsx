@@ -59,11 +59,14 @@ export function ExportKeysScreen() {
   const deviceUnlockEnabled = useAppStore((st) => st.security.deviceUnlockEnabled)
   const [needsPassword, setNeedsPassword] = useState(true)
   const [deviceAvailable, setDeviceAvailable] = useState(false)
+  // A fingerprint is drawn only when the phone will ask for one.
+  const [deviceIcon, setDeviceIcon] = useState<'finger-print-outline' | 'phone-portrait-outline'>('phone-portrait-outline')
   useEffect(() => {
     let cancelled = false
     getUnlockOptions(deviceUnlockEnabled).then((o) => {
       if (cancelled) return
       setDeviceAvailable(o.device)
+      setDeviceIcon(o.deviceBiometric ? 'finger-print-outline' : 'phone-portrait-outline')
       setNeedsPassword(!o.device)
     })
     return () => { cancelled = true }
@@ -225,7 +228,7 @@ export function ExportKeysScreen() {
       {!unlocked && (
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
           <ScrollView style={styles.flex} contentContainerStyle={styles.gate} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <Ionicons name={needsPassword ? 'key-outline' : 'finger-print-outline'} size={48} color={Colors.gold} />
+            <Ionicons name={needsPassword ? 'key-outline' : deviceIcon} size={48} color={Colors.gold} />
             <Text style={styles.gateTitle} accessibilityRole="header">{needsPassword ? 'Enter your password' : 'Confirm it’s you'}</Text>
             <Text style={styles.gateBody}>
               {needsPassword ? 'Use your wallet password to see your keys.' : 'Your recovery phrase and keys are shown after you unlock.'}
@@ -262,7 +265,7 @@ export function ExportKeysScreen() {
           <View style={styles.footer}>
             <Button
               label={checking ? 'Checking…' : 'Unlock'}
-              icon={needsPassword ? 'lock-open-outline' : 'finger-print-outline'}
+              icon={needsPassword ? 'lock-open-outline' : deviceIcon}
               onPress={needsPassword ? handlePassword : handleUnlock}
               disabled={checking || (needsPassword && !pw)}
               fullWidth

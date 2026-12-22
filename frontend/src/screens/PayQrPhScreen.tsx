@@ -220,7 +220,7 @@ export function PayQrPhScreen() {
         <View style={styles.footer}>
           {source === 'USDC' && short
             ? <Button label="Swap to USDC" variant="secondary" onPress={() => router.push({ pathname: '/swap', params: { from: 'native' } })} fullWidth />
-            : <Button label={`Pay ${peso(quote.fiatAmount)}`} icon="finger-print-outline" onPress={() => setConfirm(true)} disabled={source === 'XLM' && (!xlmMax || short)} fullWidth />}
+            : <Button label={`Pay ${peso(quote.fiatAmount)}`} icon="arrow-up" onPress={() => setConfirm(true)} disabled={source === 'XLM' && (!xlmMax || short)} fullWidth />}
         </View>
         <SignSheet
           visible={confirm}

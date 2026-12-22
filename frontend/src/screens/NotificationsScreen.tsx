@@ -101,7 +101,7 @@ export function NotificationsScreen() {
           keyExtractor={(item) => item.id}
           renderItem={({ item, index }) => <NotificationRow item={item} last={index === notifications.length - 1} onPress={() => markRead(item.id)} />}
           contentContainerStyle={[styles.listContent, notifications.length === 0 && styles.listEmpty]}
-          ListEmptyComponent={<EmptyState icon="notifications-off-outline" title="You’re all caught up" description="Payments and card alerts show up here." />}
+          ListEmptyComponent={<EmptyState icon="notifications-outline" title="You’re all caught up" description="Payments and card alerts show up here." />}
         />
       )}
     </SafeAreaView>

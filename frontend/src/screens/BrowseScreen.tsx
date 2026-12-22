@@ -471,7 +471,7 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
         footer={
           <Button
             label="Sign"
-            icon="finger-print-outline"
+            icon="create-outline"
             variant={pending?.kind === 'sign' && pending.summary.operations.some((o) => o.risky) ? 'danger' : 'primary'}
             onPress={approveSign}
             loading={signing}

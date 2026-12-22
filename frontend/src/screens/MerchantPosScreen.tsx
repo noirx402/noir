@@ -11,6 +11,7 @@ import { nfcService } from '@/services/nfc'
 import { x402 } from '@/domain/x402'
 import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, assertCardPaysIn, ensureCanReceive, payFromLinkedCard, pendingToClaim, requestAsset, toStroops, walletAccepts, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
 import { keypadValueToNumber } from '@/lib/keypadInput'
+import { useBackTo } from '@/hooks/useBackTo'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
@@ -68,7 +69,7 @@ export function MerchantPosScreen() {
   const balance = useAppStore((st) => st.balance)
 
   const value = keypadValueToNumber(amount)
-  const amountCents = Math.round(value * 100)
+  const amountCents = value * 100 // unrounded: amounts can have 7 decimals
   const amountStroops = toStroops(value)
   const isActive = amount !== '' && parseFloat(amount) > 0
 
@@ -327,6 +328,9 @@ export function MerchantPosScreen() {
   // Fits between the amount and the keypad on a 360×785 phone; bigger phones get up to 160.
   const pulseSize = Math.round(Math.min(160, screenW * 0.4, screenH * 0.18))
   const qrReady = walletAccepts(unit, balance.tokens)
+  // The QR is a step after the amount: Back returns to the amount, still typed in.
+  const onQr = mode === 'qr' && showQr
+  useBackTo(onQr, () => setShowQr(false))
   const waitingForCard = mode === 'receive' && paymentState === 'processing'
   const hint = mode === 'receive'
     ? 'Tap the payer’s card to take this amount from its tap balance.'
@@ -336,7 +340,7 @@ export function MerchantPosScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScreenHeader title="Tap to pay" onBackPress={() => router.back()} />
+      <ScreenHeader title="Tap to pay" onBackPress={() => (onQr ? setShowQr(false) : router.back())} />
       <Segmented
         value={mode}
         onChange={switchMode}
@@ -344,7 +348,7 @@ export function MerchantPosScreen() {
         style={styles.segment}
       />
 
-      {mode === 'qr' && showQr && user?.stellarPublicKey ? (
+      {onQr && user?.stellarPublicKey ? (
         <ScrollView contentContainerStyle={styles.qrArea}>
           <PaymentRequestQr
             address={user.stellarPublicKey}
@@ -401,7 +405,7 @@ export function MerchantPosScreen() {
             </Group>
           ) : null}
           <NumericKeypad value={amount} // The amount can't change once the card is being charged.
-            onChangeValue={(v) => { if (waitingForCard) return; setLastError(null); setCardFix(null); setAmount(v) }} maxDigits={8} />
+            onChangeValue={(v) => { if (waitingForCard) return; setLastError(null); setCardFix(null); setAmount(v) }} maxDigits={8} allowDecimal />
           <View style={styles.footer}>
             {mode === 'receive' ? (
               <Button

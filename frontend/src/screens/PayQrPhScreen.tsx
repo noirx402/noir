@@ -31,7 +31,7 @@ import { refreshBalances } from '@/lib/tokens'
 import { spendableBalance, BASE_FEE_XLM, toStellarAmount } from '@/lib/stellarAccount'
 import { GaianTxRefused } from '@/domain/gaianTx'
 import {
-  qrPhAvailable, gaianStanding, kycUrl, quoteQrPh, payQrPh, waitForQrPhOrder, usdcRef, KycRequiredError,
+  qrPhAvailable, gaianStanding, kycUrl, quoteQrPh, payQrPh, waitForQrPhOrder, usdcRef, KycRequiredError, xlmLimitFor,
   type QrPhQuote, type GaianStanding,
 } from '@/services/qrphPay'
 
@@ -56,6 +56,8 @@ export function PayQrPhScreen() {
   const [amount, setAmount] = useState(code?.amount ?? '')
   const [quote, setQuote] = useState<QrPhQuote | null>(null)
   const [source, setSource] = useState<'USDC' | 'XLM'>('USDC')
+  // XLM source: the most XLM the user confirms (live price + 2 %). The order may not exceed it.
+  const [xlmMax, setXlmMax] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState(false)
   const [paying, setPaying] = useState(false)
@@ -77,6 +79,15 @@ export function PayQrPhScreen() {
     }
   }
   useEffect(() => { if (code && qrPhAvailable()) checkStanding() }, [])
+  useEffect(() => {
+    setXlmMax(null)
+    if (source !== 'XLM' || !quote) return
+    let live = true
+    xlmLimitFor(quote.settlementAmount)
+      .then((m) => { if (!live) return; if (m) setXlmMax(m); else setError('No XLM → USDC market right now. Pay with USDC instead.') })
+      .catch(() => { if (live) setError('Couldn’t get the XLM price. Try again or pay with USDC.') })
+    return () => { live = false }
+  }, [source, quote])
 
   const getQuote = async () => {
     setStep('quoting'); setError(null)
@@ -94,7 +105,7 @@ export function PayQrPhScreen() {
     setPaying(true); setStatus('Checking Gaian’s transaction')
     try {
       const s = await secret()
-      const r = await payQrPh(s, quote, source)
+      const r = await payQrPh(s, quote, source, source === 'XLM' ? xlmMax ?? undefined : undefined)
       setStatus('Paying the merchant')
       const done = await waitForQrPhOrder(s, r.orderId, setStatus)
       await refreshBalances((await walletService.loadKeys())!.stellarPublic).catch(() => {})
@@ -165,7 +176,7 @@ export function PayQrPhScreen() {
 
   if (step === 'review' && quote) {
     const need = Number(quote.settlementAmount)
-    const short = source === 'USDC' ? usdcAvailable < need : false
+    const short = source === 'USDC' ? usdcAvailable < need : xlmMax != null && xlmAvailable < Number(xlmMax)
     const fees = Number(quote.protocolFeeUsd ?? 0) + Number(quote.tenantFeeUsd ?? 0)
     return (
       <SafeAreaView style={styles.container}>{header}
@@ -183,13 +194,15 @@ export function PayQrPhScreen() {
           <KeyValueRow label="Noir service fee" value={`$${Number(quote.tenantFeeUsd ?? 0).toFixed(2)}`} />
           <KeyValueRow label="Stellar network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} last />
           {source === 'USDC' && short ? <Text style={styles.warn}>You have {usdcAvailable.toFixed(2)} USDC. Swap some XLM to USDC, or pay with XLM.</Text> : null}
+          {source === 'XLM' && xlmMax ? <KeyValueRow label="Most XLM you’ll spend" value={`${Number(xlmMax).toFixed(2)} XLM (price + 2 %)`} last /> : null}
+          {source === 'XLM' && short ? <Text style={styles.warn}>You have {xlmAvailable.toFixed(2)} XLM, less than this could cost.</Text> : null}
           {error ? <ErrorMessage message={error} variant="inline" /> : null}
         </View>
         <View style={styles.flex} />
         <View style={styles.footer}>
           {source === 'USDC' && short
             ? <Button label="Swap to USDC" variant="secondary" onPress={() => router.push({ pathname: '/swap', params: { from: 'native' } })} fullWidth />
-            : <Button label={`Pay ${peso(quote.fiatAmount)}`} icon="finger-print-outline" onPress={() => setConfirm(true)} fullWidth />}
+            : <Button label={`Pay ${peso(quote.fiatAmount)}`} icon="finger-print-outline" onPress={() => setConfirm(true)} disabled={source === 'XLM' && (!xlmMax || short)} fullWidth />}
         </View>
         <SignSheet
           visible={confirm}
@@ -197,7 +210,7 @@ export function PayQrPhScreen() {
           message="Noir checks Gaian’s transaction before you sign: it can only pay this order."
           details={[
             { label: 'Merchant gets', value: peso(quote.fiatAmount) },
-            { label: 'You send', value: source === 'USDC' ? `${need} USDC` : `up to the quoted XLM for ${need} USDC` },
+            { label: 'You send', value: source === 'USDC' ? `${need} USDC` : xlmMax ? `At most ${Number(xlmMax).toFixed(2)} XLM for ${need} USDC` : 'Getting the XLM price…' },
             { label: 'Rate', value: `1 USDC = ₱${Number(quote.exchangeRate).toFixed(2)}` },
             { label: 'Fees (Gaian + Noir)', value: `$${fees.toFixed(2)}` },
             { label: 'Network fee', value: `${toStellarAmount(BASE_FEE_XLM)} XLM` },

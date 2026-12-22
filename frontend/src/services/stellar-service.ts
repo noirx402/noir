@@ -498,6 +498,18 @@ export class StellarService {
    * (Horizon's strict-send path finder: order books and liquidity pools).
    * Null when there is no route.
    */
+  /** How much `from` it takes to deliver exactly `amount` of `to` (cheapest path), or null. */
+  async receiveQuote(params: { from: SwapAsset; to: SwapAsset; amount: string }): Promise<{ send: string } | null> {
+    const res: any = await withTimeout(
+      this.horizon.strictReceivePaths([toSdkAsset(params.from)], toSdkAsset(params.to), params.amount).call(),
+      '[receiveQuote]', 12000,
+    )
+    const records: any[] = res?.records ?? []
+    if (!records.length) return null
+    const best = records.reduce((a, b) => (Number(b.source_amount) < Number(a.source_amount) ? b : a))
+    return { send: best.source_amount }
+  }
+
   async swapQuote(params: { from: SwapAsset; to: SwapAsset; amount: string }): Promise<{ receive: string; path: SwapAsset[] } | null> {
     const res: any = await withTimeout(
       this.horizon.strictSendPaths(toSdkAsset(params.from), params.amount, [toSdkAsset(params.to)]).call(),

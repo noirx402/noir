@@ -10,7 +10,7 @@ import { relayAuthHeaders, requestAuthSubject } from '@noirx402/agent-sdk'
 import { AppConfig } from '@/constants/config'
 import { stellarService } from '@/services/stellar-service'
 import { KNOWN_ASSETS } from '@/domain/assets'
-import { checkGaianTransaction, type CheckedGaianPayment } from '@/domain/gaianTx'
+import { checkGaianTransaction, GaianTxRefused, type CheckedGaianPayment } from '@/domain/gaianTx'
 
 export interface QrPhQuote {
   quoteId: string
@@ -73,6 +73,16 @@ export async function quoteQrPh(secret: string, qrString: string, amountPhp: num
   return call<QrPhQuote>(secret, 'POST', '/v1/gaian/quote', { qrString, amount: amountPhp, country: 'PH' })
 }
 
+/** Slippage allowed on top of the live XLM price for an XLM-funded QR Ph payment. */
+export const QRPH_XLM_SLIPPAGE = 0.02
+
+/** The most XLM the user agrees to spend for `usdc`: live path price + 2 %. Null when there's no market. */
+export async function xlmLimitFor(usdc: string): Promise<string | null> {
+  const q = await stellarService.receiveQuote({ from: 'native', to: usdcRef(), amount: usdc })
+  if (!q) return null
+  return (Number(q.send) * (1 + QRPH_XLM_SLIPPAGE)).toFixed(7)
+}
+
 export const usdcRef = () => {
   const u = KNOWN_ASSETS[stellarService.networkName as 'testnet' | 'mainnet'].find((a) => a.code === 'USDC')!
   return { code: u.code, issuer: u.issuer }
@@ -83,25 +93,53 @@ export const usdcRef = () => {
  * Stellar, then tell Gaian the hash. Throws GaianTxRefused (nothing signed)
  * if the transaction does anything but pay the order.
  */
-export async function payQrPh(secret: string, quote: QrPhQuote, source: 'USDC' | 'XLM'): Promise<{ orderId: string; hash: string; checked: CheckedGaianPayment }> {
+export async function payQrPh(secret: string, quote: QrPhQuote, source: 'USDC' | 'XLM', maxXlm?: string): Promise<{ orderId: string; hash: string; checked: CheckedGaianPayment }> {
   const order = await call<QrPhOrder>(secret, 'POST', '/v1/gaian/orders', { quoteId: quote.quoteId, sourceAsset: source })
   const kp = Keypair.fromSecret(secret)
   const usdc = usdcRef()
+  checkOrderAgainstQuote(order, quote, source, maxXlm)
   const checked = checkGaianTransaction(order.encodedTransaction, {
     wallet: kp.publicKey(),
     networkPassphrase: stellarService.passphrase,
     depositAddress: order.depositAddress,
     settlement: usdc,
-    settlementAmount: order.settlementAmount,
+    // What the user saw and approved, not what the order says.
+    settlementAmount: quote.settlementAmount,
     source: source === 'XLM' ? 'XLM' : usdc,
-    sendMax: order.sendMax,
+    sendMax: source === 'XLM' ? maxXlm : order.sendMax,
     memo: order.memo,
+    latestExpiry: latestExpiryOf(order, quote),
   })
   const tx = TransactionBuilder.fromXDR(order.encodedTransaction, stellarService.passphrase)
   tx.sign(kp)
   const hash = await stellarService.submitSignedXdr(tx.toXDR())
   await call(secret, 'POST', `/v1/gaian/orders/${order.orderId}/verify`, { transactionHash: hash }).catch(() => {})
   return { orderId: order.orderId, hash, checked }
+}
+
+/** Seconds of slack after the order's expiry before its transaction must be dead. */
+const EXPIRY_MARGIN_S = 120
+
+function latestExpiryOf(order: QrPhOrder, quote: QrPhQuote): number {
+  const t = Date.parse(order.expiresAt || quote.expiresAt)
+  // No readable expiry: allow the usual 30-minute order lifetime from now.
+  return Math.floor((Number.isFinite(t) ? t : Date.now() + 30 * 60_000) / 1000) + EXPIRY_MARGIN_S
+}
+
+/**
+ * The order comes from the gateway together with the transaction, so it can't
+ * vouch for itself: it has to match the quote the user confirmed.
+ */
+export function checkOrderAgainstQuote(order: QrPhOrder, quote: QrPhQuote, source: 'USDC' | 'XLM', maxXlm?: string): void {
+  const same = (a: string, b: string) => Number(a).toFixed(7) === Number(b).toFixed(7)
+  if (!same(order.settlementAmount, quote.settlementAmount)) {
+    throw new GaianTxRefused(`the order asks for ${order.settlementAmount} USDC, not the ${quote.settlementAmount} USDC you confirmed`)
+  }
+  if (source === 'XLM') {
+    if (!maxXlm) throw new GaianTxRefused('no XLM limit was confirmed')
+    if (!order.sendMax) throw new GaianTxRefused('the order gives no XLM limit')
+    if (Number(order.sendMax) > Number(maxXlm)) throw new GaianTxRefused(`the order may spend ${order.sendMax} XLM, more than the ${maxXlm} XLM you confirmed`)
+  }
 }
 
 /** Polls the order until Gaian finishes it (or ~2 minutes pass). */

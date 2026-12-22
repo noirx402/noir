@@ -52,10 +52,24 @@ describe('checkGaianTransaction', () => {
     ['carries another memo', () => build([pay()], { memo: 'ord-2' }), {}, /memo/],
     ['may spend more XLM than quoted', () => build([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '300', destination: deposit, destAsset: usdc, destAmount: '2.703125', path: [] })], { memo: 'ord-1' }), { source: 'XLM', sendMax: '30' }, /more than the quote/],
     ['is not a transaction', () => 'AAAA', {}, /not a valid/],
+    ['pays plain USDC when XLM was chosen', () => build([pay()], { memo: 'ord-1' }), { source: 'XLM', sendMax: '30' }, /chose XLM/],
+    ['has no XLM limit for an XLM order', () => build([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '30', destination: deposit, destAsset: usdc, destAmount: '2.703125', path: [] })], { memo: 'ord-1' }), { source: 'XLM' }, /no XLM limit/],
+    ['outlives the order', () => build([pay()], { memo: 'ord-1' }), { latestExpiry: Math.floor(Date.now() / 1000) + 10 }, /long after the order/],
   ]
   for (const [name, tx, x, msg] of refusals) {
     it(`refuses a transaction that ${name}`, () => {
       expect(() => checkGaianTransaction(tx(), expected(x))).toThrow(msg ?? /refused/)
     })
   }
+})
+
+describe('checkGaianTransaction expiry', () => {
+  it('refuses a transaction that never expires', () => {
+    const b = new TransactionBuilder(new Account(wallet, '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(pay()).addMemo(Memo.text('ord-1')).setTimeout(0).build().toXDR()
+    expect(() => checkGaianTransaction(b, expected({ latestExpiry: Math.floor(Date.now() / 1000) + 600 }))).toThrow(/never expires/)
+  })
+  it('accepts one that ends before the order does', () => {
+    expect(() => checkGaianTransaction(build([pay()], { memo: 'ord-1' }), expected({ latestExpiry: Math.floor(Date.now() / 1000) + 600 }))).not.toThrow()
+  })
 })

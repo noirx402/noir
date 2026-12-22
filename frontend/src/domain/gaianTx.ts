@@ -28,6 +28,8 @@ export interface ExpectedGaianPayment {
   /** For an XLM source: the most XLM the order may spend. */
   sendMax?: string
   memo?: string
+  /** Unix seconds: the transaction must expire by then (order expiry + margin). */
+  latestExpiry?: number
 }
 
 export interface CheckedGaianPayment {
@@ -67,6 +69,12 @@ export function checkGaianTransaction(xdrB64: string, e: ExpectedGaianPayment): 
   if (tx.source !== e.wallet) throw new GaianTxRefused('it is not from your wallet')
   if (Number(tx.fee) > MAX_GAIAN_FEE_STROOPS) throw new GaianTxRefused(`the network fee (${Number(tx.fee) / 1e7} XLM) is far above normal`)
   if (!tx.operations.length) throw new GaianTxRefused('it has no payment')
+  if (e.latestExpiry !== undefined) {
+    const max = Number(tx.timeBounds?.maxTime ?? 0)
+    if (!max) throw new GaianTxRefused('it never expires, so it could be submitted long after the order')
+    if (max > e.latestExpiry) throw new GaianTxRefused('it stays valid long after the order expires')
+  }
+  if (e.source === 'XLM' && e.sendMax === undefined) throw new GaianTxRefused('the order gives no XLM limit')
   if (e.memo !== undefined) {
     const memo = tx.memo.value == null ? '' : typeof tx.memo.value === 'string' ? tx.memo.value : Buffer.from(tx.memo.value as any).toString('utf8')
     if (memo !== e.memo) throw new GaianTxRefused('its memo is not the order’s')
@@ -78,9 +86,10 @@ export function checkGaianTransaction(xdrB64: string, e: ExpectedGaianPayment): 
   for (const op of tx.operations as any[]) {
     if (op.source && op.source !== e.wallet) throw new GaianTxRefused('an operation spends from another account')
     if (op.type === 'payment') {
+      if (e.source === 'XLM') throw new GaianTxRefused('you chose XLM but it pays straight from a token')
       if (op.destination !== e.depositAddress) throw new GaianTxRefused('it pays someone other than Gaian’s deposit address')
       if (!isAsset(op.asset, e.settlement)) throw new GaianTxRefused(`it pays in ${op.asset.isNative() ? 'XLM' : op.asset.getCode()}, not ${e.settlement.code}`)
-      if (e.source !== 'XLM' && !isAsset(op.asset, e.source)) throw new GaianTxRefused('it spends a token you didn’t choose')
+      if (!isAsset(op.asset, e.source)) throw new GaianTxRefused('it spends a token you didn’t choose')
       delivered += units(op.amount)
       spend += units(op.amount)
     } else if (op.type === 'pathPaymentStrictReceive') {

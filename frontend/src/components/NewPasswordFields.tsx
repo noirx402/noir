@@ -61,15 +61,6 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
         </PressableScale>
       </View>
 
-      {pw.length > 0 && (
-        <View style={styles.meterRow} accessibilityLabel={`Password strength: ${STRENGTH[strength].label}`}>
-          {[1, 2, 3].map((i) => (
-            <View key={i} style={[styles.meterSeg, i <= STRENGTH[strength].segments && { backgroundColor: STRENGTH[strength].color }]} />
-          ))}
-          <Text style={[styles.meterLabel, { color: STRENGTH[strength].color }]}>{problem ?? STRENGTH[strength].label}</Text>
-        </View>
-      )}
-
       <View style={[styles.field, mismatch ? styles.fieldWarn : matched ? styles.fieldActive : null]}>
         <Ionicons
           name={matched ? 'checkmark-circle' : 'lock-closed-outline'}
@@ -93,6 +84,15 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
           accessibilityLabel="Confirm password"
         />
       </View>
+      {/* Below both fields, so typing a password never moves the confirm field. */}
+      {pw.length > 0 && (
+        <View style={styles.meterRow} accessibilityLabel={`Password strength: ${STRENGTH[strength].label}`}>
+          {[1, 2, 3].map((i) => (
+            <View key={i} style={[styles.meterSeg, i <= STRENGTH[strength].segments && { backgroundColor: STRENGTH[strength].color }]} />
+          ))}
+          <Text style={[styles.meterLabel, { color: STRENGTH[strength].color }]}>{problem ?? STRENGTH[strength].label}</Text>
+        </View>
+      )}
       {mismatch && <Text style={styles.error} accessibilityLiveRegion="polite">Passwords don’t match</Text>}
     </>
   )

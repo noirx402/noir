@@ -17,7 +17,8 @@ function notify(title: string, body: string) {
 }
 
 /**
- * Payments are valid for 30 seconds. One that neither Soroban RPC nor Horizon
+ * Payments are valid for 30 seconds (TX_VALID_SECONDS in stellar-service, set
+ * from Stellar's clock; keep it far below this). One that neither Soroban RPC nor Horizon
  * knows this long after it was made was never applied, and never can be.
  */
 export const GIVE_UP_AFTER_MS = 5 * 60_000

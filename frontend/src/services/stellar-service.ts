@@ -19,6 +19,7 @@ import { TransactionBase } from '@stellar/stellar-sdk/axios'
 import type { Transaction, AssetCode, TokenBalance } from '@/types'
 import { logger } from '@/lib/logger'
 import type { SwapAsset } from '@/domain/swap'
+import { CLOCK_MESSAGE } from '@/lib/stellarErrors'
 
 declare const __DEV__: boolean | undefined
 
@@ -82,6 +83,13 @@ function makeCache<T>(): Cache<T> {
 const DEFAULT_TIMEOUT_MS = 20000
 
 /**
+ * How long a transaction stays valid. Short on purpose: txMonitor calls a
+ * payment "never sent" once Stellar still doesn't know it after
+ * GIVE_UP_AFTER_MS, which is only true while this is far below that.
+ */
+const TX_VALID_SECONDS = 30
+
+/**
  * Horizon's error title is just "Transaction Failed"; the reason lives in
  * extras.result_codes (op_underfunded, tx_bad_seq, …). Keep the codes so
  * humanizeStellarError() can turn them into a sentence.
@@ -111,6 +119,8 @@ const OP_ERRORS: Record<string, string> = {
   op_src_no_trust: 'You don’t hold this token.',
   tx_insufficient_balance: 'Not enough XLM for the network fee.',
   tx_bad_seq: 'Another transaction from this wallet went first. Try again.',
+  tx_too_late: CLOCK_MESSAGE,
+  tx_too_early: CLOCK_MESSAGE,
 }
 
 function horizonErrorText(err: any): string {
@@ -282,6 +292,22 @@ export class StellarService {
    */
   async latestLedgerNumber(): Promise<number> {
     return (await this.soroban.getHealth()).latestLedger
+  }
+
+  /**
+   * Time bounds for a new transaction, from Stellar's clock instead of the
+   * phone's: with a phone clock that is behind, a 30-second limit is already
+   * over when it is set. The SDK notes the Date header of every Horizon
+   * answer (the account load just before this one counts) and asks once if it
+   * has none from the last five minutes. Falls back to the phone's clock.
+   */
+  private async timebounds(): Promise<{ minTime: number; maxTime: number }> {
+    try {
+      const t = await withTimeout(this.horizon.fetchTimebounds(TX_VALID_SECONDS), '[timebounds]', 8000)
+      return { minTime: 0, maxTime: Number(t.maxTime) }
+    } catch {
+      return { minTime: 0, maxTime: Math.floor(Date.now() / 1000) + TX_VALID_SECONDS }
+    }
   }
 
   // ── Account Management (Horizon) ──────────────────────────────
@@ -487,6 +513,7 @@ export class StellarService {
       const builder = new TransactionBuilder(sourceAccount, {
         fee: BASE_FEE,
         networkPassphrase: this.networkPassphrase,
+        timebounds: await this.timebounds(),
       }).addOperation(
         Operation.payment({
           destination: params.destination,
@@ -498,7 +525,7 @@ export class StellarService {
       const memoText = params.memo?.trim()
       if (memoText) builder.addMemo(Memo.text(memoText))
 
-      const tx = builder.setTimeout(30).build()
+      const tx = builder.build()
 
       tx.sign(sourceKp)
       const result = await this.submitClassic(tx, '[submitPayment]')
@@ -562,7 +589,7 @@ export class StellarService {
     try {
       const kp = Keypair.fromSecret(params.sourceSecret)
       const account: any = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[submitSwap]', 12000)
-      const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase })
+      const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase, timebounds: await this.timebounds() })
       const to = params.to
       if (to !== 'native' && to.issuer !== kp.publicKey()) {
         const held = (account.balances as any[]).some((b) => b.asset_code === to.code && b.asset_issuer === to.issuer)
@@ -576,7 +603,7 @@ export class StellarService {
         destMin: params.minReceive,
         path: params.path.map(toSdkAsset),
       }))
-      const tx = builder.setTimeout(30).build()
+      const tx = builder.build()
       tx.sign(kp)
       const result = await withTimeout(this.horizon.submitTransaction(tx), '[submitSwap]', 20000)
       this.invalidateBalance(kp.publicKey())
@@ -594,9 +621,8 @@ export class StellarService {
     try {
       const kp = Keypair.fromSecret(params.sourceSecret)
       const account = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[changeTrust]', 12000)
-      const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase })
+      const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase, timebounds: await this.timebounds() })
         .addOperation(Operation.changeTrust({ asset: new Asset(params.code, params.issuer), ...(params.remove ? { limit: '0' } : {}) }))
-        .setTimeout(30)
         .build()
       tx.sign(kp)
       const result = await withTimeout(this.horizon.submitTransaction(tx), '[changeTrust]', 20000)
@@ -668,6 +694,7 @@ export class StellarService {
       const builder = new TransactionBuilder(sourceAccount, {
         fee: BASE_FEE,
         networkPassphrase: this.networkPassphrase,
+        timebounds: await this.timebounds(),
       }).addOperation(
         Operation.createAccount({
           destination: params.destination,
@@ -675,7 +702,7 @@ export class StellarService {
         }),
       )
 
-      const tx = builder.setTimeout(30).build()
+      const tx = builder.build()
       tx.sign(sourceKp)
       const result = await this.submitClassic(tx, '[submitCreateAccount]')
       return result
@@ -802,9 +829,9 @@ export class StellarService {
     const tx = new TransactionBuilder(account, {
       fee: BASE_FEE,
       networkPassphrase: this.networkPassphrase,
+      timebounds: await this.timebounds(),
     })
       .addOperation(contract.call(params.method, ...params.args))
-      .setTimeout(30)
       .build()
 
     const txXdr = tx.toXDR()
@@ -905,9 +932,9 @@ export class StellarService {
           fee: assembledFee,
           networkPassphrase: this.networkPassphrase,
           sorobanData,
+          timebounds: await this.timebounds(),
         })
           .addOperation(newOp)
-          .setTimeout(30)
           .build()
         if (IS_DEV) {
           logger.debug(`[invokeContract] signed ${signed.length} auth entr${signed.length === 1 ? 'y' : 'ies'} for ${params.method}`)
@@ -1076,9 +1103,8 @@ export class StellarService {
    */
   async estimateContractFee(params: ReadParams): Promise<number> {
     const account = await withTimeout(this.horizon.loadAccount(params.source), '[estimateContractFee]', 10000)
-    const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase })
+    const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase, timebounds: await this.timebounds() })
       .addOperation(new Contract(params.contractId).call(params.method, ...params.args))
-      .setTimeout(30)
       .build()
     const sim = await withTimeout(this.soroban.simulateTransaction(tx), `[estimateContractFee ${params.method}]`, 20000)
     if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error)
@@ -1100,9 +1126,9 @@ export class StellarService {
     const tx = new TransactionBuilder(account, {
       fee: BASE_FEE,
       networkPassphrase: this.networkPassphrase,
+      timebounds: await this.timebounds(),
     })
       .addOperation(contract.call(params.method, ...params.args))
-      .setTimeout(30)
       .build()
 
     const txXdr = tx.toXDR()

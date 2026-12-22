@@ -1,6 +1,25 @@
 import { stellarService } from '@/services/stellar-service'
 import { toStellarAmount } from '@/lib/stellarAccount'
 import { startLocalTx, settleLocalTx } from '@/lib/localTx'
+import { useAppStore } from '@/store/useAppStore'
+
+/** A payment that didn't return a success. `unconfirmedHash` is set when Stellar never answered. */
+class SubmitError extends Error {
+  constructor(message: string, readonly unconfirmedHash?: string) { super(message) }
+}
+
+/**
+ * Stellar refused it: Failed. No answer: keep it Pending with its hash and let
+ * txMonitor find out, so Activity never says "failed" about money that moved.
+ */
+function settleFailure(localId: string, e: any): void {
+  if (e instanceof SubmitError && e.unconfirmedHash) {
+    settleLocalTx(localId, { stellarTxHash: e.unconfirmedHash })
+    useAppStore.getState().addPendingTxHash(e.unconfirmedHash)
+    return
+  }
+  settleLocalTx(localId, { status: 'failed', errorMessage: e?.message ?? 'Transaction failed' })
+}
 
 /**
  * Send XLM from the main wallet. Records the payment in Activity as Pending
@@ -30,12 +49,12 @@ export async function sendXlm(params: {
       amount: toStellarAmount(params.amountXlm),
       memo: params.memo?.trim() || undefined,
     })
-    if ('error' in result) throw new Error(result.error)
+    if ('error' in result) throw new SubmitError(result.error, result.unconfirmedHash)
     settleLocalTx(localId, { stellarTxHash: result.hash, status: 'confirmed' })
     stellarService.invalidateBalance(keys.stellarPublic)
     return result.hash
   } catch (e: any) {
-    settleLocalTx(localId, { status: 'failed', errorMessage: e?.message ?? 'Transaction failed' })
+    settleFailure(localId, e)
     throw e
   }
 }
@@ -59,6 +78,7 @@ export async function sendToken(params: {
     merchantId: params.destination,
     amountCents: Math.round(Number(params.amount) * 100),
     direction: 'out',
+    assetCode: params.code,
   })
   try {
     const { walletService } = await import('@/services/wallet')
@@ -72,12 +92,12 @@ export async function sendToken(params: {
       assetIssuer: params.issuer,
       memo: params.memo?.trim() || undefined,
     })
-    if ('error' in result) throw new Error(result.error)
+    if ('error' in result) throw new SubmitError(result.error, result.unconfirmedHash)
     settleLocalTx(localId, { stellarTxHash: result.hash, status: 'confirmed' })
     stellarService.invalidateBalance(keys.stellarPublic)
     return result.hash
   } catch (e: any) {
-    settleLocalTx(localId, { status: 'failed', errorMessage: e?.message ?? 'Transaction failed' })
+    settleFailure(localId, e)
     throw e
   }
 }

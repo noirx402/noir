@@ -16,7 +16,8 @@ import { x402 } from '@/domain/x402'
 import { apiService } from '@/services/api'
 import { usePreventScreenCapture } from 'expo-screen-capture'
 import { useToast } from '@/components/ToastProvider'
-import { clearPassword, hasPassword } from '@/services/appPassword'
+import { hasPassword } from '@/services/appPassword'
+import { wipeAllAccounts } from '@/services/accounts'
 import { hasDeviceBiometrics, hasDeviceSecurity } from '@/services/biometrics'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { ListSection, ListRow, ListControl } from '@/components/ui/List'
@@ -67,7 +68,7 @@ export function SecurityScreen() {
   const handleShowRecoveryPhrase = async () => {
     const keys = await walletService.loadKeys()
     if (!keys?.mnemonic) {
-      showToast('Not Available', 'No recovery phrase found on this device', 'error')
+      showToast('No recovery phrase', 'This phone holds no recovery phrase for this wallet.', 'error')
       return
     }
     // Secrets are never dumped into a toast — the export screen gates the
@@ -78,7 +79,7 @@ export function SecurityScreen() {
   const handleShowPrivateKey = async () => {
     const keys = await walletService.loadKeys()
     if (!keys?.stellarSecret) {
-      showToast('Not Available', 'No private key found on this device', 'error')
+      showToast('No secret key', 'This phone holds no secret key for this wallet.', 'error')
       return
     }
     router.push('/settings/export-keys')
@@ -94,7 +95,7 @@ export function SecurityScreen() {
             icon="lock-closed"
             iconColor={Colors.gold}
             title="Wallet password"
-            subtitle={passwordSet ? 'Used to unlock Noir' : 'Not set — create one to protect your wallet'}
+            subtitle={passwordSet ? 'Used to unlock Noir' : 'Not set yet'}
             subtitleColor={passwordSet ? undefined : Colors.danger}
             value={passwordSet ? 'Change' : 'Create'}
             valueColor={Colors.goldText}
@@ -117,7 +118,7 @@ export function SecurityScreen() {
               />
             }
           />
-          <ListControl label="Auto-lock after the app is in the background" value={lock < 60 ? `${lock}s` : `${lock / 60} min`}>
+          <ListControl label="Lock after leaving the app" value={lock < 60 ? `${lock}s` : `${lock / 60} min`}>
             <Segmented
               value={String(lock)}
               onChange={(v) => setBackgroundLockTimeoutSec(Number(v))}
@@ -128,7 +129,7 @@ export function SecurityScreen() {
 
         <ListSection header="Keys">
           <ListRow icon="key" iconColor={Colors.gold} title="Recovery phrase" chevron onPress={handleShowRecoveryPhrase} />
-          <ListRow icon="download-outline" iconColor={Colors.gold} title="Export keys" subtitle="Phrase, wallet secret & card agents" chevron onPress={() => router.push('/settings/export-keys')} />
+          <ListRow icon="download-outline" iconColor={Colors.gold} title="Export keys" subtitle="Phrase, wallet and card keys" chevron onPress={() => router.push('/settings/export-keys')} />
         </ListSection>
 
         <ListSection>
@@ -147,7 +148,7 @@ export function SecurityScreen() {
       <ConfirmDialog
         visible={showDeleteConfirm}
         title="Delete this wallet?"
-        message="This permanently removes your wallet from this phone. Make sure your recovery phrase is written down — it can’t be undone."
+        message="This permanently removes your wallet from this phone. This can’t be undone, so make sure your recovery phrase is written down."
         confirmLabel={deleting ? 'Deleting…' : 'Delete'}
         variant="danger"
         icon="trash-outline"
@@ -166,13 +167,12 @@ export function SecurityScreen() {
           }
           if (!serverDeleted) {
             appToast.error(
-              'Deleted on this device only',
-              'The server could not be reached, so your account record may still exist. Try again from a connected device.',
+              'Deleted on this phone only',
+              'The server could not be reached, so your account record may still exist. Check your connection and try again.',
             )
           }
-          await walletService.clearKeys()
+          await wipeAllAccounts()
           await x402.clearAllAgents()
-          await clearPassword()
           reset()
           router.replace('/onboarding')
         }}

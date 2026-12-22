@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Account, Asset, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk/axios'
+import { Account, Address, Asset, nativeToScVal, xdr, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk/axios'
 import {
   parseBridgeMessage, httpsOrigin, networkDetails, summarizeTransaction,
   buildProviderScript, buildResponseScript,
@@ -69,6 +69,27 @@ describe('dApp bridge: transaction summary', () => {
     const s = summarizeTransaction(buildTx(other, [Operation.payment({ destination: me, asset: Asset.native(), amount: '1' })]), Networks.TESTNET, me)
     expect(s.foreignSource).toBe(true)
     expect(s.operations[0].foreignSource).toBe(true)
+  })
+  it('spells out full addresses and token contract calls', () => {
+    const pay = summarizeTransaction(buildTx(me, [Operation.payment({ destination: other, asset: Asset.native(), amount: '1' })]), Networks.TESTNET, me)
+    expect(pay.full.rows.some((r) => r.value.includes(other))).toBe(true)
+    const token = Asset.native().contractId(Networks.TESTNET)
+    const inv = new xdr.InvokeContractArgs({
+      contractAddress: Address.fromString(token).toScAddress(), functionName: 'approve',
+      args: [Address.fromString(me).toScVal(), Address.fromString(other).toScVal(), nativeToScVal(777n, { type: 'i128' })],
+    })
+    const call = summarizeTransaction(buildTx(me, [Operation.invokeHostFunction({
+      func: xdr.HostFunction.hostFunctionTypeInvokeContract(inv),
+      auth: [new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+        rootInvocation: new xdr.SorobanAuthorizedInvocation({
+          function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(inv), subInvocations: [],
+        }),
+      })],
+    })]), Networks.TESTNET, me)
+    const text = call.full.rows.map((r) => r.value).join(' ')
+    for (const s of ['approve', token, other, '777']) expect(text).toContain(s)
+    expect(call.full.warnings.join(' ')).toMatch(/approve.*from your wallet/)
   })
   it('throws on input that is not a transaction envelope', () => {
     expect(() => summarizeTransaction('not-xdr', Networks.TESTNET, me)).toThrow()

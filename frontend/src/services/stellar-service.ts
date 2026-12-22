@@ -124,6 +124,16 @@ function horizonErrorText(err: any): string {
 }
 
 /**
+ * True when a submit ended without an answer from Stellar (our timeout, a
+ * dropped connection, Horizon's 504): the transaction may still be applied,
+ * so it must not be reported as failed.
+ */
+function noAnswer(err: any): boolean {
+  const status = err?.response?.status
+  return status === undefined || status === 504
+}
+
+/**
  * Fail fast instead of hanging forever. Horizon and Soroban RPC calls on the
  * public testnet regularly stall without an HTTP error, and the SDK configures
  * no request timeout — a stuck request would otherwise block the UI
@@ -423,6 +433,17 @@ export class StellarService {
     }
   }
 
+  /** Submit a signed payment; without an answer, returns the hash so it can be tracked. */
+  private async submitClassic(tx: ReturnType<TransactionBuilder['build']>, label: string): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
+    const hash = Buffer.from(tx.hash()).toString('hex')
+    try {
+      const result = await withTimeout(this.horizon.submitTransaction(tx), label, 20000)
+      return { hash: result.hash }
+    } catch (err: any) {
+      return { error: horizonErrorText(err), ...(noAnswer(err) ? { unconfirmedHash: hash } : {}) }
+    }
+  }
+
   async submitPayment(params: {
     sourceSecret: string
     destination: string
@@ -431,7 +452,7 @@ export class StellarService {
     assetIssuer?: string
     /** Optional MEMO_TEXT. Stellar caps this at 28 bytes; longer text is rejected. */
     memo?: string
-  }): Promise<{ hash: string } | { error: string }> {
+  }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
       const sourceKp = Keypair.fromSecret(params.sourceSecret)
       const sourcePub = sourceKp.publicKey()
@@ -475,8 +496,8 @@ export class StellarService {
       const tx = builder.setTimeout(30).build()
 
       tx.sign(sourceKp)
-      const result = await withTimeout(this.horizon.submitTransaction(tx), '[submitPayment]', 20000)
-      return { hash: result.hash }
+      const result = await this.submitClassic(tx, '[submitPayment]')
+      return result
     } catch (err: any) {
       return { error: horizonErrorText(err) }
     }
@@ -532,7 +553,7 @@ export class StellarService {
    */
   async submitSwap(params: {
     sourceSecret: string; from: SwapAsset; to: SwapAsset; sendAmount: string; minReceive: string; path: SwapAsset[]
-  }): Promise<{ hash: string } | { error: string }> {
+  }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
       const kp = Keypair.fromSecret(params.sourceSecret)
       const account: any = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[submitSwap]', 12000)
@@ -564,7 +585,7 @@ export class StellarService {
    * Add a token (open a trustline) or remove it (limit 0). Removing needs a
    * zero balance. Each trustline locks 0.5 XLM of reserve while it exists.
    */
-  async changeTrust(params: { sourceSecret: string; code: string; issuer: string; remove?: boolean }): Promise<{ hash: string } | { error: string }> {
+  async changeTrust(params: { sourceSecret: string; code: string; issuer: string; remove?: boolean }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
       const kp = Keypair.fromSecret(params.sourceSecret)
       const account = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[changeTrust]', 12000)
@@ -618,7 +639,7 @@ export class StellarService {
     sourceSecret: string
     destination: string
     amount: string
-  }): Promise<{ hash: string } | { error: string }> {
+  }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
       const sourceKp = Keypair.fromSecret(params.sourceSecret)
       const sourcePub = sourceKp.publicKey()
@@ -651,8 +672,8 @@ export class StellarService {
 
       const tx = builder.setTimeout(30).build()
       tx.sign(sourceKp)
-      const result = await withTimeout(this.horizon.submitTransaction(tx), '[submitCreateAccount]', 20000)
-      return { hash: result.hash }
+      const result = await this.submitClassic(tx, '[submitCreateAccount]')
+      return result
     } catch (err: any) {
       return { error: horizonErrorText(err) }
     }
@@ -1028,8 +1049,9 @@ export class StellarService {
       if (!tx) return 'not_found'
       return tx.successful ? 'confirmed' : 'failed'
     } catch (e: any) {
-      if (e?.response?.status === 404) return 'not_found'
-      return 'not_found'
+      if (e?.response?.status === 404 || e?.name === 'NotFoundError') return 'not_found'
+      // Couldn't ask: that says nothing about the payment.
+      throw e
     }
   }
 

@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
+import { useFocusEffect, useRouter } from 'expo-router'
 import * as Clipboard from 'expo-clipboard'
 import { popup } from '@/components/popup/Popup'
 import { PressableScale } from '@/components/brand/PressableScale'
@@ -13,6 +13,7 @@ import { useAppStore } from '@/store/useAppStore'
 import { useToast } from '@/components/ToastProvider'
 import { Colors, Spacing, Fonts, Type, Layout } from '@/constants/theme'
 import { walletService } from '@/services/wallet'
+import { ensureActiveListed, wipeAllAccounts } from '@/services/accounts'
 import { x402 } from '@/domain/x402'
 
 function lockLabel(sec: number): string {
@@ -25,8 +26,20 @@ export default function SettingsScreen() {
   const toast = useToast()
   const { user, nfcSupported, nfcUnavailableReason, security, reset } = useAppStore()
   const [busy, setBusy] = useState(false)
-  const name = user?.displayName?.trim() || 'My wallet'
+  // The active account, read as WalletSwitcher does, so this row matches Home.
+  const [account, setAccount] = useState<{ label: string; publicKey: string } | null>(null)
   const key = user?.stellarPublicKey
+  const name = account && account.publicKey === key ? account.label : 'My wallet'
+  useFocusEffect(useCallback(() => {
+    let cancelled = false
+    ;(async () => {
+      await ensureActiveListed().catch(() => {})
+      const [list, index] = await Promise.all([walletService.getWalletList(), walletService.getActiveWalletIndex()])
+      const w = list[index]
+      if (!cancelled) setAccount(w ? { label: w.label || `Account ${index + 1}`, publicKey: w.stellarPublic } : null)
+    })().catch(() => {})
+    return () => { cancelled = true }
+  }, [key]))
 
   const copyAddress = async () => {
     if (!key) return
@@ -37,14 +50,14 @@ export default function SettingsScreen() {
   const handleReset = () => {
     popup.confirm({
       title: 'Reset this phone?',
-      message: 'This removes the wallet from this phone. Make sure your recovery phrase is written down — it’s the only way back in.',
+      message: 'This removes every account from this phone. Make sure each recovery phrase is written down. They’re the only way back in.',
       icon: 'log-out-outline',
       tone: 'danger',
       confirmLabel: 'Reset this phone',
     }).then(async (ok) => {
       if (!ok) return
       setBusy(true)
-      await walletService.clearKeys()
+      await wipeAllAccounts()
       await x402.clearAllAgents()
       reset()
       router.replace('/onboarding')
@@ -64,7 +77,7 @@ export default function SettingsScreen() {
               <Text style={styles.accountName} numberOfLines={1}>{name}</Text>
               <PressableScale style={styles.addr} onPress={copyAddress} disabled={!key} hitSlop={8} accessibilityRole="button" accessibilityLabel="Copy Stellar address">
                 <Text style={styles.addrText}>{key ? `${key.slice(0, 8)}…${key.slice(-4)}` : 'No wallet'}</Text>
-                {!!key && <Ionicons name="copy-outline" size={12} color={Colors.labelSecondary} />}
+                {!!key && <Ionicons name="copy-outline" size={14} color={Colors.labelSecondary} />}
               </PressableScale>
             </View>
             <Ionicons name="chevron-forward" size={16} color={Colors.labelTertiary} />
@@ -72,7 +85,7 @@ export default function SettingsScreen() {
         </ListSection>
 
         <ListSection header="Security">
-          <ListRow icon="finger-print" iconColor={Colors.gold} title="Phone lock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
+          <ListRow icon="finger-print" iconColor={Colors.gold} title="Unlock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
           <ListRow icon="key" iconColor={Colors.gold} title="Recovery phrase & keys" chevron onPress={() => router.push('/settings/export-keys')} />
         </ListSection>
 
@@ -109,6 +122,6 @@ const styles = StyleSheet.create({
   // Centres the chip in the row (the picker hugs flex-start on its own).
   pickerSlot: { justifyContent: 'center' },
   accountName: { ...Type.title3 },
-  addr: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2, alignSelf: 'flex-start', paddingVertical: 2 },
-  addrText: { fontFamily: Fonts.mono, fontSize: 12, color: Colors.labelSecondary },
+  addr: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 28 },
+  addrText: { ...Type.footnote, fontFamily: Fonts.mono },
 })

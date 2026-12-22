@@ -1,5 +1,5 @@
 import { ReactNode, createContext, useContext, Children, isValidElement, cloneElement, ReactElement, useEffect, useRef, useState } from 'react'
-import { View, Text, StyleSheet, StyleProp, ViewStyle, TextStyle } from 'react-native'
+import { View, Text, StyleSheet, StyleProp, ViewStyle, TextStyle, useWindowDimensions } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
@@ -80,11 +80,15 @@ export function ListSection({ header, headerRight, footer, children, style, firs
       {!!header && <SectionLabel title={header} right={headerRight} inset />}
       <GroupedContext.Provider value={{ grouped: true, raised: !!raised }}>
         <View style={[styles.group, raised && styles.groupRaised]}>
-          {items.map((child, i) =>
-            i === lastIdx && (child.type === ListRow || child.type === KeyValueRow || child.type === ListControl)
-              ? cloneElement(child, { last: true })
-              : child
-          )}
+          {/* The 1px overhang is clipped by the group, so a last row that is
+              wrapped in its own component still loses its separator. */}
+          <View style={styles.groupInner}>
+            {items.map((child, i) =>
+              i === lastIdx && (child.type === ListRow || child.type === KeyValueRow || child.type === ListControl)
+                ? cloneElement(child, { last: true })
+                : child
+            )}
+          </View>
         </View>
       </GroupedContext.Provider>
       {!!footer && <Text style={styles.footer} maxFontSizeMultiplier={FontScaleCap.row}>{footer}</Text>}
@@ -139,6 +143,8 @@ export function ListRow({
   value, valueSub, valueColor = Colors.labelSecondary, right, chevron, last, onPress, onLongPress, disabled, accessibilityLabel, style,
 }: ListRowProps) {
   const { grouped } = useContext(GroupedContext)
+  // Large text wraps instead of cutting the title off.
+  const titleLines = useWindowDimensions().fontScale > 1.15 ? 2 : 1
   const hasLead = !!(icon || iconNode)
   const tiled = !!icon || (!!iconNode && (!!iconColor || !!tileColor))
   const sepLeft = (grouped ? Layout.gutter : 0) + (hasLead ? TILE + TILE_GAP : 0)
@@ -149,9 +155,9 @@ export function ListRow({
         ? <IconTile icon={icon} node={iconNode} color={iconColor} tileColor={tileColor} />
         : <View style={styles.leadNode}>{iconNode}</View>)}
       <View style={styles.body}>
-        <Text style={[styles.title, { color: titleColor }]} numberOfLines={1}>{title}</Text>
+        <Text style={[styles.title, { color: titleColor }]} numberOfLines={titleLines}>{title}</Text>
         {!!subtitle && (
-          <Text style={[styles.sub, (subtitleMono || mono) && styles.mono, subtitleColor ? { color: subtitleColor } : null]} numberOfLines={1}>{subtitle}</Text>
+          <Text style={[styles.sub, (subtitleMono || mono) && styles.mono, subtitleColor ? { color: subtitleColor } : null]} numberOfLines={subtitleMono || mono ? 1 : 2}>{subtitle}</Text>
         )}
       </View>
       {(!!value || !!valueSub) && (
@@ -168,6 +174,8 @@ export function ListRow({
   const rowStyle = [styles.row, grouped && styles.rowGrouped, subtitle || valueSub ? styles.rowTall : null, style]
   // Read-only rows are plain views, so a screen reader doesn't call them disabled buttons.
   if (!onPress && !onLongPress) {
+    // A row holding a control (switch, picker) must not swallow it as one element.
+    if (right) return <View style={rowStyle}>{content}</View>
     return <View style={rowStyle} accessible accessibilityLabel={a11yLabel}>{content}</View>
   }
   return (
@@ -178,6 +186,7 @@ export function ListRow({
       disabled={disabled}
       pressedOpacity={0.55}
       accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
       accessibilityLabel={a11yLabel}
     >
       {content}
@@ -234,7 +243,7 @@ function CopyValue({ text, copy, mono }: { text: string; copy: string; mono?: bo
     timer.current = setTimeout(() => setCopied(false), 1500)
   }
   return (
-    <PressableScale style={styles.copy} onPress={onPress} hitSlop={8} accessibilityRole="button" accessibilityLabel={copied ? 'Copied' : `Copy ${text}`}>
+    <PressableScale style={styles.copy} onPress={onPress} hitSlop={11} accessibilityRole="button" accessibilityLabel={copied ? 'Copied' : `Copy ${text}`}>
       <Text style={[styles.kvValue, mono && styles.kvMono, styles.copyText]} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={FontScaleCap.row}>{text}</Text>
       <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={15} color={copied ? Colors.gold : Colors.labelSecondary} />
     </PressableScale>
@@ -288,15 +297,16 @@ const styles = StyleSheet.create({
   pageTitleText: { ...Type.largeTitle },
   pageSub: { ...Type.subhead, marginTop: 2 },
 
-  section: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: Spacing.lg, paddingBottom: 7 },
+  section: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: Spacing.lg, paddingBottom: Spacing.sm },
   sectionInset: { paddingHorizontal: Layout.gutter, paddingTop: 0 },
   sectionText: { ...Type.footnote },
   sectionGap: { marginTop: Layout.groupGap },
   group: { backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, overflow: 'hidden' },
+  groupInner: { marginBottom: -StyleSheet.hairlineWidth },
   groupRaised: { backgroundColor: Colors.elevatedBg },
-  footer: { ...Type.footnote, paddingHorizontal: Layout.gutter, paddingTop: 7 },
+  footer: { ...Type.footnote, paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm },
 
-  row: { flexDirection: 'row', alignItems: 'center', gap: TILE_GAP, minHeight: Layout.rowHeight, paddingVertical: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: TILE_GAP, minHeight: Layout.rowHeight, paddingVertical: Spacing.sm },
   rowGrouped: { paddingHorizontal: Layout.gutter },
   rowTall: { minHeight: 60 },
   tile: { width: TILE, height: TILE, borderRadius: Layout.tileRadius, alignItems: 'center', justifyContent: 'center' },
@@ -304,7 +314,7 @@ const styles = StyleSheet.create({
   body: { flex: 1, minWidth: 0 },
   title: { ...Type.body },
   sub: { ...Type.footnote, marginTop: 1 },
-  mono: { fontFamily: Fonts.mono, fontSize: 12 },
+  mono: { fontFamily: Fonts.mono },
   valueCol: { alignItems: 'flex-end', flexShrink: 1, maxWidth: '50%' },
   value: { ...Type.body, fontVariant: ['tabular-nums'] },
   valueSub: { ...Type.footnote, fontVariant: ['tabular-nums'], textAlign: 'right' },
@@ -316,11 +326,11 @@ const styles = StyleSheet.create({
   kvLabelEmphasis: { ...Type.headline },
   kvValue: { ...Type.body, flex: 1, textAlign: 'right', fontVariant: ['tabular-nums'] },
   kvValueEmphasis: { fontWeight: '600' },
-  kvMono: { fontFamily: Fonts.mono, fontSize: 15, lineHeight: 22, fontWeight: '400' },
+  kvMono: { fontFamily: Fonts.mono, fontSize: Type.subhead.fontSize },
   copy: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minHeight: 22 },
   copyText: { flex: 0, flexShrink: 1 },
 
-  control: { paddingHorizontal: Layout.gutter, paddingVertical: 12, gap: 10 },
+  control: { paddingHorizontal: Layout.gutter, paddingVertical: 12, gap: Spacing.sm },
   controlHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 },
   controlLabel: { ...Type.subhead, color: Colors.white, flexShrink: 1 },
   controlValue: { ...Type.subhead, fontVariant: ['tabular-nums'], flexShrink: 0 },

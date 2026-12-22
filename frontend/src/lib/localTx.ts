@@ -18,6 +18,8 @@ export function startLocalTx(fields: {
   direction: 'in' | 'out'
   deviceId?: string
   merchantId?: string
+  /** Token code; XLM when omitted. */
+  assetCode?: string
 }): string {
   const id = `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   const { user, addTransaction } = useAppStore.getState()
@@ -29,7 +31,7 @@ export function startLocalTx(fields: {
     userId: user?.id || 'local',
     deviceId: fields.deviceId ?? '',
     amountCents: fields.amountCents,
-    assetCode: 'XLM',
+    assetCode: fields.assetCode ?? 'XLM',
     status: 'pending',
     errorMessage: null,
     createdAt: new Date().toISOString(),

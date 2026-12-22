@@ -1,6 +1,5 @@
-import { colorWithOpacity } from '@/constants/designTokens'
 import { TokenIcon, type TokenIconAsset } from '@/components/TokenIcon'
-import { useState, useCallback, useEffect, useMemo } from 'react'
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   View,
   Text,
@@ -10,18 +9,17 @@ import {
   useWindowDimensions,
 } from 'react-native'
 import * as Haptics from 'expo-haptics'
+import * as Clipboard from 'expo-clipboard'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter, useGlobalSearchParams } from 'expo-router'
-import { Colors, Spacing, FontSize, FontWeight, FontScaleCap, Fonts, Gradient, Layout, Type } from '@/constants/theme'
-import { GroupedRow, GroupedSection } from '@/components/ui/List'
+import { Colors, Spacing, FontScaleCap, Fonts, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection, ListControl, ListRow } from '@/components/ui/List'
 import { Button } from '@/components/Button'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { SignSheet } from '@/components/popup/Popup'
-import { Avatar } from '@/components/Avatar'
-import { EmptyState } from '@/components/EmptyState'
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen'
 import { useAppStore } from '@/store/useAppStore'
 import { knownAsset } from '@/domain/assets'
@@ -29,8 +27,8 @@ import { readCardHash, resolveCardRecipient } from '@/lib/cardTap'
 import { nfcService } from '@/services/nfc'
 import { sendXlm, sendToken } from '@/lib/sendPayment'
 import { parsePaymentQr } from '@/lib/paymentQr'
+import { formatListAmount } from '@/components/ui/format'
 import { Segmented } from '@/components/ui/Segmented'
-import { walletService } from '@/services/wallet'
 import { stellarService } from '@/services/stellar-service'
 import {
   isValidStellarAddress,
@@ -45,9 +43,7 @@ import {
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { openReceipt } from '@/lib/receipt'
-import { formatAmount } from '@/lib/txFormat'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { ListRow } from '@/components/ui/List'
 import { TapGlyph } from '@/components/brand/BrandGlyph'
 import { ErrorState } from '@/components/ui/ErrorState'
 
@@ -74,6 +70,8 @@ export function SendScreen() {
   const [nfcState, setNfcState] = useState<'idle' | 'scanning' | 'resolving'>('idle')
   /** Raw failure from the last submit — drives the full "Payment failed" state. */
   const [sendFailed, setSendFailed] = useState<string | null>(null)
+  /** Submitted, but Stellar never answered: it may still go through (lib/sendPayment). */
+  const [unconfirmed, setUnconfirmed] = useState(false)
 
   const handleChangeValue = useCallback((val: string) => {
     setError(null)
@@ -113,7 +111,10 @@ export function SendScreen() {
     setStep(req.amount || parseFloat(amount) > 0 ? 'review' : 'amount')
   }, [params?.scannedAddress])
 
+  const noteScroll = useRef<ScrollView>(null)
   const amountNum = parseFloat(amount) || 0
+  /** The exact amount, as signed: every decimal, grouped thousands. */
+  const amountText = `${exactAmount(amountNum)} ${code}`
 
   // The network holds back two base reserves plus one per subentry, and the fee
   // comes out on top. Checking against the raw balance is what made "send max"
@@ -137,7 +138,14 @@ export function SendScreen() {
 
   const memoValid = isValidMemoText(note)
   const total = amountNum + BASE_FEE_XLM
-  const totalText = token ? `${toStellarAmount(amountNum)} ${code} + ${toStellarAmount(BASE_FEE_XLM)} XLM fee` : `${toStellarAmount(total)} XLM`
+  const totalText = token ? `${amountText} + ${toStellarAmount(BASE_FEE_XLM)} XLM fee` : `${exactAmount(total)} XLM`
+  /** Why this amount can't be sent, and what to do about it. */
+  const limitText = !insufficientFunds ? null
+    : token
+      ? noFeeXlm
+        ? `You need a little XLM (${toStellarAmount(BASE_FEE_XLM)}) for the network fee. Add XLM first.`
+        : `You have ${exactAmount(spendable)} ${code}. Enter a smaller amount.`
+      : `You can send up to ${exactAmount(spendable)} XLM. The rest covers the reserve and the network fee.`
 
   const handleContinue = () => {
     if (amountNum <= 0) {
@@ -145,10 +153,7 @@ export function SendScreen() {
       return
     }
     if (insufficientFunds) {
-      setError(token
-        ? noFeeXlm ? `You need a little XLM (${toStellarAmount(BASE_FEE_XLM)}) for the network fee.` : `You have ${toStellarAmount(spendable)} ${code}.`
-        : `You can send at most ${toStellarAmount(spendable)} XLM. ${toStellarAmount(reserve)} XLM stays locked as the account reserve, plus the network fee.`
-      )
+      setError(limitText)
       return
     }
     setStep('recipient')
@@ -225,7 +230,8 @@ export function SendScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       openReceipt(router, {
         title: `Sent ${code}`,
-        amountCents: Math.round(amountNum * 100),
+        // Not rounded to cents: the receipt shows every decimal that was sent.
+        amountCents: amountNum * 100,
         assetCode: code as 'XLM',
         direction: 'out',
         status: 'confirmed',
@@ -237,37 +243,42 @@ export function SendScreen() {
       })
     } catch (e: any) {
       setError(humanizeStellarError(e))
+      setUnconfirmed(!!e?.unconfirmedHash)
       setSendFailed(e?.message ? String(e.message) : String(e))
     } finally {
       setSending(false)
     }
   }
 
-  // Two decimals, rounded down so it never shows more than can be sent; small
-  // amounts keep full precision so a 0.004 USDC balance doesn't read as 0.
-  // Max still sends the exact amount.
-  const fmt = (n: number) => n >= 1
-    ? (Math.floor(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })
-    : n.toLocaleString('en-US', { maximumFractionDigits: 7 })
+  const fmt = formatAvailable
   const linked = devices.filter((d) => !!d.agentPublicKey)
 
+  const editPayment = () => { setSendFailed(null); setError(null); setStep('review') }
+
   if (sendFailed) {
+    // No answer is not a refusal: the payment may still settle, so never say
+    // the money stayed put, and don't lead with sending again.
+    const unknown = unconfirmed
     return (
       <SafeAreaView style={styles.container}>
         <ScreenHeader title="" onBackPress={() => router.back()} />
         <ErrorState
-          icon="close-circle-outline"
-          tone="danger"
-          title="Payment failed"
-          message={error ?? 'Stellar rejected the payment.'}
+          icon={unknown ? 'time-outline' : 'close-circle-outline'}
+          tone={unknown ? 'warning' : 'danger'}
+          title={unknown ? 'Payment not confirmed' : 'Payment failed'}
+          message={unknown
+            ? 'Stellar didn’t answer in time, so this payment may still go through. Check your balance and Activity before you send again.'
+            : error ?? 'Stellar rejected the payment.'}
           details={sendFailed}
-          primary={{ label: 'Edit payment', onPress: () => { setSendFailed(null); setError(null); setStep('review') } }}
-          secondary={{ label: 'Done', onPress: () => router.back() }}
+          primary={unknown ? { label: 'Done', onPress: () => router.back() } : { label: 'Edit payment', onPress: editPayment }}
+          secondary={unknown ? { label: 'Edit payment', onPress: editPayment } : { label: 'Done', onPress: () => router.back() }}
         >
           <GroupedSection style={styles.failRows}>
-            <GroupedRow label="Amount" value={`${toStellarAmount(amountNum)} ${code}`} />
-            <GroupedRow label="To" value={shortAddr(trimmedRecipient)} copy={trimmedRecipient} mono />
-            <GroupedRow label="Sent" value={`Nothing — your ${code} is still in your wallet`} valueStyle={{ color: Colors.success }} />
+            <GroupedRow label="Amount" value={amountText} />
+            <FullAddress label="To" address={trimmedRecipient} />
+            {unknown
+              ? <GroupedRow label="Sent" value="Not known yet" valueStyle={{ color: Colors.warning }} />
+              : <GroupedRow label="Sent" value={`Nothing. Your ${code} is still in your wallet.`} />}
           </GroupedSection>
         </ErrorState>
       </SafeAreaView>
@@ -278,35 +289,39 @@ export function SendScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <ScreenHeader title="Send" onBackPress={() => router.back()} />
-        <View style={styles.amountArea}>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.amountArea} alwaysBounceVertical={false} showsVerticalScrollIndicator={false}>
           <AssetChip code={code} asset={token ? { code: token.code, issuer: token.issuer } : 'native'} onPress={(balance.tokens?.length ?? 0) > 0 ? () => setPickAsset((v) => !v) : undefined} />
-          {pickAsset && (
-            <ScrollView style={styles.assetList} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+          {pickAsset ? (
+            <GroupedSection first style={styles.stretch}>
               {[{ id: 'native', label: 'XLM', asset: 'native' as TokenIconAsset, sub: `${fmt(xlmSpendable)} available` },
-                ...(balance.tokens ?? []).map((t) => ({ id: `${t.code}:${t.issuer}`, label: t.code, asset: { code: t.code, issuer: t.issuer } as TokenIconAsset, sub: `${fmt(Number(t.balance))} · ${knownAsset(network, t)?.domain ?? `${t.issuer.slice(0, 4)}…${t.issuer.slice(-4)}`}` }))]
-                .map((o, i) => (
-                  <PressableScale key={o.id} style={[styles.assetOption, i > 0 && styles.assetOptionSep]} onPress={() => { setAssetSel(o.id); setPickAsset(false); setAmount(''); setError(null) }} accessibilityRole="button" accessibilityState={{ selected: o.id === assetSel }} accessibilityLabel={`Send ${o.label}`}>
-                    <TokenIcon asset={o.asset} size={32} />
-                    <View style={styles.assetOptionBody}>
-                      <Text style={styles.assetOptionText} numberOfLines={1}>{o.label}</Text>
-                      <Text style={styles.assetSub} numberOfLines={1}>{o.sub}</Text>
-                    </View>
-                    {o.id === assetSel ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : null}
-                  </PressableScale>
+                ...(balance.tokens ?? []).map((t) => ({ id: `${t.code}:${t.issuer}`, label: t.code, asset: { code: t.code, issuer: t.issuer } as TokenIconAsset, sub: `${fmt(Number(t.balance))} · ${knownAsset(network, t)?.domain ?? shortAddr(t.issuer, 4, 4)}` }))]
+                .map((o) => (
+                  <ListRow
+                    key={o.id}
+                    iconNode={<TokenIcon asset={o.asset} size={30} />}
+                    title={o.label}
+                    subtitle={o.sub}
+                    right={o.id === assetSel ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : undefined}
+                    onPress={() => { setAssetSel(o.id); setPickAsset(false); setAmount(''); setError(null) }}
+                    accessibilityLabel={`Send ${o.label}, ${o.sub}${o.id === assetSel ? ', selected' : ''}`}
+                  />
                 ))}
-            </ScrollView>
+            </GroupedSection>
+          ) : (
+            <>
+              <AmountText value={amount} asset={code} />
+              <View style={styles.availRow}>
+                <Text style={styles.avail} numberOfLines={1} adjustsFontSizeToFit>Available {fmt(spendable)} {code}</Text>
+                <PressableScale style={styles.maxPill} onPress={() => handleChangeValue(toStellarAmount(spendable))} disabled={spendable <= 0} accessibilityRole="button" accessibilityLabel="Send the maximum">
+                  <Text style={styles.maxText}>Max</Text>
+                </PressableScale>
+              </View>
+              <Text style={styles.reserve}>{token ? `Network fee ${toStellarAmount(BASE_FEE_XLM)} XLM` : `${toStellarAmount(reserve)} XLM stays reserved by Stellar`}</Text>
+              {error ? <View style={styles.stretch}><ErrorMessage message={error} variant="inline" /></View> : limitText ? <Text style={styles.warn} accessibilityLiveRegion="polite">{limitText}</Text> : null}
+            </>
           )}
-          <AmountText value={amount} asset={code} />
-          <View style={styles.availRow}>
-            <Text style={styles.avail} numberOfLines={1} adjustsFontSizeToFit>Available {fmt(spendable)} {code}</Text>
-            <PressableScale style={styles.maxPill} onPress={() => handleChangeValue(toStellarAmount(spendable))} disabled={spendable <= 0} accessibilityRole="button" accessibilityLabel="Send the maximum">
-              <Text style={styles.maxText}>Max</Text>
-            </PressableScale>
-          </View>
-          <Text style={styles.reserve}>{token ? `Network fee ${toStellarAmount(BASE_FEE_XLM)} XLM` : `${toStellarAmount(reserve)} XLM stays reserved by Stellar`}</Text>
-          {error ? <ErrorMessage message={error} variant="inline" /> : insufficientFunds ? <Text style={styles.warn}>More than you can send</Text> : null}
-        </View>
-        <NumericKeypad value={amount} onChangeValue={handleChangeValue} allowDecimal />
+        </ScrollView>
+        <NumericKeypad value={amount} onChangeValue={(v) => { setPickAsset(false); handleChangeValue(v) }} allowDecimal />
         <View style={styles.footer}>
           <Button label="Continue" onPress={handleContinue} disabled={amountNum <= 0 || insufficientFunds} fullWidth />
         </View>
@@ -316,10 +331,10 @@ export function SendScreen() {
 
   if (step === 'recipient') {
     return (
-      <KeyboardAwareScreen scroll contentContainerStyle={styles.scrollContent} style={styles.container}>
+      <KeyboardAwareScreen style={styles.container}>
         <ScreenHeader title="Send to" onBackPress={() => setStep('amount')} />
-        <View style={styles.pad}>
-          <Text style={styles.sending}>Sending <Text style={styles.sendingAmt}>{formatAmount(Math.round(amountNum * 100))} {code}</Text></Text>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          <Text style={styles.sending}>Sending <Text style={styles.sendingAmt}>{amountText}</Text></Text>
           <Segmented
             value={recipientMode}
             onChange={(m) => { setError(null); setRecipientMode(m) }}
@@ -349,7 +364,11 @@ export function SendScreen() {
             <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.addressInput}
               value={recipient}
-              onChangeText={(text) => { setError(null); setRecipientLabel(null); setRecipient(text) }}
+              // Wraps so the whole address can be checked; a pasted line break is dropped.
+              multiline
+              scrollEnabled={false}
+              submitBehavior="blurAndSubmit"
+              onChangeText={(text) => { setError(null); setRecipientLabel(null); setRecipient(text.replace(/[\r\n]/g, '')) }}
               onBlur={() => setRecipientTouched(true)}
               placeholder="Stellar address"
               placeholderTextColor={Colors.labelTertiary}
@@ -357,7 +376,7 @@ export function SendScreen() {
               autoCorrect={false}
               accessibilityLabel="Recipient Stellar address"
             />
-            <PressableScale onPress={() => router.push('/scan-qr')} hitSlop={10} accessibilityRole="button" accessibilityLabel="Scan a QR code">
+            <PressableScale style={styles.scan} onPress={() => router.push('/scan-qr')} accessibilityRole="button" accessibilityLabel="Scan a QR code">
               <Ionicons name="scan-outline" size={22} color={Colors.gold} />
             </PressableScale>
           </View>
@@ -365,35 +384,30 @@ export function SendScreen() {
           {error ? <ErrorMessage message={error} variant="inline" /> : null}
 
           {linked.length > 0 && (
-            <>
-              <Text style={styles.groupHeader} accessibilityRole="header">Your cards</Text>
-              <View style={styles.cardGroup}>
-                {linked.map((d, i) => (
-                  <ListRow
-                    key={d.id}
-                    iconNode={<TapGlyph size={22} color={Colors.gold} />}
-                    title={d.label}
-                    subtitle={`${d.agentPublicKey?.slice(0, 8)}…${d.agentPublicKey?.slice(-6)}`}
-                    subtitleMono
-                    chevron
-                    last={i === linked.length - 1}
-                    onPress={() => d.agentPublicKey && handleSelectRecipient(d.agentPublicKey)}
-                    accessibilityLabel={`Send to ${d.label}`}
-                    style={styles.cardRow}
-                  />
-                ))}
-              </View>
-            </>
+            <GroupedSection header="Your cards">
+              {linked.map((d) => (
+                <ListRow
+                  key={d.id}
+                  iconNode={<TapGlyph size={18} color={Colors.gold} />}
+                  iconColor={Colors.gold}
+                  title={d.label}
+                  subtitle={shortAddr(d.agentPublicKey ?? '')}
+                  subtitleMono
+                  chevron
+                  onPress={() => d.agentPublicKey && handleSelectRecipient(d.agentPublicKey)}
+                  accessibilityLabel={`Send to ${d.label}`}
+                />
+              ))}
+            </GroupedSection>
           )}
           </>
           )}
-        </View>
-        <View style={styles.flexSpacer} />
+        </ScrollView>
         <View style={styles.footer}>
           {recipientMode === 'qr' ? (
             <Button label="Scan QR code" icon="scan-outline" onPress={() => router.push('/scan-qr')} fullWidth />
           ) : recipientMode === 'nfc' ? (
-            <Button label="Tap card to pay" icon="wifi-outline" onPress={handleTapRecipient} fullWidth />
+            <Button label="Read their card" icon="wifi-outline" onPress={handleTapRecipient} fullWidth />
           ) : (
             <Button label="Review" onPress={handleReview} disabled={!recipientValid} fullWidth />
           )}
@@ -403,7 +417,7 @@ export function SendScreen() {
           visible={nfcState !== 'idle'}
           variant={nfcState === 'scanning' ? 'nfc' : 'verify'}
           title={nfcState === 'scanning' ? 'Hold their card to your phone' : 'Finding the card’s owner'}
-          subtitle={`Sending ${formatAmount(Math.round(amountNum * 100))} ${code}`}
+          subtitle={`Sending ${amountText}`}
           steps={[
             { label: nfcState === 'scanning' ? 'Waiting for card' : 'Card detected', state: nfcState === 'scanning' ? 'active' : 'done' },
             { label: 'Looking up the owner on Stellar', state: nfcState === 'resolving' ? 'active' : 'pending' },
@@ -416,16 +430,16 @@ export function SendScreen() {
   }
 
   return (
-    <KeyboardAwareScreen scroll contentContainerStyle={styles.scrollContent} style={styles.container}>
+    <KeyboardAwareScreen style={styles.container}>
       <ScreenHeader title="Review" onBackPress={() => setStep('recipient')} />
-      <View style={styles.pad}>
+      <ScrollView ref={noteScroll} style={styles.flex} contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <View style={styles.reviewHero}>
           <Text style={styles.reviewLabel}>You’re sending</Text>
-          <AmountText value={toStellarAmount(amountNum)} size={52} asset={code} />
+          <AmountText value={toStellarAmount(amountNum)} size={48} asset={code} />
         </View>
         <GroupedSection style={styles.firstGroup}>
           {recipientLabel ? <GroupedRow label="To" value={recipientLabel} /> : null}
-          <GroupedRow label={recipientLabel ? 'Address' : 'To'} value={shortAddr(trimmedRecipient)} copy={trimmedRecipient} mono />
+          <FullAddress label={recipientLabel ? 'Address' : 'To'} address={trimmedRecipient} />
           {token ? <GroupedRow label="Token issuer" value={shortAddr(token.issuer)} copy={token.issuer} mono /> : null}
           <GroupedRow label="Network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} />
         </GroupedSection>
@@ -433,11 +447,13 @@ export function SendScreen() {
           <GroupedRow label="Total" value={totalText} emphasis />
         </GroupedSection>
         <GroupedSection header="Note" footer="Optional. Sent as a Stellar memo, which anyone can read.">
-          <View style={[styles.noteField, !memoValid && styles.fieldError]}>
+          <View style={styles.noteField}>
             <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.noteInput}
               value={note}
               onChangeText={setNote}
+              // The note is the last thing on the page: bring it above the keyboard.
+              onFocus={() => setTimeout(() => noteScroll.current?.scrollToEnd({ animated: false }), 300)}
               placeholder="Add a note"
               placeholderTextColor={Colors.labelTertiary}
               accessibilityLabel="Transaction note, sent as a public Stellar memo"
@@ -445,22 +461,25 @@ export function SendScreen() {
             <Text style={[styles.noteCount, !memoValid && styles.noteCountError]}>{memoByteLength(note)}/{MEMO_TEXT_MAX_BYTES}</Text>
           </View>
         </GroupedSection>
-        {error ? <ErrorMessage message={error} variant="card" onRetry={() => setError(null)} /> : null}
-      </View>
-      <View style={styles.flexSpacer} />
+        {!memoValid ? <ErrorMessage message={`That note is too long. Keep it under ${MEMO_TEXT_MAX_BYTES} characters (emoji and accents count as more than one).`} variant="inline" /> : null}
+        {limitText ? <ErrorMessage message={limitText} variant="inline" /> : null}
+        {error ? <ErrorMessage message={error} variant="inline" /> : null}
+      </ScrollView>
       <View style={styles.footer}>
         <Button label="Confirm & send" icon="finger-print-outline" onPress={() => setShowConfirm(true)} disabled={!memoValid || !recipientValid || amountNum <= 0} fullWidth />
       </View>
 
       <SignSheet
         visible={showConfirm}
-        title={`Send ${toStellarAmount(amountNum)} ${code}?`}
-        warning="Stellar payments are final. Check the address — a payment can’t be reversed."
+        title={`Send ${amountText}?`}
+        // The rows shorten addresses, so the full one is spelled out here.
+        message={`To ${groupAddress(trimmedRecipient)}`}
+        warning="Stellar payments are final. Check the address: a payment can’t be reversed."
         details={[
-          ...(recipientLabel ? [{ label: 'To', value: recipientLabel }] : []),
-          { label: recipientLabel ? 'Address' : 'To', value: `${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-6)}`, mono: true },
+          ...(recipientLabel ? [{ label: 'Recipient', value: recipientLabel }] : []),
           { label: 'Network fee', value: `${toStellarAmount(BASE_FEE_XLM)} XLM` },
           ...(token ? [{ label: 'Token issuer', value: `${token.issuer.slice(0, 6)}…${token.issuer.slice(-6)}`, mono: true }] : []),
+          ...(note.trim() ? [{ label: 'Public note', value: note.trim() }] : []),
           { label: 'Total', value: totalText, emphasis: true },
         ]}
         signLabel="Sign & send"
@@ -471,7 +490,7 @@ export function SendScreen() {
 
       <ProcessingOverlay
         visible={sending}
-        title={`Sending ${formatAmount(Math.round(amountNum * 100))} ${code}`}
+        title={`Sending ${amountText}`}
         subtitle={`to ${trimmedRecipient.slice(0, 5)}…${trimmedRecipient.slice(-5)}`}
         steps={[
           { label: 'Signed with your wallet', state: 'done' },
@@ -498,30 +517,59 @@ export function AssetChip({ code = 'XLM', asset, onPress }: { code?: string; ass
 }
 
 /**
- * Font size for a big amount so it fits one line: steps down with the number
- * of characters, from `size` to a 28dp floor. Estimates a tabular digit at
- * ~0.58em (system font, light) against the room left beside the asset code, so a 7-decimal
+ * An amount with every decimal it has (up to Stellar's 7) and grouped
+ * thousands: "1,234.5678901". `minDecimals` pads short ones ("5" → "5.00").
+ */
+export function exactAmount(value: number | string, minDecimals = 0): string {
+  const [whole, frac = ''] = (typeof value === 'number' ? toStellarAmount(value) : value).split('.')
+  const decimals = frac.padEnd(minDecimals, '0')
+  return groupThousands(whole) + (decimals ? `.${decimals}` : '')
+}
+
+const groupThousands = (whole: string) => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+/**
+ * True when a submit got no answer (timeout, dropped connection): the
+ * transaction may still reach the ledger, unlike one Stellar refused.
+ */
+export function isUnconfirmed(raw: string): boolean {
+  return /timed out|timeout|aborted|network error|network request failed|\b504\b/i.test(raw)
+}
+
+/** Advance widths in Jost Medium, in em (measured from the font file, rounded up). */
+const DIGIT_EM = 0.63
+const POINT_EM = 0.32
+const LETTER_EM = 0.68
+
+/**
+ * Font size for a big amount so it fits one line: steps down with the width
+ * of its characters in Jost, from `size` to a 22dp floor, so a 7-decimal
  * amount on a 360dp phone at 1.3× text shrinks instead of being clipped.
  * `adjustsFontSizeToFit` stays on as the safety net.
  */
 export function fitAmountSize(text: string, size: number, room: number, fontScale = 1): number {
-  const chars = Math.max(1, text.length)
+  let em = 0
+  for (const c of text || '0') em += /[.,\s]/.test(c) ? POINT_EM : /[A-Za-z]/.test(c) ? LETTER_EM : DIGIT_EM
   const scale = Math.min(fontScale, FontScaleCap.display)
-  const fit = Math.floor(room / (chars * 0.58 * scale))
-  return Math.max(28, Math.min(size, fit))
+  return Math.max(22, Math.min(size, Math.floor(room / (em * scale))))
 }
 
-/** Apple Cash-style amount: very large, light, tabular, auto-shrinking; unit beside it in secondary label. */
-export function AmountText({ value, size = 64, asset = 'XLM' }: { value: string; size?: number; asset?: string }) {
+/** Line height for a big Jost amount (same 1.2 ratio as `Type.display`). */
+export const amountLineHeight = (fontSize: number) => Math.round(fontSize * 1.2)
+
+/** Big amount in the brand face, auto-shrinking, thousands grouped; unit beside it in secondary label. */
+export function AmountText({ value, size = 56, asset = 'XLM' }: { value: string; size?: number; asset?: string }) {
   const { width, fontScale } = useWindowDimensions()
-  const shown = value || '0'
-  // 16dp margins each side, the unit (~13dp a letter at 22pt) and the 6dp gap.
-  const room = width - 2 * Layout.gutter - asset.length * 13 * Math.min(fontScale, FontScaleCap.display) - 6
+  // Keep what was typed ("1250." while entering decimals); only add the commas.
+  const [whole, ...rest] = (value || '0').split('.')
+  const shown = [whole.includes(',') ? whole : groupThousands(whole), ...rest].join('.')
+  // 16dp margins each side, the unit (~15dp a letter at 22pt) and the 6dp gap.
+  const room = width - 2 * Layout.gutter - asset.length * 15 * Math.min(fontScale, FontScaleCap.display) - 6
   const fontSize = fitAmountSize(shown, size, room, fontScale)
   return (
     <View style={styles.amountRow} accessible accessibilityLabel={`${shown} ${asset}`}>
       <Text
-        style={[styles.amountBig, { fontSize, lineHeight: Math.round(fontSize * 1.15) }, !value && styles.amountEmpty]}
+        style={[styles.amountBig, { fontSize, lineHeight: amountLineHeight(fontSize) }, !value && styles.amountEmpty]}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.5}
@@ -534,6 +582,38 @@ export function AmountText({ value, size = 64, asset = 'XLM' }: { value: string;
   )
 }
 
+/**
+ * What can be spent, for "Available …" lines: cut to 2 decimals, never rounded
+ * up, so it can't promise more than there is. Below 1 every decimal shows, so
+ * a 0.004 USDC balance doesn't read as 0.
+ */
+export function formatAvailable(n: number): string {
+  if (!(n > 0)) return '0.00'
+  return n >= 1 ? formatListAmount(n) : exactAmount(n, 2)
+}
+
+/** An address in groups of four, the way people compare them. */
+export const groupAddress = (a: string) => a.replace(/(.{4})(?=.)/g, '$1 ')
+
+/** A list row with the whole address, wrapped; tap to copy. For anything the user is agreeing to. */
+export function FullAddress({ label, address, last }: { label: string; address: string; last?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(t)
+  }, [copied])
+  const copy = () => { Clipboard.setStringAsync(address).then(() => setCopied(true)).catch(() => {}) }
+  return (
+    <ListControl label={label} last={last}>
+      <PressableScale style={styles.fullAddress} onPress={copy} accessibilityRole="button" accessibilityLabel={copied ? 'Copied' : `${label} ${address}. Copy`}>
+        <Text style={styles.fullAddressText}>{groupAddress(address)}</Text>
+        <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={16} color={copied ? Colors.gold : Colors.labelSecondary} />
+      </PressableScale>
+    </ListControl>
+  )
+}
+
 /** G…-address shortened in the middle for display (the full value is copied). */
 export function shortAddr(a: string, head = 6, tail = 6) {
   return a.length > head + tail + 1 ? `${a.slice(0, head)}…${a.slice(-tail)}` : a
@@ -541,54 +621,46 @@ export function shortAddr(a: string, head = 6, tail = 6) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  scrollContent: { flexGrow: 1, paddingBottom: Spacing.sm },
-  pad: { paddingHorizontal: Layout.gutter },
-  flexSpacer: { flex: 1 },
+  flex: { flex: 1 },
+  stretch: { alignSelf: 'stretch' },
+  pad: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 
-  // Amount entry (Apple Cash): chip, big number, one caption line, keypad, button.
-  amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Layout.gutter, minHeight: 0 },
+  // Amount entry: chip, big number, one caption line, keypad, button.
+  amountArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.sm },
   amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6, maxWidth: '100%' },
-  amountBig: { fontWeight: '300', color: Colors.white, letterSpacing: -1, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  amountBig: { ...Type.display, flexShrink: 1 },
   amountEmpty: { color: Colors.labelTertiary },
   amountAsset: { ...Type.title2, fontFamily: Fonts.displayRg, flexShrink: 0, color: Colors.labelSecondary },
   availRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, maxWidth: '100%' },
   avail: { ...Type.subhead, flexShrink: 1, color: Colors.labelSecondary, fontVariant: ['tabular-nums'] },
   maxPill: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, backgroundColor: Colors.groupedBg },
-  maxText: { ...Type.subhead, fontWeight: '600', color: Colors.gold },
-  reserve: { ...Type.footnote, color: Colors.labelTertiary, textAlign: 'center' },
-  warn: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
+  maxText: { ...Type.subhead, fontWeight: '600', color: Colors.goldText },
+  reserve: { ...Type.footnote, alignSelf: 'stretch', color: Colors.labelTertiary, textAlign: 'center' },
+  warn: { ...Type.footnote, alignSelf: 'stretch', color: Colors.warning, textAlign: 'center' },
 
   assetChip: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 6, paddingRight: 12, borderRadius: 18, backgroundColor: Colors.groupedBg },
   assetText: { ...Type.subhead, fontWeight: '600', color: Colors.white },
-  // Picker: an inset-grouped list, capped so the keypad never leaves the screen.
-  assetList: { alignSelf: 'stretch', flexGrow: 0, maxHeight: 176, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },
-  assetOption: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: Layout.rowHeightCompact, paddingHorizontal: Layout.gutter, paddingVertical: 8 },
-  assetOptionSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.separator, marginLeft: Layout.gutter, paddingLeft: 0 },
-  assetOptionBody: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
-  assetOptionText: { ...Type.body, color: Colors.white },
-  assetSub: { ...Type.footnote, flexShrink: 1, color: Colors.labelSecondary, textAlign: 'right' },
-
   // Recipient
   segment: { marginTop: Spacing.sm },
-  nfcStage: { alignItems: 'center', gap: Spacing.md, paddingTop: 40, paddingHorizontal: Spacing.lg },
+  nfcStage: { alignItems: 'center', gap: Spacing.md, paddingTop: Spacing.xxl, paddingHorizontal: Spacing.lg },
   nfcPrompt: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center' },
   sending: { ...Type.subhead, color: Colors.labelSecondary, textAlign: 'center', paddingVertical: Spacing.sm },
   sendingAmt: { color: Colors.white, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  field: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: Layout.rowHeightCompact + 4, paddingHorizontal: Layout.gutter, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg, marginTop: Spacing.md },
-  fieldError: { borderWidth: 1, borderColor: Colors.danger },
+  field: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: Layout.rowHeight, paddingLeft: Layout.gutter, paddingRight: Spacing.xs, borderWidth: 1, borderColor: 'transparent', borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg, marginTop: Spacing.md },
+  fieldError: { borderColor: Colors.danger },
   fieldLabel: { ...Type.body, color: Colors.labelSecondary },
-  addressInput: { flex: 1, fontSize: 15, color: Colors.white, fontFamily: Fonts.mono, paddingVertical: 10 },
-  groupHeader: { ...Type.footnote, color: Colors.labelSecondary, paddingHorizontal: Layout.gutter, paddingTop: 24, paddingBottom: 6 },
-  cardGroup: { borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg, overflow: 'hidden' },
-  cardRow: { paddingHorizontal: Layout.gutter, minHeight: 56 },
+  addressInput: { ...Type.subhead, flex: 1, color: Colors.white, fontFamily: Fonts.mono, paddingVertical: 12, textAlignVertical: 'center' },
+  scan: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  fullAddress: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: 44 },
+  fullAddressText: { ...Type.subhead, flex: 1, color: Colors.white, fontFamily: Fonts.mono },
 
   // Review
   reviewHero: { alignItems: 'center', gap: 4, paddingTop: Spacing.md, paddingBottom: Spacing.sm },
-  reviewLabel: { ...Type.subhead, color: Colors.labelSecondary },
+  reviewLabel: { ...Type.subhead, alignSelf: 'stretch', textAlign: 'center', color: Colors.labelSecondary },
   firstGroup: { marginTop: Spacing.md },
   totalGroup: { marginTop: Spacing.sm },
-  noteField: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: Layout.rowHeightCompact, paddingHorizontal: Layout.gutter },
+  noteField: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: Layout.rowHeight, paddingHorizontal: Layout.gutter },
   noteInput: { ...Type.body, flex: 1, color: Colors.white, paddingVertical: 10 },
   noteCount: { ...Type.footnote, color: Colors.labelTertiary, fontVariant: ['tabular-nums'] },
   noteCountError: { color: Colors.danger },

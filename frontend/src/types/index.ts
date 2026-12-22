@@ -8,7 +8,8 @@ export type ToastType = 'success' | 'error' | 'info' | 'warning'
 
 export type TxFilter = 'all' | 'sent' | 'received' | 'pending' | 'confirmed' | 'failed'
 
-export type AssetCode = 'XLM'
+/** 'XLM' or a token code such as 'USDC'. */
+export type AssetCode = string
 
 export interface SecuritySettings {
   backgroundLockTimeoutSec: number

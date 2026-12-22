@@ -23,6 +23,8 @@ import {
   xdr,
 } from '@stellar/stellar-sdk/axios'
 
+import { describeTransaction, type Described } from '@/lib/describeTx'
+
 export type DappMethod =
   | 'isAllowed'
   | 'requestAccess'
@@ -111,6 +113,8 @@ export interface TxSummary {
   operations: TxOperationSummary[]
   /** The account being signed for is not the transaction source. */
   foreignSource: boolean
+  /** Everything being signed, in plain rows with full addresses, plus warnings. The sheet shows this. */
+  full: Described
 }
 
 const STROOPS_PER_XLM = 10_000_000
@@ -191,6 +195,7 @@ export function summarizeTransaction(envelopeXdr: string, networkPassphrase: str
     feeBump,
     operations,
     foreignSource: source !== signer,
+    full: describeTransaction(envelopeXdr, networkPassphrase, signer),
   }
 }
 

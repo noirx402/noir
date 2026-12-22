@@ -12,7 +12,7 @@ vi.mock('@/services/stellar-service', () => ({
 }))
 
 import { walletService, accountPath } from '@/services/wallet'
-import { createAccount, switchAccount, addImportedWallet, removeAccount, renameAccount, ensureActiveListed, parkedKeysKey, nextAccountIndex } from '@/services/accounts'
+import { createAccount, switchAccount, addImportedWallet, removeAccount, wipeAllAccounts, renameAccount, ensureActiveListed, parkedKeysKey, nextAccountIndex } from '@/services/accounts'
 import { useAppStore } from '@/store/useAppStore'
 
 // Public BIP-39 test vectors: never real funds.
@@ -108,6 +108,15 @@ describe('several accounts on one phone (Freighter-style)', () => {
     await renameAccount(a.stellarPublic, 'Savings')
     await ensureActiveListed()
     expect((await walletService.getWalletList())[0].label).toBe('Savings')
+  })
+
+  it('reset erases every account, not just the active one', async () => {
+    await createAccount()
+    await addImportedWallet(await walletService.deriveKeys(PHRASE_B, 'Savings'))
+    mockSecure.set('app_password_hash', 'x')
+    await wipeAllAccounts()
+    expect([...mockSecure.keys()].filter((k) => /wallet_|app_password/.test(k))).toEqual([])
+    expect([...mockSecure.values()].join()).not.toContain('abandon')
   })
 
   it('nextAccountIndex counts only accounts on the same phrase', () => {

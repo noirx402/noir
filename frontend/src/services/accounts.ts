@@ -15,6 +15,7 @@
 import { walletService, type WalletKeys, type WalletListItem } from '@/services/wallet'
 import { StorageKeys, getItem, setItem, removeItem } from '@/services/storage'
 import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
+import { clearPassword } from '@/services/appPassword'
 import { useAppStore } from '@/store/useAppStore'
 import type { Device } from '@/types'
 
@@ -187,6 +188,27 @@ export async function renameAccount(pub: string, label: string): Promise<void> {
     const parked = await getItem<WalletKeys>(parkedKeysKey(pub))
     if (parked) await setItem(parkedKeysKey(pub), { ...parked, label: name })
   }
+}
+
+/**
+ * Erase every account from this phone: the active one, all parked ones (keys
+ * and card secrets), the list, connected sites and the wallet password.
+ * clearKeys() alone removes only the active account.
+ */
+export async function wipeAllAccounts(): Promise<void> {
+  const list = await walletService.getWalletList()
+  const active = await walletService.loadKeys()
+  const pubs = new Set([...list.map((w) => w.stellarPublic), ...(active ? [active.stellarPublic] : [])])
+  for (const pub of pubs) {
+    await secureDeleteItem(parkedKeysKey(pub))
+    await secureDeleteItem(parkedCardsKey(pub))
+  }
+  await walletService.clearKeys()
+  // The list goes last: if this is interrupted, a retry still knows what to erase.
+  await removeItem(StorageKeys.WALLET_LIST)
+  await removeItem(StorageKeys.ACTIVE_WALLET_INDEX)
+  await removeItem('dapp_connections')
+  await clearPassword()
 }
 
 /** Remove a parked account from this phone. The active one can't be removed. */

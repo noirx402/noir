@@ -123,7 +123,7 @@ describe('stellarService.getPaymentHistory', () => {
     }
     ;(stellarService as any).horizon = { payments: () => builder }
     const [swap, pathOut, tiny] = await stellarService.getPaymentHistory(me)
-    expect(txTitle(swap)).toBe('Swapped XLM → USDC')
+    expect(txTitle(swap)).toBe('XLM → USDC')
     expect(swap.assetCode).toBe('USDC')
     expect(swap.swapFrom).toEqual({ amountCents: 500, assetCode: 'XLM' })
     expect(formatSwapPair(swap)).toBe('5.00 XLM → 10.69 USDC')

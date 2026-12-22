@@ -447,7 +447,7 @@ export class StellarService {
               assetCode = destCode
               direction = 'in'
               swapFrom = { amountCents: parseFloat(r.source_amount) * 100, assetCode: sourceCode }
-              label = `Swapped ${sourceCode} → ${destCode}`
+              label = `${sourceCode} → ${destCode}`
               break
             }
             direction = r.to === publicKey ? 'in' : 'out'

@@ -48,10 +48,20 @@ export function NumericKeypad({
   const keyHeight = windowHeight < 700 ? 52 : windowHeight < 780 ? 56 : 60
   // Two quick taps can land before the first one re-renders. Building on the
   // last value sent, not the last one drawn, keeps both digits.
+  // A re-render can carry a value from an earlier tap (fast taps queue several
+  // renders): skip values this keypad sent and has since moved past. Any other
+  // value came from outside (Max, a cleared form) and replaces ours.
   const latest = useRef(value)
-  useLayoutEffect(() => { latest.current = value }, [value])
+  const pending = useRef<string[]>([])
+  useLayoutEffect(() => {
+    const i = pending.current.indexOf(value)
+    if (i === -1) { pending.current = []; latest.current = value; return }
+    pending.current = pending.current.slice(i + 1)
+    if (pending.current.length === 0) latest.current = value
+  }, [value])
   const change = (next: string) => {
     latest.current = next
+    pending.current.push(next)
     onChangeValue(next)
   }
   const handlePress = (key: string) => {

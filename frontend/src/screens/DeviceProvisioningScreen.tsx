@@ -7,6 +7,7 @@ import {
   Linking,
   ScrollView,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   useWindowDimensions,
 } from 'react-native'
@@ -18,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { Buffer } from 'buffer'
 import { nfcService } from '@/services/nfc'
+import { fxRateService } from '@/services/fxRates'
 import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useNfc } from '@/hooks/useNfc'
 import { useAppStore } from '@/store/useAppStore'
@@ -140,6 +142,9 @@ export function DeviceProvisioningScreen() {
   const [registerError, setRegisterError] = useState('')
   const [balanceXlm, setBalanceXlm] = useState<string | null>(null)
   const [funding, setFunding] = useState(false)
+  // The fee is in XLM; like other wallets, show it in dollars on Mainnet.
+  const [xlmUsd, setXlmUsd] = useState<number | null>(null)
+  useEffect(() => { fxRateService.getRates().then((r) => setXlmUsd(r.xlmToUsd)).catch(() => {}) }, [])
   // null = still loading, which is not the same as empty.
   const noXlm = balanceXlm !== null && Number(balanceXlm) === 0
   const [tagHash, setTagHash] = useState('')
@@ -147,6 +152,13 @@ export function DeviceProvisioningScreen() {
   const [phase, setPhase] = useState<Phase>('keys')
   const [showErrorDetail, setShowErrorDetail] = useState(false)
   const inputRef = useRef<TextInput>(null)
+  // The custom-name field is the last row: once the keyboard is fully up
+  // (and the screen has shrunk), scroll it into view.
+  useEffect(() => {
+    if (label !== OTHER) return
+    const sub = Keyboard.addListener('keyboardDidShow', () => setTimeout(() => introScroll.current?.scrollToEnd({ animated: true }), 50))
+    return () => sub.remove()
+  }, [label])
   const introScroll = useRef<ScrollView>(null)
   // Bumped on every scan and on cancel: a scan that finishes after the
   // person cancelled or closed the screen must not move the flow on.
@@ -379,8 +391,6 @@ export function DeviceProvisioningScreen() {
             {label === OTHER && (
               <View style={styles.inputRow}>
                 <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold} ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.labelTertiary} value={customName} onChangeText={setCustomName} maxLength={32}
-                  // The field is the last row: bring it above the keyboard once that is up.
-                  onFocus={() => setTimeout(() => introScroll.current?.scrollToEnd({ animated: true }), 300)}
                   accessibilityLabel="Card name" returnKeyType="done" />
               </View>
             )}
@@ -511,7 +521,13 @@ export function DeviceProvisioningScreen() {
         subtitle="Sign once to link it. It works until you revoke it."
         footer={
           <>
-            {noXlm && <Text style={styles.sheetWarn}>Your wallet has no XLM yet. Add some before linking.</Text>}
+            {noXlm
+              ? <Text style={styles.sheetWarn}>Your wallet has no XLM yet. Stellar’s network fee is paid in XLM, so add some before linking.</Text>
+              : <Text style={styles.sheetNote}>
+                  {network === 'mainnet'
+                    ? `Network fee under ${xlmUsd ? `$${Math.max(0.01, xlmUsd).toFixed(2)}` : '1 XLM'}, paid in XLM from your wallet`
+                    : 'Network fee under 1 test XLM, paid from your wallet'}
+                </Text>}
             <Button
               label={funding ? 'Funding…' : noXlm ? 'No XLM to sign with' : 'Sign & link'}
               icon="finger-print-outline"
@@ -534,7 +550,7 @@ export function DeviceProvisioningScreen() {
               />
             </GroupControl>
           </Group>
-          <Group raised header="Limits" footer="Enforced on Stellar. You can change them anytime on the card’s page.">
+          <Group raised header="Limits" footer={`In ${cardToken}, the token the card spends. Enforced on Stellar; change them anytime on the card’s page.`}>
             <GroupControl label="Most per payment" value={`${perPayment.toLocaleString()} ${cardToken}`}>
               <Segmented
                 value={String(perPayment)}
@@ -549,10 +565,6 @@ export function DeviceProvisioningScreen() {
                 onChange={(v) => { const n = Number(v); setDaily(n); if (perPayment > n) setPerPayment(n) }}
               />
             </GroupControl>
-          </Group>
-          <Group raised>
-            <GroupValueRow label="Network fee" value={`Usually under 1 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} />
-            <GroupValueRow label="Wallet balance" value={funding ? 'Getting test XLM…' : balanceXlm === null ? 'Checking…' : balanceXlm === '—' ? '—' : `${balanceXlm} XLM`} last />
           </Group>
         </ScrollView>
       </Sheet>
@@ -598,5 +610,6 @@ const styles = StyleSheet.create({
   addrLabel: { ...Type.footnote },
   addr: { ...Type.footnote, fontFamily: Fonts.mono, lineHeight: 20, color: Colors.white, marginTop: Spacing.xs },
   status: { ...Type.footnote, textAlign: 'center' },
+  sheetNote: { ...Type.footnote, ...Type.num, textAlign: 'center', marginBottom: Spacing.sm },
   sheetWarn: { ...Type.footnote, color: Colors.warning, textAlign: 'center', marginBottom: Spacing.sm },
 })

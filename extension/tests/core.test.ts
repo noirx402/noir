@@ -4,7 +4,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { deriveAgent, deriveKeypair, seedOf } from '../src/shared/hd'
 import {
-  buildPolicy, deviceHashOf, matchIncoming, normalizeUid, parsePaymentRequest, uidFromReader, parseXlm, paymentUri, spendable, toActivity, toAmount,
+  buildPolicy, deviceHashOf, matchIncoming, normalizeUid, parsePaymentRequest, uidFromReader, parseAmount, paymentUri, spendable, toActivity, toAmount,
 } from '../src/shared/noir'
 import { open, seal } from '../src/shared/vault'
 import { messageHash, signAuthEntry, signMessage, signTransaction, SigningError } from '../src/shared/signing'
@@ -175,8 +175,8 @@ describe('policies', () => {
 
 describe('amounts', () => {
   it('parse, format and respect the reserve', () => {
-    expect(parseXlm('12.5')).toBe(12.5)
-    for (const bad of ['0', '-1', '1.12345678', 'abc', '']) expect(() => parseXlm(bad)).toThrow()
+    expect(parseAmount('12.5')).toBe(12.5)
+    for (const bad of ['0', '-1', '1.12345678', 'abc', '']) expect(() => parseAmount(bad)).toThrow()
     expect(toAmount(12.5)).toBe('12.5')
     expect(toAmount(3)).toBe('3')
     expect(spendable(10, 0)).toBeCloseTo(8.99999)

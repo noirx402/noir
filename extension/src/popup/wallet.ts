@@ -1,7 +1,8 @@
 import { NETWORKS, type NetworkId } from '../shared/networks'
 import {
-  FEE_XLM, MEMO_MAX_BYTES, fromStroops, MIN_CREATE_XLM, Noir, isAddress, memoOk, parsePaymentRequest, parseXlm, paymentUri, spendable, toAmount,
+  FEE_XLM, MEMO_MAX_BYTES, fromStroops, MIN_CREATE_XLM, Noir, isAddress, memoOk, parsePaymentRequest, parseAmount, paymentUri, spendable, toAmount,
 } from '../shared/noir'
+import { amountText, moneyList } from '../shared/tokens'
 import { busy, h, send, short } from '../shared/ui'
 import { icon, type IconName } from '../shared/icons'
 import { activityRow, loadActivity, openActivity } from './activity'
@@ -50,6 +51,7 @@ export async function home() {
   const xlmValue = h('span', {}, '…')
   const xlmAvail = h('span', { class: 'small muted' })
   const cardsValue = h('span', {}, '—')
+  const assets = h('ul', { class: 'list' })
   const cardsSub = h('span', { class: 'small muted' }, s.network === 'TESTNET' ? 'Checking your cards…' : 'Cards run on Testnet')
   const fundErr = h('p', { class: 'err', role: 'alert' })
   const fundBtn = btn('Fund with Friendbot', 'gold sm', () => busy(fundBtn, fundErr, async () => {
@@ -62,6 +64,11 @@ export async function home() {
   const claims = h('div', {})
   const disc = (label: string, ico: IconName, onclick: () => void, gold = false) =>
     h('button', { type: 'button', class: `action${gold ? ' gold' : ''}`, onclick }, h('span', { class: 'disc' }, icon(ico, 22)), h('span', {}, label))
+
+  const xlmRow = listRow({ lead: h('span', { class: 'asset-avatar' }, icon('stellar', 20)), title: 'Stellar Lumens', sub: 'XLM', end: h('div', { class: 'right' }, xlmValue, xlmAvail),
+    onClick: () => window.open(`${net().explorer}/account/${address}`, '_blank', 'noopener') })
+  const cardsRow = listRow({ icon: 'nfc', title: 'On your cards', end: h('div', { class: 'right' }, cardsValue, cardsSub), onClick: () => nav.tab('cards') })
+  assets.replaceChildren(xlmRow, cardsRow)
 
   screen({
     tab: 'wallet',
@@ -77,10 +84,7 @@ export async function home() {
       claims,
       h('section', {},
         h('div', { class: 'section-head' }, h('h3', {}, 'Assets'), h('a', { class: 'btn link', href: `${net().explorer}/account/${address}`, target: '_blank', rel: 'noopener' }, 'View on explorer')),
-        h('ul', { class: 'list' },
-          listRow({ lead: h('span', { class: 'asset-avatar' }, icon('stellar', 20)), title: 'Stellar Lumens', sub: 'XLM', end: h('div', { class: 'right' }, xlmValue, xlmAvail),
-            onClick: () => window.open(`${net().explorer}/account/${address}`, '_blank', 'noopener') }),
-          listRow({ icon: 'nfc', title: 'On your cards', end: h('div', { class: 'right' }, cardsValue, cardsSub), onClick: () => nav.tab('cards') }))),
+        assets),
       h('section', {},
         h('div', { class: 'section-head' }, h('h3', {}, 'Recent activity'), btn('See all', 'link', () => nav.tab('activity'))),
         recent),
@@ -92,6 +96,10 @@ export async function home() {
     sub.textContent = `${s.network === 'TESTNET' ? 'Stellar Testnet' : 'Stellar Mainnet'} · updated just now`
     xlmValue.textContent = a.xlm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     xlmAvail.textContent = a.exists ? `Available ${spendable(a.xlm, a.subentries).toLocaleString(undefined, { maximumFractionDigits: 2 })}` : 'Not opened yet'
+    // Other tokens the wallet holds: USDC withdrawn or claimed from cards lands here.
+    assets.replaceChildren(xlmRow, ...a.tokens.map((t) => listRow({
+      lead: h('span', { class: 'asset-avatar' }, t.code.slice(0, 1)), title: t.code, sub: `Issued by ${short(t.issuer)}`, end: h('div', { class: 'right' }, amountText(t.amount, 2)),
+    })), cardsRow)
     if (!a.exists && s.network === 'TESTNET') fundRow.hidden = false
   } catch {
     balance.replaceChildren(h('span', { class: 'muted small' }, 'Balance unavailable offline'))
@@ -99,10 +107,10 @@ export async function home() {
   }
   if (s.network === 'TESTNET') {
     void claimBox(claims, () => void home())
-    // The app's "On your cards": what the cards' escrows hold on top of the wallet.
+    // The app's "On your cards": what the cards' tap balances hold on top of the wallet.
     void noir().cards(address).then((cs) => {
-      const total = cs.reduce((t, c) => t + fromStroops(c.escrow), 0)
-      cardsValue.textContent = total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      // One figure per token: USDC and XLM are never added together.
+      cardsValue.textContent = moneyList(cs.filter((c) => c.escrowMine).map((c) => ({ amount: fromStroops(c.escrow), label: c.token.label })), ' · ') || '0'
       cardsSub.textContent = `${cs.length} card${cs.length === 1 ? '' : 's'}`
     }, () => { cardsSub.textContent = 'Couldn’t load cards' })
   }
@@ -135,7 +143,8 @@ export function sendForm(prefill: { destination?: string; amount?: string; memo?
   to.addEventListener('input', () => {
     if (!to.value.trim().toLowerCase().startsWith('web+stellar:')) return
     const req = parsePaymentRequest(to.value)
-    if (!req) { err.textContent = 'That payment link isn’t for XLM on Stellar.'; return }
+    if (!req || req.unit) { err.textContent = req?.unit ? `That link asks for ${req.unit}. Send only pays XLM.` : 'That payment link isn’t for XLM on Stellar.'; return }
+    err.textContent = ''
     to.value = req.destination
     if (req.amount) amount.value = req.amount
     if (req.memo) memo.value = req.memo
@@ -146,7 +155,7 @@ export function sendForm(prefill: { destination?: string; amount?: string; memo?
     const destination = to.value.trim()
     if (!isAddress(destination)) throw new Error('Enter a Stellar address that starts with G.')
     if (destination === ctx.s.address) throw new Error('That is this wallet’s own address.')
-    const n = parseXlm(amount.value)
+    const n = parseAmount(amount.value)
     const max = await maxP
     if (n > max) throw new Error(`Only ${xlm(max, 2)} is available after the network reserve.`)
     if (memo.value && !memoOk(memo.value)) throw new Error(`A memo is at most ${MEMO_MAX_BYTES} bytes.`)
@@ -190,7 +199,7 @@ function sendReview(p: { destination: string; amount: number; memo: string; open
       explorer: net().explorer,
       done: async () => { await refresh(); home() },
       receipt: (r) => ({
-        title: 'Sent XLM', amount: p.amount, direction: 'out', status: 'confirmed', counterpartyLabel: 'To', counterparty: p.destination,
+        title: 'Sent XLM', amount: p.amount, unit: 'XLM', direction: 'out', status: 'confirmed', counterpartyLabel: 'To', counterparty: p.destination,
         note: p.memo ? `Memo: ${p.memo}` : undefined, txs: r.hash ? [['Payment', r.hash]] : [],
       }),
     }))],

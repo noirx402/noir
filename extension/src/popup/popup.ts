@@ -36,7 +36,7 @@ async function scanEntry() {
   if (!s.unlocked) return unlockScreen()
   scanQr(scanTarget!, (r) => {
     if (scanTarget === 'send') sendForm(r)
-    else void pay('pay', { merchant: r.destination, amount: r.amount })
+    else void pay('pay', { merchant: r.destination, amount: r.amount, unit: r.unit ?? (r.amount ? 'XLM' : undefined) })
   }, () => window.close())
 }
 

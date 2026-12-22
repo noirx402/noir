@@ -13,6 +13,7 @@ import { afterFailure, NO_ATTEMPTS, waitMessage, type Attempts } from './shared/
 import { NETWORKS, type NetworkId } from './shared/networks'
 import { signAuthEntry, signMessage, signTransaction, SigningError } from './shared/signing'
 import { Noir } from './shared/noir'
+import { money, moneyList, tokenInfo } from './shared/tokens'
 import {
   AUTO_LOCK_CHOICES, ERR, type ApprovalKind, type DappRequest, type DappResponse, type Job, type PendingApproval, type UiMessage, type WalletError,
 } from './shared/protocol'
@@ -344,7 +345,7 @@ async function job<T extends { hash?: string; message: string }>(label: string, 
   }
 }
 
-const xlm = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 7 })} XLM`
+const xlm = (n: number) => money(n, 'XLM')
 
 async function agentKeyFor(seed: Uint8Array, agent: string): Promise<{ index: number; kp: Keypair } | null> {
   for (let i = 1; i <= AGENT_SCAN; i++) {
@@ -377,40 +378,60 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
       const { kp, seed } = await keys()
       const n = await noir()
       const s = await local.get()
+      const saveLabel = async () => local.set({ cardLabels: { ...(await local.get()).cardLabels, [msg.deviceHash]: msg.label } })
       return job(`Link ${msg.label}`, async () => {
-        const r = await n.link({ wallet: kp, seed, deviceHash: msg.deviceHash, maxXlm: msg.maxXlm, expiryDays: msg.expiryDays, dailyXlm: msg.dailyXlm, retired: s.retiredAgents })
-        await local.set({ cardLabels: { ...(await local.get()).cardLabels, [msg.deviceHash]: msg.label } })
-        return { ...r, message: r.alreadyLinked ? `${msg.label} was already linked to this wallet.` : `${msg.label} is linked.` }
+        let r: Awaited<ReturnType<Noir['link']>>
+        try {
+          r = await n.link({ wallet: kp, seed, deviceHash: msg.deviceHash, unit: msg.unit, perPayment: msg.perPayment, expiryDays: msg.expiryDays, daily: msg.daily, retired: s.retiredAgents })
+        } catch (e) {
+          // Registered but without limits yet: keep its name, and say how to finish.
+          const own = await n.ownership(msg.deviceHash, kp.publicKey()).catch(() => null)
+          if (own?.status !== 'mine' || !own.active) throw e
+          await saveLabel()
+          throw new Error(`${msg.label} is registered but its limits aren’t set yet, so it can’t pay. Open it in Cards and set its limits to finish. (${(e as Error).message})`)
+        }
+        await saveLabel()
+        return { ...r, message: r.alreadyLinked ? `${msg.label} was already linked to this wallet.` : `${msg.label} is linked and pays in ${msg.unit}. Add ${msg.unit} to its tap balance to start.` }
       })
     }
     case 'fundEscrow': {
       const { kp } = await keys()
       const n = await noir()
-      return job(`Add ${xlm(msg.amount)} to escrow`, async () => ({ hash: await n.fundEscrow(kp, msg.deviceHash, msg.amount), message: `Added ${xlm(msg.amount)} to the card’s escrow.` }))
+      const amount = money(msg.amount, tokenInfo(msg.token).label)
+      return job(`Add ${amount} to the tap balance`, async () => ({ hash: await n.fundEscrow(kp, msg.deviceHash, msg.amount, msg.token), message: `Added ${amount} to the card’s tap balance.` }))
     }
     case 'withdrawEscrow': {
       const { kp } = await keys()
       const n = await noir()
-      return job(`Withdraw ${xlm(msg.amount)}`, async () => ({ hash: await n.withdrawEscrow(kp, msg.deviceHash, msg.amount), message: `Moved ${xlm(msg.amount)} back to your wallet.` }))
+      const amount = money(msg.amount, tokenInfo(msg.token).label)
+      return job(`Withdraw ${amount}`, async () => ({ hash: await n.withdrawEscrow(kp, msg.deviceHash, msg.amount, msg.token), message: `Moved ${amount} back to your wallet.` }))
     }
     case 'topUpAgent': {
       const { kp } = await keys()
       const n = await noir()
-      return job(`Top up agent with ${xlm(msg.amount)}`, async () => {
+      return job(`Add ${xlm(msg.amount)} for network fees`, async () => {
         const { agent } = await n.card(msg.deviceHash, kp.publicKey())
         if (!agent) throw new Error('This card has no agent.')
-        return { hash: await n.topUpAgent(kp, agent, msg.amount), message: `Sent ${xlm(msg.amount)} to the card’s agent.` }
+        return { hash: await n.topUpAgent(kp, agent, msg.amount), message: `Sent ${xlm(msg.amount)} to the card’s agent for network fees.` }
+      })
+    }
+    case 'addUsdc': {
+      const { kp } = await keys()
+      const n = await noir()
+      return job('Add USDC to your wallet', async () => {
+        const hash = await n.addUsdc(kp)
+        return { hash: hash ?? undefined, message: hash ? 'Your wallet can hold USDC now.' : 'Your wallet already holds USDC.' }
       })
     }
     case 'setPolicy': {
       const { kp } = await keys()
       const n = await noir()
-      return job('Update agent policy', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.maxXlm, msg.expiryDays, msg.dailyXlm), message: 'The agent’s policy is updated.' }))
+      return job('Update card limits', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.perPayment, msg.expiryDays, msg.daily, msg.unit), message: 'The card’s limits are updated.' }))
     }
     case 'freezeCard': {
       const { kp } = await keys()
       const n = await noir()
-      return job('Freeze card', async () => ({ hash: await n.freeze(kp, msg.deviceHash), message: 'Frozen. The next tap is refused on-chain. Set a policy to unfreeze.' }))
+      return job('Freeze card', async () => ({ hash: await n.freeze(kp, msg.deviceHash), message: 'Frozen. The next tap is refused on-chain. Set its limits to unfreeze.' }))
     }
     case 'unlinkCard': {
       const { kp, seed } = await keys()
@@ -424,18 +445,19 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
         delete cardLabels[msg.deviceHash]
         const retiredAgents = agentKey ? [...new Set([...(s.retiredAgents ?? []), agentKey.index])] : s.retiredAgents
         await local.set({ cardLabels, retiredAgents })
-        const back = r.escrowReturned + r.agentSwept
-        return { ...r, message: back > 0 ? `Card unlinked. ${xlm(back)} came back to your wallet.` : 'Card unlinked.' }
+        const back = moneyList([{ amount: r.escrowReturned, label: r.token }, { amount: r.agentSwept, label: 'XLM' }])
+        return { ...r, message: back ? `Card unlinked. ${back} came back to your wallet.` : 'Card unlinked.' }
       })
     }
     case 'charge': {
       const { kp, seed } = await keys()
       const n = await noir()
       const agentKp = await cardAgent(n, kp, seed, msg.deviceHash)
-      return job(`Charge ${xlm(msg.amount)}`, async () => {
-        const r = await n.charge(kp, agentKp, msg.deviceHash, msg.amount)
-        return { ...r, hash: r.claimHash, message: `${xlm(msg.amount)} came out of the card’s escrow into your wallet.` }
-      })
+      const amount = money(msg.amount, msg.unit)
+      return job(`Charge ${amount}`, async () => ({
+        hash: await n.charge(kp, agentKp, msg.deviceHash, msg.amount, msg.unit),
+        message: `${amount} came out of the card’s tap balance into your wallet.`,
+      }))
     }
     case 'payWithCard': {
       const { kp, seed } = await keys()
@@ -445,17 +467,18 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
       if (!own.active) throw new Error('This card was revoked and can’t pay.')
       if (msg.merchant.trim() === kp.publicKey()) throw new Error('That is this wallet’s own address. Use Charge to pay yourself from a card.')
       const agentKp = await cardAgent(n, kp, seed, msg.deviceHash)
-      return job(`Pay ${xlm(msg.amount)} by card`, async () => ({
-        hash: await n.authorize(agentKp, msg.deviceHash, msg.merchant.trim(), msg.amount),
-        message: `${xlm(msg.amount)} is reserved for the merchant in Noir’s escrow. It reaches them when they claim it.`,
+      const amount = money(msg.amount, msg.unit)
+      return job(`Pay ${amount} by card`, async () => ({
+        hash: await n.authorize(agentKp, msg.deviceHash, msg.merchant.trim(), msg.amount, msg.unit),
+        message: `${amount} is reserved for the merchant in Noir’s escrow. It reaches them when they claim it.`,
       }))
     }
     case 'claim': {
       const { kp } = await keys()
       const n = await noir()
       return job('Claim card payments', async () => {
-        const r = await n.claim(kp)
-        return { ...r, message: `Claimed ${xlm(r.xlm)} from card payments.` }
+        const r = await n.claim(kp, msg.unit)
+        return { ...r, message: `Claimed ${money(r.amount, r.unit)} from card payments.${r.left > 0 ? ` ${money(r.left, r.unit)} is still waiting: claim again.` : ''}` }
       })
     }
     default:

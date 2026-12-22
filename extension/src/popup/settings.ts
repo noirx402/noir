@@ -49,7 +49,7 @@ export async function settings() {
         field('Lock Noir after', lock.el, 'Noir also locks when the browser closes.')),
       h('section', {}, h('h3', {}, 'Notifications'),
         h('ul', { class: 'list' },
-          listRow({ icon: 'bell', title: h('label', { for: 'notify' }, 'Payment alerts'), sub: 'When XLM arrives, or a payment finishes after you close Noir', end: notify })),
+          listRow({ icon: 'bell', title: h('label', { for: 'notify' }, 'Payment alerts'), sub: 'When a payment arrives, or a payment finishes after you close Noir', end: notify })),
         notifyErr),
       h('section', {}, h('h3', {}, 'Card reader'),
         h('ul', { class: 'list' },

@@ -4,6 +4,8 @@ import type { NetworkId } from '../shared/networks'
 import type { Job, UiMessage } from '../shared/protocol'
 import { h, send, topBar } from '../shared/ui'
 import { icon, type IconName } from '../shared/icons'
+import { UNCONFIRMED } from '../shared/noir'
+import { money } from '../shared/tokens'
 
 export interface State {
   hasWallet: boolean
@@ -85,7 +87,7 @@ export function listRow(o: { icon?: IconName; lead?: Node; title: string | Node;
 }
 export const spacer = () => h('div', { style: 'flex:1' })
 
-export const xlm = (n: number, digits = 7) => `${n.toLocaleString(undefined, { maximumFractionDigits: digits })} XLM`
+export const xlm = (n: number, digits = 7) => money(n, 'XLM', digits)
 export const when = (d: Date | string) => new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 export type Tab = 'wallet' | 'pay' | 'cards' | 'agents' | 'activity' | 'settings'
@@ -197,10 +199,10 @@ export function result(r: { ok: boolean; message: string; hash?: string; explore
     body: [
       h('div', { style: 'height:24px' }),
       h('div', { class: `badge ${r.ok ? 'ok' : 'bad'}`, 'aria-hidden': 'true' }, r.ok ? '✓' : '!'),
-      h('h1', { class: 'center' }, r.ok ? 'Done' : 'That didn’t go through'),
+      h('h1', { class: 'center' }, r.ok ? 'Done' : r.message.includes(UNCONFIRMED) ? 'Not confirmed yet' : 'That didn’t go through'),
       h('p', { class: 'center muted', role: r.ok ? 'status' : 'alert' }, r.message),
       r.hash ? h('div', { class: 'center' }, explorerLink(r.explorer, `tx/${r.hash}`)) : null,
-      r.ok ? null : h('p', { class: 'small muted center' }, 'Each step is checked before it runs, so trying again is safe.'),
+      r.ok || r.message.includes(UNCONFIRMED) ? null : h('p', { class: 'small muted center' }, 'Each step is checked before it runs, so trying again is safe.'),
     ],
     foot: [btn(r.ok ? 'Done' : 'Back', 'gold', r.done)],
   })
@@ -210,6 +212,8 @@ export function result(r: { ok: boolean; message: string; hash?: string; explore
 export interface Receipt {
   title: string
   amount: number
+  /** The token of `amount`: USDC, XLM… */
+  unit: string
   direction: 'in' | 'out'
   status: 'confirmed' | 'pending'
   counterpartyLabel?: string
@@ -225,7 +229,7 @@ export function receipt(r: Receipt, explorer: string, done: () => void) {
   const at = r.at ?? new Date()
   const text = [
     `Noir receipt: ${r.title}`,
-    `${r.direction === 'in' ? '+' : '−'}${r.amount} XLM (${r.status})`,
+    `${r.direction === 'in' ? '+' : '−'}${r.amount} ${r.unit} (${r.status})`,
     r.counterparty ? `${r.counterpartyLabel ?? 'Account'}: ${r.counterparty}` : '',
     r.note ?? '',
     when(at),
@@ -236,7 +240,7 @@ export function receipt(r: Receipt, explorer: string, done: () => void) {
       h('div', { style: 'height:12px' }),
       h('div', { class: 'badge ok', 'aria-hidden': 'true' }, '✓'),
       h('p', { class: 'kicker center' }, r.title),
-      h('div', { class: `balance center amt ${r.direction}` }, `${r.direction === 'in' ? '+' : '−'}${r.amount.toLocaleString(undefined, { maximumFractionDigits: 7 })}`, h('small', {}, 'XLM')),
+      h('div', { class: `balance center amt ${r.direction}` }, `${r.direction === 'in' ? '+' : '−'}${r.amount.toLocaleString(undefined, { maximumFractionDigits: 7 })}`, h('small', {}, r.unit)),
       h('div', { class: 'center' }, pill(r.status === 'confirmed' ? 'Confirmed' : 'Waiting for the merchant to claim', r.status === 'confirmed' ? 'ok' : 'warn')),
       r.message ? h('p', { class: 'center muted', role: 'status' }, r.message) : null,
       kv([

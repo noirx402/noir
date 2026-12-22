@@ -2,6 +2,8 @@
  * Everything the Noir app does with a card, for the extension: link a tag to
  * the wallet with its own agent key and policy, fund and withdraw its escrow,
  * top up its agent, change the policy, and unlink it without stranding funds.
+ * Every card amount is in the card's own token (tokens.ts), USDC by default;
+ * the agent's own account only holds XLM for network fees.
  * Also plain XLM payments. Mirrors frontend/src/domain/x402.ts so a card
  * linked here and one linked on the phone are the same thing on-chain.
  *
@@ -17,6 +19,9 @@ import {
 } from '@noirx402/agent-sdk'
 import { AGENT_SCAN, deriveAgent } from './hd'
 import { NETWORKS, type NetworkId } from './networks'
+import {
+  CARD_LIMITS, DEFAULT_UNIT, UNITS, USDC_ISSUER, assetOf, money, pickCardToken, tokenInfo, tokenOf, wrongUnit, type CardToken, type Unit,
+} from './tokens'
 
 // ── Account rules (frontend/src/lib/stellarAccount.ts) ──────────────
 
@@ -25,11 +30,8 @@ export const FEE_XLM = 0.00001
 /** createAccount must send at least the new account's minimum balance. */
 export const MIN_CREATE_XLM = 1
 export const MEMO_MAX_BYTES = 28
-/** The app's default policy at link time: 100,000 XLM per tap, never expires. */
-export const DEFAULT_CAP_XLM = 100_000
-/** What to suggest putting on a card's agent: it pays each tap's Soroban fee (~2.3 XLM for the first). */
-export const AGENT_TOPUP_XLM = 5
-
+/** Reserve one more trustline locks, plus its fee. */
+export const TRUSTLINE_XLM = 0.5
 export const minimumBalance = (subentries = 0) => (2 + Math.max(0, subentries)) * BASE_RESERVE_XLM
 export const spendable = (xlm: number, subentries = 0, fee = FEE_XLM) => Math.max(0, xlm - minimumBalance(subentries) - fee)
 export const isAddress = (a: string) => StrKey.isValidEd25519PublicKey(a.trim())
@@ -42,8 +44,8 @@ export function toAmount(xlm: number): string {
 export const toStroops = (xlm: number) => BigInt(Math.round(xlm * 1e7))
 export const fromStroops = (s: bigint) => Number(s) / 1e7
 
-/** Parse a user-typed XLM amount: positive, at most 7 decimals. */
-export function parseXlm(raw: string): number {
+/** Parse a user-typed amount in any token: positive, at most 7 decimals. */
+export function parseAmount(raw: string): number {
   const s = raw.trim()
   if (!/^\d+(\.\d{1,7})?$/.test(s) || Number(s) <= 0) throw new Error('Enter an amount greater than zero, up to 7 decimals.')
   return Number(s)
@@ -92,23 +94,23 @@ export type Ownership =
   | { status: 'free' }
   | { status: 'mine' | 'other'; owner: string; agent: string; active: boolean; createdAt: Date | null }
 
-export interface Policy { agent: string; maxAmount: bigint; expiresAt: Date | null; periodSecs: number; periodCap: bigint }
+export interface Policy { agent: string; /** Token contract the limits are in. */ asset: string; maxAmount: bigint; expiresAt: Date | null; periodSecs: number; periodCap: bigint }
 
 export const DAY_SECS = 86_400
 
-/** Contract-ready policy from UI choices; mirrors register_agent's validation. `dailyXlm` 0 = no daily limit. */
-export function buildPolicy(maxXlm: number, expiryDays: number, dailyXlm = 0, now = Date.now()): {
+/** Contract-ready policy from UI choices; mirrors register_agent's validation. Amounts are in the card's token; 0 = no limit. */
+export function buildPolicy(perPayment: number, expiryDays: number, daily = 0, now = Date.now()): {
   maxAmount: bigint; expiresAt: Date | null; periodSecs: number; periodCap: bigint
 } {
-  if (!Number.isFinite(maxXlm) || maxXlm < 0) throw new Error('The per-tap limit must be zero or more.')
+  if (!Number.isFinite(perPayment) || perPayment < 0) throw new Error('The per-payment limit must be zero or more.')
   if (!Number.isFinite(expiryDays) || expiryDays < 0) throw new Error('Expiry must be zero or more days.')
-  if (!Number.isFinite(dailyXlm) || dailyXlm < 0) throw new Error('The daily limit must be zero or more.')
-  if (dailyXlm > 0 && maxXlm > dailyXlm) throw new Error('The per-tap limit can’t be more than the daily limit.')
+  if (!Number.isFinite(daily) || daily < 0) throw new Error('The daily limit must be zero or more.')
+  if (daily > 0 && perPayment > daily) throw new Error('The per-payment limit can’t be more than the daily limit.')
   return {
-    maxAmount: toStroops(maxXlm),
+    maxAmount: toStroops(perPayment),
     expiresAt: expiryDays === 0 ? null : new Date(now + Math.round(expiryDays * 86_400) * 1000),
-    periodSecs: dailyXlm > 0 ? DAY_SECS : 0,
-    periodCap: toStroops(dailyXlm),
+    periodSecs: daily > 0 ? DAY_SECS : 0,
+    periodCap: toStroops(daily),
   }
 }
 
@@ -116,10 +118,29 @@ export interface CardSummary {
   deviceHash: string
   agent: string
   policy: Policy | null
+  /** The tap balance, in `token`. */
   escrow: bigint
+  /** What the card spends (tokens.ts pickCardToken). */
+  token: CardToken
+  /** False when the balance on this tag belongs to a previous owner, who alone can take it out. */
+  escrowMine: boolean
   active: boolean
   createdAt: Date | null
 }
+
+/** USDC in a balance list, or null without a trustline for it. */
+export const usdcOf = (tokens: TokenBalance[]): number | null =>
+  tokens.find((t) => t.code === 'USDC' && t.issuer === USDC_ISSUER)?.amount ?? null
+
+/** Where a tap's money goes: straight to an address, or pending for a merchant to claim. */
+export interface TapTo { kind: 'pay' | 'authorize'; address: string }
+
+export interface TokenBalance { code: string; issuer: string; amount: number }
+
+const FRIENDBOT = 'https://friendbot.stellar.org/?addr='
+/** Stellar never answered: the transaction may still go through, so a retry could pay twice. */
+export const UNCONFIRMED = 'may still go through'
+const unconfirmed = (hash: string) => new Error(`Stellar hasn’t answered yet, so this ${UNCONFIRMED}. Check Activity and your balances before trying again. Transaction ${hash}`)
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`
 
@@ -135,8 +156,6 @@ export class Noir {
   }
 
   get passphrase() { return NETWORKS[this.network].passphrase }
-  /** Native XLM's Stellar Asset Contract — what escrow and policies use. */
-  get xlm() { return Asset.native().contractId(NETWORKS.TESTNET.passphrase) }
 
   private requireTestnet() {
     if (this.network !== 'TESTNET') throw new Error('Noir cards run on Testnet. Switch Noir to Testnet first.')
@@ -144,12 +163,25 @@ export class Noir {
 
   // ── Reads ─────────────────────────────────────────────────────────
 
-  async account(address: string): Promise<{ exists: boolean; xlm: number; subentries: number }> {
+  async account(address: string): Promise<{ exists: boolean; xlm: number; subentries: number; tokens: TokenBalance[] }> {
     const res = await fetch(`${NETWORKS[this.network].horizonUrl}/accounts/${address}`)
-    if (res.status === 404) return { exists: false, xlm: 0, subentries: 0 }
+    if (res.status === 404) return { exists: false, xlm: 0, subentries: 0, tokens: [] }
     if (!res.ok) throw new Error(`Horizon answered ${res.status}.`)
-    const a = (await res.json()) as { subentry_count: number; balances: { asset_type: string; balance: string }[] }
-    return { exists: true, xlm: Number(a.balances.find((b) => b.asset_type === 'native')?.balance ?? 0), subentries: a.subentry_count }
+    const a = (await res.json()) as {
+      subentry_count: number
+      balances: { asset_type: string; balance: string; asset_code?: string; asset_issuer?: string; selling_liabilities?: string }[]
+    }
+    return {
+      exists: true, xlm: Number(a.balances.find((b) => b.asset_type === 'native')?.balance ?? 0), subentries: a.subentry_count,
+      tokens: a.balances.filter((b) => b.asset_code && b.asset_issuer)
+        .map((b) => ({ code: b.asset_code!, issuer: b.asset_issuer!, amount: Number(b.balance) - Number(b.selling_liabilities ?? 0) })),
+    }
+  }
+
+  /** What `wallet` can move into a card holding `unit`; null when it has no trustline for it. */
+  async available(wallet: string, unit: Unit): Promise<number | null> {
+    const a = await this.account(wallet)
+    return unit === 'XLM' ? spendable(a.xlm, a.subentries) : usdcOf(a.tokens)
   }
 
   private async read(contract: keyof NoirContracts, method: string, args: xdr.ScVal[], nullOn: string[] = []): Promise<xdr.ScVal | null> {
@@ -175,13 +207,13 @@ export class Noir {
 
   async policy(deviceHash: string): Promise<Policy | null> {
     const p = await this.client.getPolicy(deviceHash)
-    return p && { agent: p.agent, maxAmount: p.maxAmount, expiresAt: p.expiresAt, periodSecs: p.periodSecs, periodCap: p.periodCap }
+    return p && { agent: p.agent, asset: p.asset, maxAmount: p.maxAmount, expiresAt: p.expiresAt, periodSecs: p.periodSecs, periodCap: p.periodCap }
   }
 
-  /** XLM the card's agent can still spend before its daily window resets, or null with no daily limit. */
-  async leftToday(deviceHash: string, agent: string): Promise<{ xlm: number; resetsAt: Date } | null> {
+  /** What the card can still spend before its daily window resets, in its policy's token, or null with no daily limit. */
+  async leftToday(deviceHash: string, agent: string): Promise<{ amount: number; resetsAt: Date } | null> {
     const r = await this.client.getPeriodRemaining(deviceHash, agent)
-    return r.remaining === null || !r.resetsAt ? null : { xlm: fromStroops(r.remaining), resetsAt: r.resetsAt }
+    return r.remaining === null || !r.resetsAt ? null : { amount: fromStroops(r.remaining), resetsAt: r.resetsAt }
   }
 
   /**
@@ -195,10 +227,36 @@ export class Noir {
     return this.op(wallet, { kind: 'revokeAgent', deviceHash })
   }
 
+  /**
+   * A card as the chain has it. Any failed read throws: a missing answer must
+   * never pass for an empty balance, "no limit" or the wrong token.
+   */
   async card(deviceHash: string, wallet: string): Promise<CardSummary> {
-    const [own, policy, escrow] = await Promise.all([this.ownership(deviceHash, wallet), this.policy(deviceHash), this.client.getEscrowBalance(deviceHash)])
+    const [own, policy, escrow, escrowToken] = await Promise.all([
+      this.ownership(deviceHash, wallet), this.policy(deviceHash), this.client.getEscrowBalance(deviceHash), this.client.getEscrowToken(deviceHash),
+    ])
     const info = own.status === 'free' ? null : own
-    return { deviceHash, agent: policy?.agent ?? info?.agent ?? '', policy, escrow, active: info?.active ?? false, createdAt: info?.createdAt ?? null }
+    return {
+      deviceHash, agent: policy?.agent ?? info?.agent ?? '', policy, escrow,
+      token: pickCardToken({ escrowToken, escrow, policyAsset: policy?.asset ?? null }),
+      escrowMine: escrow === 0n || (await this.escrowOwner(deviceHash)) === wallet,
+      active: info?.active ?? false, createdAt: info?.createdAt ?? null,
+    }
+  }
+
+  /** The only address that can take a tag's tap balance out: its owner when it was funded. */
+  async escrowOwner(deviceHash: string): Promise<string | null> {
+    const v = await this.read('paymentEscrow', 'escrow_owner', [deviceHashScVal(deviceHash)])
+    const owner = v ? scValToNative(v) : null
+    return owner == null ? null : String(owner)
+  }
+
+  /** The token a card spends right now. */
+  async cardToken(deviceHash: string): Promise<CardToken> {
+    const [escrow, escrowToken, policy] = await Promise.all([
+      this.client.getEscrowBalance(deviceHash), this.client.getEscrowToken(deviceHash), this.policy(deviceHash),
+    ])
+    return pickCardToken({ escrowToken, escrow, policyAsset: policy?.asset ?? null })
   }
 
   /** The wallet's cards with what the Cards and Agents screens show. */
@@ -242,29 +300,35 @@ export class Noir {
 
   /**
    * Soroban fees include rent for the entries a call creates, and can be more
-   * than an account holds above its reserve (a first tap costs ~2.3 XLM on
-   * Testnet). Says so plainly instead of txInsufficientBalance.
+   * than an account holds above its reserve (a card's first payment most of
+   * all). Says so plainly instead of txInsufficientBalance. `spend` is XLM the
+   * call itself moves out of `source`.
    */
-  private async feeShortfall(source: string, feeStroops: string, payer: string): Promise<string | null> {
-    const fee = Number(feeStroops) / 1e7
+  private async feeShortfall(source: string, fee: number, payer: string, spend = 0): Promise<string | null> {
     const a = await this.account(source)
     const have = spendable(a.xlm, a.subentries, 0)
-    if (have >= fee) return null
-    return `${payer} needs about ${fee.toFixed(2)} XLM for this transaction’s network fee but has ${have.toFixed(2)} XLM above its reserve.`
+    if (have >= fee + spend) return null
+    return `${payer} needs up to ${fee.toFixed(2)} XLM for this transaction’s network fee${spend ? ` on top of the ${money(spend, 'XLM')}` : ''} but has ${have.toFixed(2)} XLM above its reserve. Stellar gives back what it doesn’t use.`
   }
 
   /** Build, simulate, sign as `kp` and wait for a contract call. */
-  async invoke(kp: Keypair, contract: keyof NoirContracts, method: string, args: xdr.ScVal[], payer = 'Your wallet'): Promise<string> {
+  async invoke(kp: Keypair, contract: keyof NoirContracts, method: string, args: xdr.ScVal[], payer = 'Your wallet', spend = 0): Promise<string> {
     const prepared = await this.prepare(kp.publicKey(), contract, method, args)
-    const lacking = await this.feeShortfall(kp.publicKey(), prepared.fee, payer)
+    const lacking = await this.feeShortfall(kp.publicKey(), Number(prepared.fee) / 1e7, payer, spend)
     if (lacking) throw new Error(lacking)
     prepared.sign(kp)
-    return this.client.submit(prepared.toXDR())
+    try {
+      return await this.client.submit(prepared.toXDR())
+    } catch (e) {
+      // Everything after submission that isn't a refusal leaves the outcome open.
+      if (/rejected by the network|failed on-chain/.test(String((e as Error)?.message))) throw e
+      throw unconfirmed(prepared.hash().toString('hex'))
+    }
   }
 
-  private op(kp: Keypair, op: NoirOperation, payer?: string) {
+  private op(kp: Keypair, op: NoirOperation, payer?: string, spend?: number) {
     const { contract, method, args } = toCall(kp.publicKey(), op)
-    return this.invoke(kp, contract, method, args, payer)
+    return this.invoke(kp, contract, method, args, payer, spend)
   }
 
   private async requireMine(deviceHash: string, wallet: string) {
@@ -281,15 +345,34 @@ export class Noir {
     if (xlm > can) throw new Error(`Not enough XLM: ${can.toFixed(2)} XLM available after the network reserve.`)
   }
 
+  /** Opens `wallet` to USDC (a trustline, 0.5 XLM of reserve) when it can't hold it yet. Null when nothing was needed. */
+  async ensureTrustline(wallet: Keypair, token: CardToken): Promise<string | null> {
+    if (token.unit !== 'USDC') return null
+    const a = await this.account(wallet.publicKey())
+    if (usdcOf(a.tokens) !== null) return null
+    const have = spendable(a.xlm, a.subentries)
+    if (have < TRUSTLINE_XLM) {
+      throw new Error(`Your wallet can’t hold USDC yet. Adding it needs ${TRUSTLINE_XLM} XLM and you have ${money(have, 'XLM', 2)} available. Nothing was moved.`)
+    }
+    return this.submitClassic(wallet, [Operation.changeTrust({ asset: assetOf('USDC') })])
+  }
+
+  addUsdc(wallet: Keypair) {
+    this.requireTestnet()
+    return this.ensureTrustline(wallet, tokenOf('USDC'))
+  }
+
   /**
    * Link a tag: device_registry.register with a fresh agent, then
    * agent_registry.register_agent with its policy. Resumes a link that
-   * stopped between the two calls.
+   * stopped between the two calls. Without choices it is a USDC card with the
+   * app's default limits.
    */
-  async link(p: { wallet: Keypair; seed: Uint8Array; deviceHash: string; maxXlm?: number; expiryDays?: number; dailyXlm?: number; retired?: number[] }) {
+  async link(p: { wallet: Keypair; seed: Uint8Array; deviceHash: string; unit?: Unit; perPayment?: number; expiryDays?: number; daily?: number; retired?: number[] }) {
     this.requireTestnet()
     const pub = p.wallet.publicKey()
-    const policy = buildPolicy(p.maxXlm ?? DEFAULT_CAP_XLM, p.expiryDays ?? 0, p.dailyXlm ?? 0)
+    const unit = p.unit ?? DEFAULT_UNIT
+    const policy = buildPolicy(p.perPayment ?? CARD_LIMITS[unit].perPayment, p.expiryDays ?? 0, p.daily ?? CARD_LIMITS[unit].daily)
     const own = await this.ownership(p.deviceHash, pub)
     if (own.status === 'other') throw new Error(`This card is already linked to another wallet (${short(own.owner)}).`)
     if (own.status === 'mine' && !own.active) throw new Error('This card was revoked. Unlink it, then link it again.')
@@ -303,123 +386,202 @@ export class Noir {
       agent = (await this.allocateAgent(p.seed, pub, p.retired)).kp.publicKey()
       await this.op(p.wallet, { kind: 'registerDevice', deviceHash: p.deviceHash, agent })
     }
-    await this.op(p.wallet, { kind: 'registerAgent', deviceHash: p.deviceHash, agent, asset: this.xlm, ...policy })
+    await this.op(p.wallet, { kind: 'registerAgent', deviceHash: p.deviceHash, agent, asset: tokenOf(unit).contract, ...policy })
     return { deviceHash: p.deviceHash, agent, alreadyLinked: false }
   }
 
-  /** Replace the policy: register_agent refuses to overwrite, so revoke first. */
-  async setPolicy(wallet: Keypair, deviceHash: string, maxXlm: number, expiryDays: number, dailyXlm = 0) {
+  /**
+   * Replace the policy: register_agent refuses to overwrite, so revoke first.
+   * The card keeps its token unless `unit` names another, which an escrow
+   * that still holds money refuses.
+   */
+  async setPolicy(wallet: Keypair, deviceHash: string, perPayment: number, expiryDays: number, daily = 0, unit?: Unit) {
     this.requireTestnet()
-    const policy = buildPolicy(maxXlm, expiryDays, dailyXlm)
+    const policy = buildPolicy(perPayment, expiryDays, daily)
     const own = await this.requireMine(deviceHash, wallet.publicKey())
-    const current = await this.policy(deviceHash)
-    const agent = current?.agent ?? own.agent
-    if (current) await this.op(wallet, { kind: 'revokeAgent', deviceHash })
-    return this.op(wallet, { kind: 'registerAgent', deviceHash, agent, asset: this.xlm, ...policy })
+    const c = await this.card(deviceHash, wallet.publicKey())
+    const token = unit ? tokenOf(unit) : c.token
+    if (token.contract !== c.token.contract && c.escrow > 0n) {
+      throw new Error(`This card holds ${c.token.label}. Withdraw its tap balance before switching it to ${token.label}. Nothing was changed.`)
+    }
+    if (c.policy) await this.op(wallet, { kind: 'revokeAgent', deviceHash })
+    try {
+      return await this.op(wallet, { kind: 'registerAgent', deviceHash, agent: c.agent || own.agent, asset: token.contract, ...policy })
+    } catch (e) {
+      if (!c.policy) throw e
+      throw new Error(`The old limits are off but the new ones weren’t saved, so the card is frozen for now. Its tap balance is safe. Set the limits again to turn it on. (${(e as Error).message})`)
+    }
   }
 
-  async fundEscrow(wallet: Keypair, deviceHash: string, xlm: number) {
+  /** The card's token, refusing when it isn't the one the user was shown. */
+  private async shownToken(deviceHash: string, shown?: string): Promise<CardToken> {
+    const token = await this.cardToken(deviceHash)
+    if (shown && shown !== token.contract) throw new Error(`This card now uses ${token.label}, not ${tokenInfo(shown).label}. Nothing was moved. Open the card again.`)
+    return token
+  }
+
+  /** Add to the tap balance, in the card's token. `shown` is the token the user agreed to. */
+  async fundEscrow(wallet: Keypair, deviceHash: string, amount: number, shown?: string) {
     this.requireTestnet()
     // An escrow for a tag this wallet doesn't own could never be withdrawn.
     await this.requireMine(deviceHash, wallet.publicKey())
-    await this.requireSpendable(wallet.publicKey(), xlm)
-    return this.op(wallet, { kind: 'fundEscrow', deviceHash, token: this.xlm, amount: toStroops(xlm) })
+    const token = await this.shownToken(deviceHash, shown)
+    if (!token.unit) throw new Error(`This card holds ${token.label}, a token Noir can’t add here.`)
+    if (token.unit === 'XLM') {
+      await this.requireSpendable(wallet.publicKey(), amount)
+    } else {
+      const have = await this.available(wallet.publicKey(), token.unit)
+      if (have === null) throw new Error('Your wallet doesn’t hold USDC yet. Add USDC to your wallet and get some, then add it to the card.')
+      if (amount > have) throw new Error(`Not enough USDC: your wallet has ${money(have, 'USDC')}.`)
+    }
+    return this.op(wallet, { kind: 'fundEscrow', deviceHash, token: token.contract, amount: toStroops(amount) }, undefined, token.unit === 'XLM' ? amount : 0)
   }
 
-  async withdrawEscrow(wallet: Keypair, deviceHash: string, xlm: number) {
+  async withdrawEscrow(wallet: Keypair, deviceHash: string, amount: number, shown?: string) {
     this.requireTestnet()
+    const token = await this.shownToken(deviceHash, shown)
     const balance = await this.client.getEscrowBalance(deviceHash)
-    if (toStroops(xlm) > balance) throw new Error(`Only ${fromStroops(balance)} XLM is in this card’s escrow.`)
-    return this.op(wallet, { kind: 'defundEscrow', deviceHash, token: this.xlm, amount: toStroops(xlm) })
+    if (toStroops(amount) > balance) throw new Error(`Only ${money(fromStroops(balance), token.label)} is in this card’s tap balance.`)
+    await this.ensureTrustline(wallet, token)
+    return this.op(wallet, { kind: 'defundEscrow', deviceHash, token: token.contract, amount: toStroops(amount) })
   }
 
-  /** Send XLM to a card's agent account (creating it on the first top-up). */
+  /** Send XLM to a card's agent account, for network fees only (creating it on the first top-up). */
   topUpAgent(wallet: Keypair, agent: string, xlm: number) {
     this.requireTestnet()
     return this.pay(wallet, agent, xlm)
   }
 
-  // ── Tap to pay (payment_escrow.authorize → claim) ─────────────────
+  // ── Tap to pay (payment_escrow.pay, or authorize → claim) ─────────
 
-  /** XLM waiting in payment_escrow for `merchant` to claim. */
-  async pendingClaims(merchant: string): Promise<number> {
+  /** Card payments waiting in payment_escrow for `merchant` to claim, one entry per token. */
+  async pendingClaims(merchant: string): Promise<{ unit: Unit; amount: number }[]> {
     this.requireTestnet()
-    return fromStroops(await this.client.getPendingBalance(merchant))
+    const all = await Promise.all(UNITS.map(async (unit) =>
+      ({ unit, amount: fromStroops(await this.client.getPendingBalance(merchant, tokenOf(unit).contract)) })))
+    return all.filter((p) => p.amount > 0)
   }
 
   /**
-   * Why a tap for `xlm` from this card's escrow would be refused, checked
-   * before anything is signed: the contract's own check_payment, the escrow
-   * balance, and the agent account that pays the network fee.
+   * The most XLM Stellar could take from the agent for a payment, from a
+   * simulation of that payment. It varies a lot (25 to 157 XLM on Testnet in
+   * one evening), so it is never a fixed number. Needs no agent account;
+   * throws when the payment itself would be refused. Without `to` it is the
+   * costliest case: a merchant nobody has paid yet.
    */
-  async tapCheck(deviceHash: string, agent: string, xlm: number): Promise<string | null> {
-    const check = await this.client.checkPayment({ deviceHash, agent, asset: this.xlm, amount: toStroops(xlm) })
+  async tapFee(deviceHash: string, agent: string, amount: number, token: CardToken, to?: TapTo): Promise<number> {
+    let { kind, address } = to ?? { kind: 'authorize' as const, address: Keypair.random().publicKey() }
+    // Without a trustline the transfer can't be simulated; the token's issuer always can receive, at about the same fee.
+    if (kind === 'pay' && token.unit === 'USDC' && usdcOf((await this.account(address)).tokens) === null) address = USDC_ISSUER
+    const { contract, method, args } = toCall(agent, this.tapOp(kind, deviceHash, address, amount, token))
+    const tx = new TransactionBuilder(new Account(agent, '0'), { fee: BASE_FEE, networkPassphrase: this.client.config.networkPassphrase })
+      .addOperation(new Contract(this.client.contracts[contract]).call(method, ...args))
+      .setTimeout(300).build()
+    const sim = await this.client.server.simulateTransaction(tx)
+    if (rpc.Api.isSimulationError(sim)) throw parseContractError(contract, method, sim.error) ?? new Error(`${contract}.${method} failed: ${sim.error}`)
+    return Number(rpc.assembleTransaction(tx, sim).build().fee) / 1e7
+  }
+
+  /**
+   * Why a tap for `amount` of `unit` from this card would be refused, checked
+   * before anything is signed: the card's token, the contract's own
+   * check_payment, the tap balance, and the agent account that pays the
+   * network fee. A new agent account is opened by Friendbot, as in the app.
+   */
+  async tapCheck(deviceHash: string, agent: string, amount: number, unit: Unit, to?: TapTo): Promise<string | null> {
+    const [token, policy] = await Promise.all([this.cardToken(deviceHash), this.policy(deviceHash)])
+    if (!policy) return 'This card is frozen or not set up, so it can’t pay. Open the card and set its limits.'
+    const wrong = wrongUnit(token, unit)
+    if (wrong) return wrong
+    const show = (units: bigint) => money(fromStroops(units), token.label)
+    const check = await this.client.checkPayment({ deviceHash, agent, asset: token.contract, amount: toStroops(amount) })
     if (!check.ok) {
       switch (check.reason) {
         case 'no_agent': return 'This card has no agent authorized to pay. Finish linking it first.'
-        case 'wrong_agent': return 'This card’s policy names a different agent.'
-        case 'wrong_asset': return 'This card’s agent may only spend another asset.'
+        case 'wrong_agent': return 'This card’s limits name a different agent.'
+        case 'wrong_asset': return `This card holds ${token.label} but its limits are set in ${tokenInfo(policy.asset).label}. Edit its limits first.`
         case 'invalid_amount': return 'Enter an amount greater than zero.'
-        case 'over_limit': {
-          const p = await this.policy(deviceHash)
-          return `Over this card’s limit of ${p ? fromStroops(p.maxAmount) : '?'} XLM per tap.`
-        }
+        case 'over_limit': return `Over this card’s limit of ${show(policy.maxAmount)} per payment.`
         case 'over_period_cap': {
-          const p = await this.policy(deviceHash)
           const left = await this.leftToday(deviceHash, agent)
-          return `Over this card’s daily limit of ${p ? fromStroops(p.periodCap) : '?'} XLM${left ? ` (${left.xlm} XLM left until ${left.resetsAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })})` : ''}.`
+          return `Over this card’s daily limit of ${show(policy.periodCap)}${left ? ` (${money(left.amount, token.label)} left until ${left.resetsAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })})` : ''}.`
         }
-        case 'expired': return 'This card’s agent policy has expired. Edit the policy to renew it.'
+        case 'expired': return 'This card’s limits have expired. Edit them to renew it.'
         case 'insufficient_escrow':
-          return `The card’s escrow only holds ${fromStroops(await this.client.getEscrowBalance(deviceHash))} XLM. Add funds to the card first.`
+          return `This card’s tap balance only holds ${show(await this.client.getEscrowBalance(deviceHash))}. Add ${token.label} to the card first.`
       }
     }
-    if (!(await this.account(agent)).exists) {
-      return `The card’s agent account isn’t open yet. Top up the agent (${AGENT_TOPUP_XLM} XLM is a good start): it pays the network fee for each tap.`
+    let fee: number
+    try {
+      fee = await this.tapFee(deviceHash, agent, amount, token, to)
+    } catch (e) {
+      if (/NotDeviceOwner/.test(String(e))) return 'The tap balance on this tag belongs to its previous owner, so it can’t be spent.'
+      throw e
     }
-    // Simulate the tap itself: its fee depends on what it writes.
-    const { contract, method, args } = toCall(agent, this.authorizeOp(deviceHash, Keypair.random().publicKey(), xlm))
-    const prepared = await this.prepare(agent, contract, method, args)
-    const lacking = await this.feeShortfall(agent, prepared.fee, 'The card’s agent')
-    return lacking && `${lacking} Top up the agent.`
+    if (!(await this.account(agent)).exists && !(await fetch(FRIENDBOT + agent).then((r) => r.ok, () => false))) {
+      return `The card’s agent needs up to ${fee.toFixed(2)} XLM for network fees and its account isn’t open yet. Add XLM for fees on its agent page. The tap balance wasn’t touched.`
+    }
+    const lacking = await this.feeShortfall(agent, fee, 'The card’s agent')
+    return lacking && `${lacking} Add XLM for fees on its agent page. The tap balance wasn’t touched.`
   }
 
-  private authorizeOp(deviceHash: string, merchant: string, xlm: number): NoirOperation {
-    return { kind: 'authorize', deviceHash, merchant, asset: this.xlm, amount: toStroops(xlm), nonce: BigInt(Date.now()) }
+  /** The nonce only has to increase per (card, agent); milliseconds since epoch do. */
+  private tapOp(kind: 'authorize' | 'pay', deviceHash: string, to: string, amount: number, token: CardToken): NoirOperation {
+    const p = { deviceHash, asset: token.contract, amount: toStroops(amount), nonce: BigInt(Date.now()) }
+    return kind === 'pay' ? { kind, recipient: to, ...p } : { kind, merchant: to, ...p }
   }
 
   /**
-   * The tap itself: the card's agent signs payment_escrow.authorize, moving
-   * `xlm` from the card's escrow to a pending payment for `merchant`, within
-   * the policy agent_registry enforces. The nonce only has to increase per
-   * (card, agent); milliseconds since epoch do.
+   * Pay a merchant by card: the card's agent signs payment_escrow.authorize,
+   * moving `amount` from the card's tap balance to a pending payment for
+   * `merchant`, within the policy agent_registry enforces.
    */
-  async authorize(agentKp: Keypair, deviceHash: string, merchant: string, xlm: number): Promise<string> {
+  async authorize(agentKp: Keypair, deviceHash: string, merchant: string, amount: number, unit: Unit): Promise<string> {
     this.requireTestnet()
     if (!isAddress(merchant)) throw new Error('That is not a Stellar address (G…).')
-    const refused = await this.tapCheck(deviceHash, agentKp.publicKey(), xlm)
+    const refused = await this.tapCheck(deviceHash, agentKp.publicKey(), amount, unit, { kind: 'authorize', address: merchant })
     if (refused) throw new Error(refused)
-    return this.op(agentKp, this.authorizeOp(deviceHash, merchant, xlm), 'The card’s agent')
-  }
-
-  /** The merchant collects every pending XLM payment into its wallet. */
-  async claim(merchant: Keypair): Promise<{ hash: string; xlm: number }> {
-    this.requireTestnet()
-    const xlm = await this.pendingClaims(merchant.publicKey())
-    if (xlm <= 0) throw new Error('Nothing is waiting to be claimed.')
-    return { hash: await this.op(merchant, { kind: 'claim', token: this.xlm }), xlm }
+    return this.op(agentKp, this.tapOp('authorize', deviceHash, merchant, amount, tokenOf(unit)), 'The card’s agent')
   }
 
   /**
-   * Charge one of this wallet's own cards, the Noir app's POS "Receive":
-   * authorize from its escrow to this wallet, then claim, so the XLM lands.
+   * The merchant collects every pending payment in one token. The contract
+   * pays at most 25 per call, so this repeats until none are left.
    */
-  async charge(wallet: Keypair, agentKp: Keypair, deviceHash: string, xlm: number) {
+  async claim(merchant: Keypair, unit: Unit): Promise<{ hash: string; amount: number; unit: Unit; left: number }> {
+    this.requireTestnet()
+    const token = tokenOf(unit)
+    const pub = merchant.publicKey()
+    const before = await this.client.getPendingBalance(pub, token.contract)
+    if (before <= 0n) throw new Error(`No ${unit} is waiting to be claimed.`)
+    await this.ensureTrustline(merchant, token)
+    let hash = ''
+    let left = before
+    for (let i = 0; i < 20 && left > 0n; i++) {
+      try {
+        hash = await this.op(merchant, { kind: 'claim', token: token.contract })
+        left = await this.client.getPendingBalance(pub, token.contract)
+      } catch (e) {
+        // Earlier rounds already paid out; the rest stays claimable.
+        if (!hash) throw e
+        break
+      }
+    }
+    return { hash, amount: fromStroops(before > left ? before - left : 0n), unit, left: fromStroops(left) }
+  }
+
+  /**
+   * Charge one of this wallet's own cards, the Noir app's POS "Receive": the
+   * agent signs payment_escrow.pay, so the money lands here in one transaction.
+   */
+  async charge(wallet: Keypair, agentKp: Keypair, deviceHash: string, amount: number, unit: Unit): Promise<string> {
+    this.requireTestnet()
     const own = await this.requireMine(deviceHash, wallet.publicKey())
     if (!own.active) throw new Error('This card was revoked and can’t pay.')
-    const authorizeHash = await this.authorize(agentKp, deviceHash, wallet.publicKey(), xlm)
-    const { hash: claimHash } = await this.claim(wallet)
-    return { authorizeHash, claimHash }
+    const refused = await this.tapCheck(deviceHash, agentKp.publicKey(), amount, unit, { kind: 'pay', address: wallet.publicKey() })
+    if (refused) throw new Error(refused)
+    await this.ensureTrustline(wallet, tokenOf(unit))
+    return this.op(agentKp, this.tapOp('pay', deviceHash, wallet.publicKey(), amount, tokenOf(unit)), 'The card’s agent')
   }
 
   /**
@@ -435,34 +597,54 @@ export class Noir {
   }
 
   /**
-   * Unlink without stranding funds. Order matters: revoke_agent (sweep refuses
-   * while an agent is live) → sweep_on_revoke (escrow back to the owner) →
-   * device revoke (after which the owner can't be resolved). Then the agent
-   * account's own XLM above its reserve goes back too. Every step is decided
-   * by a read, so a retry after a failure picks up where it stopped.
+   * Unlink without stranding funds. Order matters: make sure the wallet can
+   * receive the card's token → revoke_agent (sweep refuses while an agent is
+   * live) → sweep_on_revoke in the escrow's own token → the agent account's
+   * XLM above its reserve → device revoke, last, because the device record is
+   * what a retry finds the agent by. Every step is decided by a read, so a
+   * retry after a failure picks up where it stopped.
    */
   async unlink(wallet: Keypair, deviceHash: string, agentKp: Keypair | null) {
     this.requireTestnet()
     const pub = wallet.publicKey()
-    const [own, policy, escrow] = await Promise.all([this.ownership(deviceHash, pub), this.policy(deviceHash), this.client.getEscrowBalance(deviceHash)])
+    const [own, policy, held, escrowToken] = await Promise.all([
+      this.ownership(deviceHash, pub), this.policy(deviceHash), this.client.getEscrowBalance(deviceHash), this.client.getEscrowToken(deviceHash),
+    ])
     if (own.status === 'other') throw new Error('This card is linked to another wallet.')
-    if (policy) await this.op(wallet, { kind: 'revokeAgent', deviceHash })
-    if (escrow > 0n) {
-      if (own.status !== 'mine') throw new Error('Escrow remains but the card is no longer registered.')
-      await this.op(wallet, { kind: 'sweepOnRevoke', deviceHash, token: this.xlm, agent: policy?.agent ?? own.agent })
-    }
-    if (own.status === 'mine') await this.op(wallet, { kind: 'revokeDevice', deviceHash })
+    // A previous owner's balance is theirs alone to take out; it doesn't block this unlink.
+    const mine = held > 0n && (await this.escrowOwner(deviceHash)) === pub
+    if (held > 0n && !mine && own.status !== 'mine') throw new Error('This card isn’t linked to your wallet, and its tap balance belongs to another one.')
+    if (mine && !escrowToken) throw new Error('Couldn’t tell which token this card holds, so nothing was changed. Try again.')
+    const token = tokenInfo(escrowToken ?? tokenOf(DEFAULT_UNIT).contract)
+    if (mine) await this.ensureTrustline(wallet, token)
 
-    let agentSwept = 0
-    if (agentKp) {
-      const a = await this.account(agentKp.publicKey())
-      const amount = Math.floor(spendable(a.xlm, a.subentries, 0.01) * 1e7) / 1e7
-      if (a.exists && amount > 0) {
-        await this.pay(agentKp, pub, amount)
-        agentSwept = amount
+    const step = async <T>(doing: string, fn: () => Promise<T>): Promise<T> => {
+      try { return await fn() } catch (e) {
+        throw new Error(`Unlinking stopped while ${doing}. Nothing is lost: unlink again to finish. (${(e as Error).message})`)
       }
     }
-    return { escrowReturned: fromStroops(escrow), agentSwept }
+    if (policy) await step('turning the card off', () => this.op(wallet, { kind: 'revokeAgent', deviceHash }))
+    let escrowReturned = 0
+    if (mine) {
+      await step(`returning its ${token.label}`, async () => {
+        // Read again: a tap may have been paid before the agent was revoked.
+        const balance = await this.client.getEscrowBalance(deviceHash)
+        if (balance > 0n) await this.op(wallet, { kind: 'sweepOnRevoke', deviceHash, token: token.contract })
+        escrowReturned = fromStroops(balance)
+      })
+    }
+    let agentSwept = 0
+    if (agentKp) {
+      await step('returning the agent’s XLM', async () => {
+        const a = await this.account(agentKp.publicKey())
+        const amount = Math.floor(spendable(a.xlm, a.subentries, 0.01) * 1e7) / 1e7
+        if (!a.exists || amount <= 0) return
+        await this.pay(agentKp, pub, amount)
+        agentSwept = amount
+      })
+    }
+    if (own.status === 'mine') await step('removing the card from the registry', () => this.op(wallet, { kind: 'revokeDevice', deviceHash }))
+    return { escrowReturned, token: token.label, agentSwept }
   }
 
   /** Payment, or createAccount when the destination isn't on the network yet. */
@@ -475,29 +657,37 @@ export class Noir {
     if (!dest.exists && xlm < MIN_CREATE_XLM) {
       throw new Error(`That account isn’t on the network yet. Send at least ${MIN_CREATE_XLM} XLM to open it.`)
     }
+    return this.submitClassic(from, [dest.exists
+      ? Operation.payment({ destination, asset: Asset.native(), amount: toAmount(xlm) })
+      : Operation.createAccount({ destination, startingBalance: toAmount(xlm) })], memo)
+  }
+
+  private async submitClassic(from: Keypair, ops: xdr.Operation[], memo?: string): Promise<string> {
     const source = await this.horizon.loadAccount(from.publicKey())
-    const builder = new TransactionBuilder(source, { fee: String(await this.horizon.fetchBaseFee()), networkPassphrase: this.passphrase })
-      .addOperation(dest.exists
-        ? Operation.payment({ destination, asset: Asset.native(), amount: toAmount(xlm) })
-        : Operation.createAccount({ destination, startingBalance: toAmount(xlm) }))
-      .setTimeout(180)
+    const builder = new TransactionBuilder(source, { fee: String(await this.horizon.fetchBaseFee()), networkPassphrase: this.passphrase }).setTimeout(180)
+    for (const op of ops) builder.addOperation(op)
     if (memo) builder.addMemo(Memo.text(memo))
     const tx = builder.build()
     tx.sign(from)
     try {
       return (await this.horizon.submitTransaction(tx)).hash
     } catch (e) {
-      const codes = (e as { response?: { data?: { extras?: { result_codes?: { transaction?: string; operations?: string[] } } } } })
-        ?.response?.data?.extras?.result_codes
-      if (codes) throw new Error(`The network refused the payment (${[codes.transaction, ...(codes.operations ?? [])].filter(Boolean).join(', ')}).`)
-      throw e
+      const res = (e as { response?: { status?: number; data?: { extras?: { result_codes?: { transaction?: string; operations?: string[] } } } } })?.response
+      const codes = res?.data?.extras?.result_codes
+      if (codes) throw new Error(`The network refused the transaction (${[codes.transaction, ...(codes.operations ?? [])].filter(Boolean).join(', ')}).`)
+      if (res?.status && res.status < 500) throw e
+      throw unconfirmed(tx.hash().toString('hex'))
     }
   }
 }
 
 // ── Payment requests (frontend/src/lib/paymentQr.ts) ────────────────
 
-export interface PaymentRequest { destination: string; amount?: string; memo?: string }
+export interface PaymentRequest {
+  destination: string; amount?: string; memo?: string
+  /** Set when the link asks for Testnet USDC; without it the amount is XLM. */
+  unit?: 'USDC'
+}
 
 const SEP7 = 'web+stellar:pay?'
 
@@ -517,9 +707,10 @@ export function parsePaymentRequest(raw: string): PaymentRequest | null {
     try { q = new URLSearchParams(text.slice(SEP7.length)) } catch { return null }
     const destination = q.get('destination')?.trim() ?? ''
     if (!isAddress(destination)) return null
-    const asset = q.get('asset_code')
-    if (asset && asset.toUpperCase() !== 'XLM') return null
-    const out: PaymentRequest = { destination }
+    const asset = q.get('asset_code')?.toUpperCase()
+    const usdc = asset === 'USDC' && q.get('asset_issuer') === USDC_ISSUER
+    if (asset && asset !== 'XLM' && !usdc) return null
+    const out: PaymentRequest = usdc ? { destination, unit: 'USDC' } : { destination }
     const amount = q.get('amount')
     if (amount && /^\d+(\.\d{1,7})?$/.test(amount) && Number(amount) > 0) out.amount = amount
     const memo = q.get('memo')
@@ -600,7 +791,7 @@ export function toActivity(op: HorizonOp, me: string): ActivityItem {
       }
     }
     default:
-      return { ...base, direction: 'self', title: op.type.replace(/_/g, ' '), amount: op.amount ? Number(op.amount) : null, asset: 'XLM', counterparty: null }
+      return { ...base, direction: 'self', title: op.type.replace(/_/g, ' '), amount: op.amount ? Number(op.amount) : null, asset: asset(op.asset_type, op.asset_code), counterparty: null }
   }
 }
 

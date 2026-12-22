@@ -1,6 +1,12 @@
 #![no_std]
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, contracterror, panic_with_error, symbol_short, vec, Address, BytesN, Env, IntoVal};
 
+/// TTL policy (in ledgers, ~5 s each): the instance and every policy this
+/// contract writes are bumped to ~30 days whenever they drop below ~29 days.
+const DAY_IN_LEDGERS: u32 = 17_280;
+const BUMP_TO: u32 = 30 * DAY_IN_LEDGERS;
+const BUMP_THRESHOLD: u32 = BUMP_TO - DAY_IN_LEDGERS;
+
 #[contracttype]
 pub enum DataKey {
     Admin,
@@ -75,12 +81,13 @@ pub struct AgentRevEvent {
 impl AgentRegistry {
     pub fn initialize(env: Env, admin: Address, device_registry_id: Address) {
         admin.require_auth();
-        let storage = env.storage().persistent();
+        let storage = env.storage().instance();
         if storage.has(&DataKey::Admin) {
             panic_with_error!(&env, Error::AlreadyInitialized);
         }
         storage.set(&DataKey::Admin, &admin);
         storage.set(&DataKey::DeviceRegistry, &device_registry_id);
+        Self::bump_instance(&env);
     }
 
     /// Authorize `agent` for `device_hash` under a constrained policy.
@@ -139,6 +146,8 @@ impl AgentRegistry {
             period_cap,
         };
         env.storage().persistent().set(&map_key, &policy);
+        env.storage().persistent().extend_ttl(&map_key, BUMP_THRESHOLD, BUMP_TO);
+        Self::bump_instance(&env);
 
         AgentRegEvent { device_hash, agent }.publish(&env);
     }
@@ -160,6 +169,7 @@ impl AgentRegistry {
         env.storage()
             .persistent()
             .remove(&DataKey::AgentMap(device_hash.clone()));
+        Self::bump_instance(&env);
 
         AgentRevEvent { device_hash }.publish(&env);
     }
@@ -197,9 +207,15 @@ impl AgentRegistry {
         asset: Address,
         amount: i128,
     ) -> bool {
-        env.storage()
-            .persistent()
-            .get::<_, AgentPolicy>(&DataKey::AgentMap(device_hash))
+        let key = DataKey::AgentMap(device_hash);
+        let policy = env.storage().persistent().get::<_, AgentPolicy>(&key);
+        if policy.is_some() {
+            // Every card payment passes through here, so a card in use keeps
+            // its policy (and this contract) from expiring.
+            env.storage().persistent().extend_ttl(&key, BUMP_THRESHOLD, BUMP_TO);
+            Self::bump_instance(&env);
+        }
+        policy
             .map(|p| {
                 p.agent == agent
                     && p.asset == asset
@@ -214,7 +230,7 @@ impl AgentRegistry {
     fn device_owner(env: &Env, device_hash: &BytesN<32>) -> Option<Address> {
         let registry: Address = env
             .storage()
-            .persistent()
+            .instance()
             .get(&DataKey::DeviceRegistry)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotOwner));
         match env.try_invoke_contract::<Address, soroban_sdk::Error>(
@@ -225,6 +241,10 @@ impl AgentRegistry {
             Ok(Ok(owner)) => Some(owner),
             _ => None,
         }
+    }
+
+    fn bump_instance(env: &Env) {
+        env.storage().instance().extend_ttl(BUMP_THRESHOLD, BUMP_TO);
     }
 
     fn is_expired(env: &Env, policy: &AgentPolicy) -> bool {

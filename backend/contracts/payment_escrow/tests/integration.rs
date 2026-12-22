@@ -1,10 +1,11 @@
 #[cfg(test)]
 mod tests {
     use payment_escrow::{
-        agent_registry, device_registry, PaymentEscrow, PaymentEscrowClient,
+        agent_registry, device_registry, ClaimEvent, DefundEvent, FundEvent, PaymentEscrow,
+        PaymentEscrowClient, SweepEvent, MAX_CLAIM_BATCH,
     };
-    use soroban_sdk::testutils::Ledger as _;
-    use soroban_sdk::{token, Address, BytesN, Env};
+    use soroban_sdk::testutils::{Events as _, Ledger as _, MockAuth, MockAuthInvoke};
+    use soroban_sdk::{token, Address, BytesN, Env, Event as _, IntoVal};
 
     fn random_address(env: &Env) -> Address {
         <Address as soroban_sdk::testutils::Address>::generate(env)
@@ -126,7 +127,7 @@ mod tests {
             .authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &200, &1);
 
         assert_eq!(f.escrow.balance_of(&f.device_hash), 300);
-        assert_eq!(f.escrow.pending_balance(&merchant), 200);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 200);
     }
 
     #[test]
@@ -144,7 +145,7 @@ mod tests {
 
         f.escrow.claim(&f.token_id, &merchant);
         assert_eq!(f.sac.balance(&merchant), 350);
-        assert_eq!(f.escrow.pending_balance(&merchant), 0);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 0);
     }
 
     #[test]
@@ -300,7 +301,7 @@ mod tests {
         // Owner revokes the agent, then sweeps the escrow back to themselves.
         agent_registry::Client::new(&env, &f.agent_registry_id)
             .revoke_agent(&f.wallet, &f.device_hash);
-        let swept = f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash, &f.agent);
+        let swept = f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash);
 
         assert_eq!(swept, 700);
         assert_eq!(f.escrow.balance_of(&f.device_hash), 0);
@@ -316,7 +317,7 @@ mod tests {
 
         f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &700);
         // Agent is still authorized -> sweep must be refused (AgentStillActive).
-        f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash, &f.agent);
+        f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash);
     }
 
     #[test]
@@ -327,7 +328,7 @@ mod tests {
 
         agent_registry::Client::new(&env, &f.agent_registry_id)
             .revoke_agent(&f.wallet, &f.device_hash);
-        let swept = f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash, &f.agent);
+        let swept = f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash);
         assert_eq!(swept, 0);
     }
 
@@ -368,7 +369,7 @@ mod tests {
         let (junk, _) = create_token(&env, &f.wallet);
         agent_registry::Client::new(&env, &f.agent_registry_id)
             .revoke_agent(&f.wallet, &f.device_hash);
-        f.escrow.sweep_on_revoke(&junk, &f.device_hash, &f.agent);
+        f.escrow.sweep_on_revoke(&junk, &f.device_hash);
     }
 
     /// Topping up a funded escrow with a different token is refused.
@@ -509,7 +510,7 @@ mod tests {
         // Well past the default temporary-entry TTL, inside the persistent one.
         let seq = env.ledger().sequence();
         env.ledger().set_sequence_number(seq + 1_000);
-        assert_eq!(f.escrow.pending_balance(&merchant), 200);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 200);
         f.escrow.claim(&f.token_id, &merchant);
         assert_eq!(f.sac.balance(&merchant), 200);
     }
@@ -565,7 +566,7 @@ mod tests {
         env.ledger().set_timestamp(1_000 + 86_400);
         assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 100);
         f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &100, &4);
-        assert_eq!(f.escrow.pending_balance(&merchant), 200);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 200);
     }
 
     /// period_cap = 0 keeps the old behaviour: only the per-payment cap applies.
@@ -609,7 +610,7 @@ mod tests {
         assert_eq!(tok.balance(&shop), 300);
         assert_eq!(f.escrow.balance_of(&f.device_hash), 500);
         // Nothing is left pending: the recipient has no claim step.
-        assert_eq!(f.escrow.pending_balance(&shop), 0);
+        assert_eq!(f.escrow.pending_balance(&shop, &f.token_id), 0);
         assert!(f.escrow.try_claim(&f.token_id, &shop).is_err());
     }
 
@@ -678,5 +679,290 @@ mod tests {
         env.set_auths(&[]);
         assert!(f.escrow.try_pay(&f.agent, &f.device_hash, &random_address(&env), &f.token_id, &5, &1).is_err());
         assert_eq!(f.escrow.balance_of(&f.device_hash), 50);
+    }
+
+    // ── F1: leftover escrow after a device revoke ────────────────────
+
+    /// Owner revokes the device (not via unlink) with money still in escrow,
+    /// then an attacker re-registers the public hash. The attacker cannot
+    /// withdraw, top up, or spend it; the original owner still gets it back.
+    #[test]
+    fn test_reregistered_hash_cannot_take_leftover_escrow() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 1000, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &700);
+        let devices = device_registry::Client::new(&env, &f.device_registry_id);
+        devices.revoke(&f.wallet, &f.device_hash);
+
+        let attacker = random_address(&env);
+        let attacker_agent = random_address(&env);
+        devices.register(&attacker, &f.device_hash, &attacker_agent);
+        agent_registry::Client::new(&env, &f.agent_registry_id).register_agent(
+            &attacker, &f.device_hash, &attacker_agent, &0, &f.token_id, &0, &0, &0,
+        );
+
+        // Defund only ever needs (and pays) the recorded escrow owner.
+        env.mock_auths(&[MockAuth {
+            address: &attacker,
+            invoke: &MockAuthInvoke {
+                contract: &f.escrow.address,
+                fn_name: "defund_escrow",
+                args: (&f.token_id, &f.device_hash, 700i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(f.escrow.try_defund_escrow(&f.token_id, &f.device_hash, &700).is_err());
+        env.mock_all_auths();
+
+        // The attacker's own agent cannot spend it (NotDeviceOwner).
+        let r = f.escrow.try_pay(&attacker_agent, &f.device_hash, &attacker, &f.token_id, &700, &1);
+        assert_eq!(r.err().unwrap().unwrap(), payment_escrow::Error::NotDeviceOwner.into());
+        // Nor top it up to muddle ownership.
+        f.sac.mint(&attacker, &10);
+        assert!(f.escrow.try_fund_escrow(&f.token_id, &attacker, &f.device_hash, &10).is_err());
+        assert_eq!(f.escrow.escrow_owner(&f.device_hash), Some(f.wallet.clone()));
+
+        // The original owner recovers everything; the attacker's live policy
+        // does not block their sweep.
+        let before = f.sac.balance(&f.wallet);
+        assert_eq!(f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash), 700);
+        assert_eq!(env.auths()[0].0, f.wallet);
+        assert_eq!(f.sac.balance(&f.wallet), before + 700);
+        assert_eq!(f.sac.balance(&attacker), 10);
+
+        // Once empty, the new owner can fund and becomes the escrow owner.
+        f.escrow.fund_escrow(&f.token_id, &attacker, &f.device_hash, &10);
+        assert_eq!(f.escrow.escrow_owner(&f.device_hash), Some(attacker.clone()));
+    }
+
+    /// Partial withdrawal by the original owner after the hash changed hands.
+    #[test]
+    fn test_original_owner_can_defund_after_reregistration() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 1000, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &500);
+        let devices = device_registry::Client::new(&env, &f.device_registry_id);
+        devices.revoke(&f.wallet, &f.device_hash);
+        let attacker = random_address(&env);
+        devices.register(&attacker, &f.device_hash, &attacker);
+
+        let before = f.sac.balance(&f.wallet);
+        f.escrow.defund_escrow(&f.token_id, &f.device_hash, &200);
+        assert_eq!(env.auths()[0].0, f.wallet);
+        assert_eq!(f.sac.balance(&f.wallet), before + 200);
+        assert_eq!(f.sac.balance(&attacker), 0);
+        assert_eq!(f.escrow.balance_of(&f.device_hash), 300);
+    }
+
+    /// A third party may fund someone else's card: the escrow owner is the
+    /// device owner, not the funder.
+    #[test]
+    fn test_escrow_owner_is_the_device_owner_not_the_funder() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 1000, 0);
+        let friend = random_address(&env);
+        f.sac.mint(&friend, &100);
+        f.escrow.fund_escrow(&f.token_id, &friend, &f.device_hash, &100);
+        assert_eq!(f.escrow.escrow_owner(&f.device_hash), Some(f.wallet.clone()));
+        let before = f.sac.balance(&f.wallet);
+        f.escrow.defund_escrow(&f.token_id, &f.device_hash, &100);
+        assert_eq!(f.sac.balance(&f.wallet), before + 100);
+    }
+
+    // ── F2/F3: bounded, per-token claim ──────────────────────────────
+
+    #[test]
+    fn test_claim_pays_in_bounded_batches() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 0, 0);
+        let merchant = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &1_000);
+        let n = MAX_CLAIM_BATCH * 2 + 10;
+        for i in 1..=n {
+            f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &2, &(i as u64));
+        }
+        assert_eq!(f.escrow.pending_count(&merchant, &f.token_id), n);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 2 * n as i128);
+
+        f.escrow.claim(&f.token_id, &merchant);
+        assert_eq!(f.sac.balance(&merchant), 2 * MAX_CLAIM_BATCH as i128);
+        assert_eq!(f.escrow.pending_count(&merchant, &f.token_id), n - MAX_CLAIM_BATCH);
+        f.escrow.claim(&f.token_id, &merchant);
+        f.escrow.claim(&f.token_id, &merchant);
+        assert_eq!(f.sac.balance(&merchant), 2 * n as i128);
+        assert_eq!(f.escrow.pending_count(&merchant, &f.token_id), 0);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 0);
+        assert!(f.escrow.try_claim(&f.token_id, &merchant).is_err());
+
+        // The queue restarts cleanly after draining.
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &5, &(n as u64 + 1));
+        assert_eq!(f.escrow.pending_count(&merchant, &f.token_id), 1);
+        f.escrow.claim(&f.token_id, &merchant);
+        assert_eq!(f.sac.balance(&merchant), 2 * n as i128 + 5);
+    }
+
+    /// Many unclaimed payments in another token (e.g. one the merchant can't
+    /// receive) never hold up a claim in this token, and pending_balance only
+    /// counts the token asked for.
+    #[test]
+    fn test_other_token_payments_do_not_block_claim() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 0, 0);
+        let merchant = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &1_000);
+
+        // Second card on the same contracts, held in another token.
+        let (other, other_sac) = create_token(&env, &f.wallet);
+        let device2 = random_bytes_32(&env);
+        let agent2 = random_address(&env);
+        device_registry::Client::new(&env, &f.device_registry_id).register(&f.wallet, &device2, &agent2);
+        agent_registry::Client::new(&env, &f.agent_registry_id)
+            .register_agent(&f.wallet, &device2, &agent2, &0, &other, &0, &0, &0);
+        other_sac.mint(&f.wallet, &1_000);
+        f.escrow.fund_escrow(&other, &f.wallet, &device2, &1_000);
+
+        for i in 1..=(MAX_CLAIM_BATCH as u64 + 5) {
+            f.escrow.authorize(&agent2, &device2, &merchant, &other, &1, &i);
+        }
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &7, &1);
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &8, &2);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 15);
+        assert_eq!(f.escrow.pending_balance(&merchant, &other), MAX_CLAIM_BATCH as i128 + 5);
+
+        f.escrow.claim(&f.token_id, &merchant);
+        assert_eq!(f.sac.balance(&merchant), 15);
+        assert_eq!(f.escrow.pending_balance(&merchant, &f.token_id), 0);
+        // The other token's queue is untouched.
+        assert_eq!(f.escrow.pending_count(&merchant, &other), MAX_CLAIM_BATCH + 5);
+        assert_eq!(other_sac.balance(&merchant), 0);
+    }
+
+    // ── F5: nonce bound ──────────────────────────────────────────────
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #14)")]
+    fn test_max_u64_nonce_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 0, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &100);
+        f.escrow.pay(&f.agent, &f.device_hash, &random_address(&env), &f.token_id, &1, &u64::MAX);
+    }
+
+    /// Millisecond-timestamp nonces (the SDK/app default) work; one more than
+    /// a day ahead of the ledger clock does not.
+    #[test]
+    fn test_ms_timestamp_nonces_accepted_within_a_day() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_766_000_000);
+        let f = setup(&env, 0, 0);
+        let shop = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &100);
+        // Phone clock a few seconds ahead of the ledger.
+        f.escrow.pay(&f.agent, &f.device_hash, &shop, &f.token_id, &1, &1_766_000_004_321);
+        let limit = 1_766_000_000_000u64 + 86_400_000;
+        assert!(f.escrow.try_pay(&f.agent, &f.device_hash, &shop, &f.token_id, &1, &(limit + 1)).is_err());
+        f.escrow.pay(&f.agent, &f.device_hash, &shop, &f.token_id, &1, &limit);
+    }
+
+    // ── F6: sweep checks the device's policy, not a caller-named agent ──
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #7)")]
+    fn test_sweep_refused_while_owner_policy_live() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 1000, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &700);
+        // Revoking the device alone leaves the owner's policy live.
+        device_registry::Client::new(&env, &f.device_registry_id).revoke(&f.wallet, &f.device_hash);
+        f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash);
+    }
+
+    #[test]
+    fn test_sweep_allowed_once_policy_expired() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+        let f = setup(&env, 1000, 2_000);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &700);
+        env.ledger().set_timestamp(2_001);
+        assert_eq!(f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash), 700);
+    }
+
+    // ── F7: period_remaining never goes negative ─────────────────────
+
+    #[test]
+    fn test_period_remaining_clamped_after_cap_lowered() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup_with_period(&env, 0, 0, 86_400, 500);
+        let shop = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &1_000);
+        f.escrow.pay(&f.agent, &f.device_hash, &shop, &f.token_id, &400, &1);
+        let reg = agent_registry::Client::new(&env, &f.agent_registry_id);
+        reg.revoke_agent(&f.wallet, &f.device_hash);
+        reg.register_agent(&f.wallet, &f.device_hash, &f.agent, &0, &f.token_id, &0, &86_400, &100);
+        assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 0);
+        assert!(f.escrow.try_pay(&f.agent, &f.device_hash, &shop, &f.token_id, &1, &2).is_err());
+    }
+
+    // ── F8: events carry the token (and the payee on withdrawals) ────
+
+    #[test]
+    fn test_escrow_events_carry_token_and_owner() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 1000, 0);
+        let merchant = random_address(&env);
+        let last = |env: &Env| {
+            env.events().all().filter_by_contract(&f.escrow.address).events().last().cloned().unwrap()
+        };
+
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &500);
+        assert_eq!(
+            last(&env),
+            FundEvent { device_hash: f.device_hash.clone(), token: f.token_id.clone(), amount: 500 }
+                .to_xdr(&env, &f.escrow.address)
+        );
+
+        f.escrow.authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &100, &1);
+        f.escrow.claim(&f.token_id, &merchant);
+        assert_eq!(
+            last(&env),
+            ClaimEvent { merchant: merchant.clone(), token: f.token_id.clone(), total: 100 }
+                .to_xdr(&env, &f.escrow.address)
+        );
+
+        f.escrow.defund_escrow(&f.token_id, &f.device_hash, &50);
+        assert_eq!(
+            last(&env),
+            DefundEvent {
+                device_hash: f.device_hash.clone(),
+                token: f.token_id.clone(),
+                owner: f.wallet.clone(),
+                amount: 50,
+            }
+            .to_xdr(&env, &f.escrow.address)
+        );
+
+        agent_registry::Client::new(&env, &f.agent_registry_id).revoke_agent(&f.wallet, &f.device_hash);
+        f.escrow.sweep_on_revoke(&f.token_id, &f.device_hash);
+        assert_eq!(
+            last(&env),
+            SweepEvent {
+                device_hash: f.device_hash.clone(),
+                token: f.token_id.clone(),
+                owner: f.wallet.clone(),
+                balance: 350,
+            }
+            .to_xdr(&env, &f.escrow.address)
+        );
     }
 }

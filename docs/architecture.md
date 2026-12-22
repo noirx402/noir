@@ -168,7 +168,7 @@ A payment is accepted only when all of the following hold:
 | NFC tag | Untrusted. Clonable by design, so it holds no secret. A cloned UID is useless without a funded escrow and an in-policy agent, and the owner can revoke. |
 | Agent key | Semi-trusted, constrained. It can spend only the approved asset, up to the cap, before expiry, and only from that device's escrow. |
 | Owner wallet | Fully trusted. Sole authority for register, policy, funding, defund, and revocation. |
-| Contracts | Trusted after review. Validated by 45 automated tests covering the positive and negative paths; unaudited by a third party (out of sprint scope). |
+| Contracts | Trusted after review. Validated by 77 automated contract tests covering the positive and negative paths, plus the live security matrix; see [threat-model.md](threat-model.md); unaudited by a third party (out of sprint scope). |
 
 ---
 

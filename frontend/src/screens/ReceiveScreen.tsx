@@ -21,7 +21,7 @@ import { AmountEntry } from '@/components/flow/AmountEntry'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { keypadValueToNumber } from '@/lib/keypadInput'
 import { openReceipt } from '@/lib/receipt'
-import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, payFromLinkedCard, toStroops, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
+import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, payFromLinkedCard, requestAsset, toStroops, walletAccepts, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
 import { exactAmount, shortAddr, groupAddress } from '@/screens/SendScreen'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { ScreenHeader } from '@/components/ScreenHeader'
@@ -50,6 +50,9 @@ export function ReceiveScreen() {
   const [notLinked, setNotLinked] = useState(false)
   /** What the card is charged in. Picked before the tap; a card that pays in the other token is refused. */
   const [unit, setUnit] = useState<ChargeUnit>('USDC')
+  // The QR asks for one token: USDC when this wallet can hold it.
+  const [qrUnit, setQrUnit] = useState<ChargeUnit>(() => (walletAccepts('USDC', balance.tokens) ? 'USDC' : 'XLM'))
+  const qrReady = walletAccepts(qrUnit, balance.tokens)
   // Set when the card is short of money or fee XLM: offers the screen that fixes it.
   const [cardFix, setCardFix] = useState<{ id: string; mode: CardFix } | null>(null)
   const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'info'; title: string; message?: string }>({
@@ -71,7 +74,7 @@ export function ReceiveScreen() {
 
   const shareAddress = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-    await Share.share({ message: `Send ${token?.code ?? 'XLM'} to me on Noir: ${address}` })
+    await Share.share({ message: token ? `Send ${token.code} to me on Noir: ${address}` : `My Stellar address: ${address}` })
   }
 
   const handleNfcReceive = useCallback(async () => {
@@ -205,15 +208,16 @@ export function ReceiveScreen() {
           <ScrollView contentContainerStyle={styles.addressArea}>
             <PaymentRequestQr
               address={address}
-              amountXlm={amountUnits}
+              amount={amountUnits}
+              asset={requestAsset(qrUnit)}
               onPaid={(p) => {
                 if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
                 setShowQr(false)
                 setAmount('')
                 openReceipt(router, {
                   title: 'QR payment received',
-                  amountCents: p.amountXlm * 100,
-                  assetCode: 'XLM',
+                  amountCents: p.amount * 100,
+                  assetCode: qrUnit,
                   direction: 'in',
                   status: 'confirmed',
                   createdAt: new Date().toISOString(),
@@ -229,15 +233,19 @@ export function ReceiveScreen() {
         ) : (
           <>
             <Text style={styles.nfcPrompt}>Enter the amount, then show the QR. The payer scans it with Noir or any Stellar wallet.</Text>
+            <Segmented value={qrUnit} onChange={setQrUnit} options={CHARGE_UNITS} style={styles.unit} />
             <AmountEntry
               value={amount}
               onChangeValue={setAmount}
+              assetCode={qrUnit}
+              error={qrReady ? null : `Add ${qrUnit} to your wallet first, so it can receive it.`}
               caption="Request a set amount"
               quickAmounts={[5, 10, 25, 50]}
               ctaLabel="Show QR"
               onSubmit={() => setShowQr(true)}
-              ctaDisabled={amountUnits <= 0}
+              ctaDisabled={amountUnits <= 0 || !qrReady}
             />
+            {qrReady ? null : <TextAction label={`Add ${qrUnit}`} icon="add" onPress={() => router.push('/token/add')} />}
           </>
         )
       )}

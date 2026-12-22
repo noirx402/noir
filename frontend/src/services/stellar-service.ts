@@ -1070,6 +1070,21 @@ export class StellarService {
     }
   }
 
+  /**
+   * The most this contract call can cost in XLM, from a simulation. Stellar
+   * refunds what isn't used, so the final fee is usually lower.
+   */
+  async estimateContractFee(params: ReadParams): Promise<number> {
+    const account = await withTimeout(this.horizon.loadAccount(params.source), '[estimateContractFee]', 10000)
+    const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase })
+      .addOperation(new Contract(params.contractId).call(params.method, ...params.args))
+      .setTimeout(30)
+      .build()
+    const sim = await withTimeout(this.soroban.simulateTransaction(tx), `[estimateContractFee ${params.method}]`, 20000)
+    if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error)
+    return (Number(sim.minResourceFee) + Number(BASE_FEE)) / 1e7
+  }
+
   async readContract(params: ReadParams): Promise<xdr.ScVal> {
     const exists = await this.accountExists(params.source)
     if (!exists) {

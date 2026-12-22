@@ -59,8 +59,8 @@ export function AgentDetailScreen() {
     visible: false, type: 'success', title: '',
   })
   const [escrowBalance, setEscrowBalance] = useState<bigint | null>(null)
-  /** The card's token (escrow and limits are in it): USDC for new cards. */
-  const [unit, setUnit] = useState('XLM')
+  /** The card's token (escrow and limits are in it): USDC for new cards. Empty until known, never a guess. */
+  const [unit, setUnit] = useState('')
   const [policy, setPolicy] = useState<OnChainAgentPolicy | null>(null)
   const [dailyLeft, setDailyLeft] = useState<{ remaining: bigint | null; resetsAt: Date | null } | null>(null)
   const [autoApprove, setAutoApproveState] = useState<bigint | null>(null)

@@ -583,7 +583,7 @@ export function DeviceProvisioningScreen() {
             </GroupControl>
           </Group>
           <Group raised>
-            <GroupValueRow label="Network fee" value={`~0.001 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} last />
+            <GroupValueRow label="Network fee" value={`Usually under 1 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} last />
           </Group>
         </ScrollView>
       </Sheet>

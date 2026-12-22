@@ -158,6 +158,24 @@ export function AgentFundScreen() {
     : balanceFailed ? 'Couldn’t check your balance. Check your connection.' : 'Checking your balance…'
   const cardLabel = device?.label ?? 'this card'
 
+  // A plain payment costs almost nothing; a contract deposit can cost whole
+  // XLM the first time, so ask Stellar before the user confirms.
+  const [fee, setFee] = useState<number | 'failed' | null>(null)
+  useEffect(() => {
+    if (step !== 'review' || mode !== 'escrow' || !token || !device || !user?.stellarPublicKey) return
+    let live = true
+    setFee(null)
+    x402.fundEscrowFee({ owner: user.stellarPublicKey, deviceHashHex: device.deviceUidHash, amount: value, token })
+      .then((f) => { if (live) setFee(f) }, (e: any) => { logger.warn('fund: fee estimate failed', e?.message); if (live) setFee('failed') })
+    return () => { live = false }
+  }, [step, mode, token, device?.id, user?.stellarPublicKey, value])
+  const xlmLeft = spendableBalance(balance.xlm, balance.subentryCount ?? 0) - (unit === 'XLM' ? value : 0)
+  const feeShort = typeof fee === 'number' && balance.xlm > 0 && fee > xlmLeft
+  const feeText = mode === 'topup' ? '~0.00001 XLM'
+    : fee === null ? 'Checking…'
+    : fee === 'failed' ? 'Couldn’t check'
+    : `Up to ${fee < 0.01 ? '0.01' : (Math.ceil(fee * 100) / 100).toFixed(2)} XLM`
+
   const submit = async () => {
     if (!device || processing || !unit) return
     setError(null)
@@ -264,7 +282,7 @@ export function AgentFundScreen() {
             <Group footer={copy.explainer} style={styles.reviewGroup}>
               <GroupValueRow label="From" value="Main wallet" />
               <GroupValueRow label="To" value={mode === 'topup' ? `${cardLabel} network fees` : `${cardLabel} tap balance`} />
-              <GroupValueRow label="Network fee" value="~0.00001 XLM" last />
+              <GroupValueRow label="Network fee" value={feeText} last />
             </Group>
           </ScrollView>
           <View style={styles.reviewFooter}>
@@ -273,11 +291,16 @@ export function AgentFundScreen() {
                 This card’s agent key isn’t on this phone, so it can’t get XLM for fees from here.
               </Text>
             ) : null}
+            {feeShort ? (
+              <Text style={styles.lookupError} accessibilityLiveRegion="polite">
+                You need up to {(Math.ceil((fee as number) * 100) / 100).toFixed(2)} XLM for the network fee. Stellar returns what it doesn’t use.
+              </Text>
+            ) : null}
             <Button
               label="Confirm"
               icon="finger-print-outline"
               onPress={submit}
-              disabled={lookupMissing}
+              disabled={lookupMissing || feeShort || (mode === 'escrow' && fee === null)}
               fullWidth
             />
           </View>

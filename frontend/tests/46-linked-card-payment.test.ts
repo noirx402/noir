@@ -8,7 +8,7 @@ vi.mock('@/services/stellar-service', () => ({ stellarService: svc }))
 vi.mock('@/services/wallet', () => ({ walletService: { loadKeys: async () => ({ stellarSecret: 'SOWNER', stellarPublic: 'GOWNER' }) } }))
 
 import { x402, tokenContractOf, defaultCardAsset } from '@/domain/x402'
-import { payFromLinkedCard, pendingToClaim, toStroops, chargeToken, CardRefusedError, type ChargeUnit } from '@/lib/linkedCardPayment'
+import { payFromLinkedCard, pendingToClaim, requestAsset, walletAccepts, toStroops, chargeToken, CardRefusedError, type ChargeUnit } from '@/lib/linkedCardPayment'
 import { useAppStore } from '@/store/useAppStore'
 
 const usdc = defaultCardAsset() as { code: string; issuer: string }
@@ -192,5 +192,16 @@ describe('payments waiting to be claimed', () => {
   it('is null when nothing is waiting', async () => {
     vi.spyOn(x402, 'getPendingBalance').mockResolvedValue(0)
     expect(await pendingToClaim('GSHOP')).toBeNull()
+  })
+})
+
+describe('QR requests', () => {
+  it('ask for the chosen token by code and issuer, only when the wallet can hold it', () => {
+    expect(requestAsset('USDC')).toEqual(usdc)
+    expect(requestAsset('XLM')).toEqual({ code: 'XLM' })
+    expect(walletAccepts('USDC', [])).toBe(false)
+    expect(walletAccepts('USDC', [{ code: 'USDC', issuer: 'GFAKE' }])).toBe(false)
+    expect(walletAccepts('USDC', [usdc])).toBe(true)
+    expect(walletAccepts('XLM', [])).toBe(true)
   })
 })

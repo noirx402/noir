@@ -36,7 +36,7 @@ describe('payment request QR', () => {
 })
 
 describe('resolveCardRecipient', () => {
-  it('pays your own card’s agent, another wallet’s card owner, and refuses unlinked cards', async () => {
+  it('pays another wallet’s card owner, and refuses your own and unlinked cards', async () => {
     const { vi } = await import('vitest')
     const { x402 } = await import('@/domain/x402')
     const { resolveCardRecipient } = await import('@/lib/cardTap')
@@ -45,7 +45,7 @@ describe('resolveCardRecipient', () => {
     const agent = Keypair.random().publicKey()
     const devices = [{ deviceUidHash: 'aa', agentPublicKey: agent, label: 'Black card' }]
 
-    await expect(resolveCardRecipient('aa', devices, me)).resolves.toEqual({ address: agent, label: 'Black card (your card)' })
+    await expect(resolveCardRecipient('aa', devices, me)).rejects.toThrow(/your own card.*Top up/)
 
     const spy = vi.spyOn(x402, 'getDeviceOwnership')
     spy.mockResolvedValueOnce({ status: 'other', owner, agent, createdAt: null, active: true })

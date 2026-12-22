@@ -3,7 +3,8 @@ import { View, Text, StyleSheet, Share } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { Colors, Spacing, Fonts, Type, FontScaleCap } from '@/constants/theme'
 import { buildPaymentRequestUri } from '@/lib/paymentQr'
-import { formatAmount } from '@/lib/txFormat'
+import { toStellarAmount } from '@/lib/stellarAccount'
+import { formatFullAmount } from '@/components/ui/format'
 import { useHorizonPayments } from '@/hooks/useHorizonPayments'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
 import { TextAction } from '@/components/ui/List'
@@ -11,14 +12,18 @@ import { TextAction } from '@/components/ui/List'
 export interface IncomingPayment {
   hash: string
   from: string
-  amountXlm: number
+  amount: number
 }
+
+/** What is asked for. XLM, or a token by code and issuer. */
+export interface RequestAsset { code: string; issuer?: string }
 
 interface PaymentRequestQrProps {
   address: string
-  /** Requested XLM; 0/undefined = payer chooses. */
-  amountXlm?: number
-  /** Fired once, for the first incoming XLM payment that covers the request. */
+  /** Requested amount; 0/undefined = payer chooses. */
+  amount?: number
+  asset: RequestAsset
+  /** Fired once, for the first incoming payment in that asset that covers the request. */
   onPaid?: (p: IncomingPayment) => void
 }
 
@@ -26,27 +31,27 @@ interface PaymentRequestQrProps {
  * A SEP-0007 payment-request QR (any Stellar wallet can scan it) that watches
  * the account live and reports the payment when it lands.
  */
-export function PaymentRequestQr({ address, amountXlm, onPaid }: PaymentRequestQrProps) {
-  const uri = buildPaymentRequestUri({ destination: address, amount: amountXlm ? String(amountXlm) : undefined })
+export function PaymentRequestQr({ address, amount, asset, onPaid }: PaymentRequestQrProps) {
+  const uri = buildPaymentRequestUri({ destination: address, amount: amount ? toStellarAmount(amount) : undefined, asset: asset.issuer ? { code: asset.code, issuer: asset.issuer } : undefined })
   const fired = useRef(false)
 
   const status = useHorizonPayments(address, (r) => {
     if (fired.current || !onPaid) return
     const incoming =
-      (r?.type === 'payment' && r.to === address && r.asset_type === 'native')
+      (r?.type === 'payment' && r.to === address && (asset.issuer ? r.asset_code === asset.code && r.asset_issuer === asset.issuer : r.asset_type === 'native'))
         ? { amount: parseFloat(r.amount), from: r.from }
-        : (r?.type === 'create_account' && r.account === address)
+        : (!asset.issuer && r?.type === 'create_account' && r.account === address)
           ? { amount: parseFloat(r.starting_balance), from: r.funder }
           : null
     if (!incoming) return
     // Small tolerance for float formatting; a short payment doesn't settle the request.
-    if (amountXlm && incoming.amount + 1e-7 < amountXlm) return
+    if (amount && incoming.amount + 1e-7 < amount) return
     fired.current = true
-    onPaid({ hash: r.transaction_hash, from: incoming.from, amountXlm: incoming.amount })
+    onPaid({ hash: r.transaction_hash, from: incoming.from, amount: incoming.amount })
   })
 
   const share = () => {
-    Share.share({ message: amountXlm ? `Pay me ${formatAmount(Math.round(amountXlm * 100))} XLM on Stellar: ${uri}` : `My Stellar address: ${address}` }).catch(() => {})
+    Share.share({ message: amount ? `Pay me ${formatFullAmount(toStellarAmount(amount))} ${asset.code} on Stellar: ${uri}` : `My Stellar address: ${address}` }).catch(() => {})
   }
 
   return (
@@ -54,8 +59,8 @@ export function PaymentRequestQr({ address, amountXlm, onPaid }: PaymentRequestQ
       <View style={styles.qrCard}>
         <QRCode value={uri} size={208} backgroundColor={Colors.white} color={Colors.black} />
       </View>
-      {amountXlm ? (
-        <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={FontScaleCap.display}>{formatAmount(Math.round(amountXlm * 100))} <Text style={styles.asset}>XLM</Text></Text>
+      {amount ? (
+        <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={FontScaleCap.display}>{formatFullAmount(toStellarAmount(amount))} <Text style={styles.asset}>{asset.code}</Text></Text>
       ) : null}
       <View style={styles.statusRow} accessibilityLiveRegion="polite">
         {status === 'live' ? <VerifyingPulse size={16} /> : null}

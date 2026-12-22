@@ -1098,6 +1098,14 @@ export const x402 = {
 
   // ── payment_escrow ──
 
+  /** The most a deposit can cost in network fees (XLM). A card's first one also pays storage rent. */
+  async fundEscrowFee(params: { owner: string; deviceHashHex: string; amount: number; token: string }): Promise<number> {
+    return stellarService.estimateContractFee({
+      ...sdkCall(params.owner, { kind: 'fundEscrow', deviceHash: params.deviceHashHex, token: params.token, amount: BigInt(Math.round(params.amount * 10_000_000)) }),
+      source: params.owner,
+    })
+  },
+
   /**
    * Fund escrow for a device using native XLM. The owner tops up the device's
    * escrow balance from their own wallet. The agent can then authorize payments

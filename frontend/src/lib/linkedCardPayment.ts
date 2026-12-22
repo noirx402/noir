@@ -214,3 +214,15 @@ export async function pendingToClaim(merchant: string): Promise<string | null> {
   }))
   return parts.filter(Boolean).join(' and ') || null
 }
+
+/** The asset a QR request asks for in a unit: code, plus the issuer for a token. */
+export function requestAsset(unit: ChargeUnit): { code: string; issuer?: string } {
+  const a = unit === 'XLM' ? 'native' : defaultCardAsset()
+  return a === 'native' ? { code: 'XLM' } : a
+}
+
+/** Does this wallet hold the unit? Without a trustline, a USDC payment to it would fail. */
+export function walletAccepts(unit: ChargeUnit, tokens?: { code: string; issuer: string }[]): boolean {
+  const a = requestAsset(unit)
+  return !a.issuer || !!tokens?.some((t) => t.code === a.code && t.issuer === a.issuer)
+}

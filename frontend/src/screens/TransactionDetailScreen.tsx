@@ -99,7 +99,7 @@ export function TransactionDetailScreen() {
             <GroupedRow label={counterpartyLabel} value={shortAddress(counterparty)} copy={counterparty} mono />
           ) : null}
           <GroupedRow label="Date" value={`${formattedDate}, ${formattedTime}`} />
-          {!isIncoming && !failed ? <GroupedRow label="Network fee" value="~0.00001 XLM" /> : null}
+          {!isIncoming && !failed && !tx.deviceId ? <GroupedRow label="Network fee" value="~0.00001 XLM" /> : null}
           {tx.deviceId ? <GroupedRow label="Card" value={card?.label ?? tx.deviceId} mono={!card} /> : null}
         </GroupedSection>
         <GroupedSection>

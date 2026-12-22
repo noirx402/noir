@@ -162,7 +162,7 @@ export function SendScreen() {
   /**
    * Pay by tapping the recipient's card: read its UID, hash it the same way
    * linking does, and look up who owns it in device_registry. Your own card
-   * resolves to its agent wallet (same as the "Your cards" list).
+   * is refused: it is topped up instead (the "Your cards" list).
    */
   const handleTapRecipient = async () => {
     setError(null)
@@ -384,18 +384,17 @@ export function SendScreen() {
           {error ? <ErrorMessage message={error} variant="inline" /> : null}
 
           {linked.length > 0 && (
-            <GroupedSection header="Your cards">
+            <GroupedSection header="Top up your cards">
               {linked.map((d) => (
                 <ListRow
                   key={d.id}
                   iconNode={<TapGlyph size={18} color={Colors.gold} />}
                   iconColor={Colors.gold}
                   title={d.label}
-                  subtitle={shortAddr(d.agentPublicKey ?? '')}
-                  subtitleMono
+                  subtitle="Add to its tap balance"
                   chevron
-                  onPress={() => d.agentPublicKey && handleSelectRecipient(d.agentPublicKey)}
-                  accessibilityLabel={`Send to ${d.label}`}
+                  onPress={() => router.push(`/agent-fund/${d.id}`)}
+                  accessibilityLabel={`Top up ${d.label}`}
                 />
               ))}
             </GroupedSection>

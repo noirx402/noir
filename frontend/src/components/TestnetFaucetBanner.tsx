@@ -25,7 +25,7 @@ export function TestnetFaucetBanner() {
       const success = await stellarService.fundAccount(user.stellarPublicKey)
       if (success) {
         const onChain = await stellarService.getBalance(user.stellarPublicKey)
-        setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount })
+        setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount, tokens: onChain.tokens })
         setDismissed(true)
       } else {
         setFailed(true)

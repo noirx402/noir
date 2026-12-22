@@ -256,7 +256,7 @@ export function DashboardScreen() {
 
         {/* Balance */}
         <View style={styles.balanceBlock}>
-          <Text style={styles.balanceLabel}>Total balance</Text>
+          <Text style={styles.balanceLabel}>XLM balance</Text>
           <View style={styles.balanceRow} accessible accessibilityLabel={`${formatListAmount(balance.xlm)} XLM`}>
             <Text style={styles.balance} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
               {formatListAmount(balance.xlm)}

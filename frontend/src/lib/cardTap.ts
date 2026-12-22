@@ -4,6 +4,8 @@ import type { Device } from '@/types'
 import { nfcService } from '@/services/nfc'
 import { x402 } from '@/domain/x402'
 
+const OWN_CARD = 'That’s your own card. Open it under Agents and tap Top up instead.'
+
 /** SHA-256 of the tag UID — the same device hash linking registers on-chain. */
 export function hashTagUid(uid: string): string {
   return Buffer.from(sha256(new TextEncoder().encode(uid))).toString('hex')
@@ -18,7 +20,8 @@ export async function readCardHash(timeoutMs = 10000): Promise<{ uid: string; ha
 
 /**
  * Who gets paid when you tap a card to *send*: someone else's card pays its
- * owner (device_registry), your own card on this phone pays its agent wallet.
+ * owner (device_registry). Your own card is refused: money sent to its agent
+ * wouldn't reach the tap balance it pays from.
  * Throws with a sentence the UI can show as-is.
  */
 export async function resolveCardRecipient(
@@ -27,9 +30,9 @@ export async function resolveCardRecipient(
   walletPub: string,
 ): Promise<{ address: string; label: string }> {
   const mine = devices.find((d) => d.deviceUidHash === hash && d.agentPublicKey)
-  if (mine?.agentPublicKey) return { address: mine.agentPublicKey, label: `${mine.label} (your card)` }
+  if (mine) throw new Error(OWN_CARD)
   const owner = await x402.getDeviceOwnership(hash, walletPub)
   if (owner.status === 'free') throw new Error('This card isn’t linked to a Noir account, so there’s no one to pay.')
-  if (owner.status === 'mine') throw new Error('That’s your own card. Use Top up on the card instead.')
+  if (owner.status === 'mine') throw new Error(OWN_CARD)
   return { address: owner.owner, label: 'Card owner' }
 }

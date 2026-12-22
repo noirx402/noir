@@ -9,7 +9,7 @@ import { useAppStore } from '@/store/useAppStore'
 import { NFCTag } from '@/types'
 import { nfcService } from '@/services/nfc'
 import { x402 } from '@/domain/x402'
-import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, assertCardPaysIn, ensureCanReceive, payFromLinkedCard, pendingToClaim, toStroops, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
+import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, assertCardPaysIn, ensureCanReceive, payFromLinkedCard, pendingToClaim, requestAsset, toStroops, walletAccepts, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
 import { keypadValueToNumber } from '@/lib/keypadInput'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { Button } from '@/components/Button'
@@ -28,7 +28,7 @@ import { PaymentRequestQr } from '@/components/flow/PaymentRequestQr'
 import { TextAction } from '@/components/ui/List'
 import { popup } from '@/components/popup/Popup'
 import { readCardHash, resolveCardRecipient } from '@/lib/cardTap'
-import { sendXlm } from '@/lib/sendPayment'
+import { sendToken, sendXlm } from '@/lib/sendPayment'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { spendableBalance, toStellarAmount, BASE_FEE_XLM } from '@/lib/stellarAccount'
 import { formatAmount } from '@/lib/txFormat'
@@ -256,9 +256,15 @@ export function MerchantPosScreen() {
   /** Send mode: tap the recipient's card, sign in a sheet, pay its owner. */
   const handleTapSend = async () => {
     if (value <= 0 || !user?.stellarPublicKey) return
-    const spendable = spendableBalance(balance.xlm, balance.subentryCount ?? 0)
+    const asset = requestAsset(unit)
+    const held = asset.issuer ? balance.tokens?.find((t) => t.code === asset.code && t.issuer === asset.issuer) : undefined
+    const spendable = asset.issuer
+      ? Math.max(0, Number(held?.balance ?? 0) - Number(held?.sellingLiabilities ?? 0))
+      : spendableBalance(balance.xlm, balance.subentryCount ?? 0)
     if (value > spendable) {
-      setLastError(`You can send at most ${toStellarAmount(spendable)} XLM after the network reserve.`)
+      setLastError(asset.issuer
+        ? `You have ${toStellarAmount(spendable)} ${unit}. Swap or add more first.`
+        : `You can send at most ${toStellarAmount(spendable)} XLM after the network reserve.`)
       return
     }
     setLastError(null)
@@ -272,26 +278,28 @@ export function MerchantPosScreen() {
       setSendState('resolving')
       const to = await resolveCardRecipient(card.hash, devices, user.stellarPublicKey)
       setSendState('idle')
-      const short = `${to.address.slice(0, 6)}…${to.address.slice(-6)}`
       const ok = await popup.sign({
-        title: `Send ${toStellarAmount(value)} XLM?`,
+        title: `Send ${toStellarAmount(value)} ${unit}?`,
         message: 'Stellar payments are final.',
         details: [
           { label: 'To', value: to.label },
-          { label: 'Address', value: short, mono: true },
-          { label: 'Total', value: `${toStellarAmount(value + BASE_FEE_XLM)} XLM`, emphasis: true },
+          { label: 'Address', value: to.address, mono: true },
+          { label: 'Total', value: asset.issuer ? `${toStellarAmount(value)} ${unit} + ${toStellarAmount(BASE_FEE_XLM)} XLM fee` : `${toStellarAmount(value + BASE_FEE_XLM)} XLM`, emphasis: true },
         ],
         confirmLabel: 'Sign & send',
       })
       if (!ok) return
       setSendState('sending')
-      const hash = await sendXlm({ destination: to.address, amountXlm: value, label: `Sent · ${to.label}` })
+      const label = `Sent · ${to.label}`
+      const hash = asset.issuer
+        ? await sendToken({ destination: to.address, code: asset.code, issuer: asset.issuer, amount: toStellarAmount(value), label })
+        : await sendXlm({ destination: to.address, amountXlm: value, label })
       if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       setAmount('')
       openReceipt(router, {
-        title: 'Sent XLM',
-        amountCents: Math.round(value * 100),
-        assetCode: 'XLM',
+        title: `Sent ${unit}`,
+        amountCents: value * 100,
+        assetCode: unit,
         direction: 'out',
         status: 'confirmed',
         createdAt: new Date().toISOString(),
@@ -318,6 +326,7 @@ export function MerchantPosScreen() {
   const { width: screenW, height: screenH } = useWindowDimensions()
   // Fits between the amount and the keypad on a 360×785 phone; bigger phones get up to 160.
   const pulseSize = Math.round(Math.min(160, screenW * 0.4, screenH * 0.18))
+  const qrReady = walletAccepts(unit, balance.tokens)
   const waitingForCard = mode === 'receive' && paymentState === 'processing'
   const hint = mode === 'receive'
     ? 'Tap the payer’s card to take this amount from its tap balance.'
@@ -339,15 +348,16 @@ export function MerchantPosScreen() {
         <ScrollView contentContainerStyle={styles.qrArea}>
           <PaymentRequestQr
             address={user.stellarPublicKey}
-            amountXlm={value}
+            amount={value}
+            asset={requestAsset(unit)}
             onPaid={(p) => {
               if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
               setShowQr(false)
               setAmount('')
               openReceipt(router, {
                 title: 'QR payment received',
-                amountCents: Math.round(p.amountXlm * 100),
-                assetCode: 'XLM',
+                amountCents: p.amount * 100,
+                assetCode: unit,
                 direction: 'in',
                 status: 'confirmed',
                 createdAt: new Date().toISOString(),
@@ -365,12 +375,15 @@ export function MerchantPosScreen() {
           <View style={styles.amountArea}>
             {/* While the phone waits for the card, the radar sits centred above the amount. */}
             {waitingForCard ? <NfcScanPulse size={pulseSize} /> : null}
-            <AmountText value={amount} size={waitingForCard ? 40 : 52} asset={mode === 'receive' ? unit : 'XLM'} />
-            {mode === 'receive' && !waitingForCard ? (
+            <AmountText value={amount} size={waitingForCard ? 40 : 52} asset={unit} />
+            {!waitingForCard ? (
               <Segmented value={unit} onChange={(u) => { setLastError(null); setCardFix(null); setUnit(u) }} options={CHARGE_UNITS} style={styles.unit} />
             ) : null}
             <Text style={styles.hint} accessibilityLiveRegion="polite">{waitingForCard ? (awaitingOwner ? 'Waiting for the card’s owner to approve' : 'Hold the card to the back of the phone') : hint}</Text>
             {lastError ? <ErrorMessage message={lastError} variant="inline" /> : null}
+            {mode === 'qr' && !qrReady ? (
+              <TextAction label={`Add ${unit} to receive it`} icon="add" onPress={() => router.push('/token/add')} />
+            ) : null}
             {cardFix ? (
               <TextAction label={CARD_FIX_LABEL[cardFix.mode]} icon="add" onPress={() => router.push({ pathname: '/agent-fund/[id]', params: cardFix })} />
             ) : null}
@@ -403,7 +416,7 @@ export function MerchantPosScreen() {
             ) : mode === 'send' ? (
               <Button label="Tap card to pay" icon="radio" onPress={handleTapSend} disabled={!isActive || sendState !== 'idle'} fullWidth />
             ) : (
-              <Button label="Show QR code" icon="qr-code-outline" onPress={() => setShowQr(true)} disabled={!isActive} fullWidth />
+              <Button label="Show QR code" icon="qr-code-outline" onPress={() => setShowQr(true)} disabled={!isActive || !qrReady} fullWidth />
             )}
           </View>
         </>
@@ -412,8 +425,8 @@ export function MerchantPosScreen() {
       <ProcessingOverlay
         visible={sendState !== 'idle'}
         variant={sendState === 'scanning' ? 'nfc' : 'verify'}
-        title={sendState === 'scanning' ? 'Hold their card to your phone' : sendState === 'resolving' ? 'Finding the card’s owner' : `Sending ${formatAmount(Math.round(value * 100))} XLM`}
-        subtitle={sendState === 'sending' ? 'Submitting to Stellar' : `Sending ${formatAmount(Math.round(value * 100))} XLM`}
+        title={sendState === 'scanning' ? 'Hold their card to your phone' : sendState === 'resolving' ? 'Finding the card’s owner' : `Sending ${toStellarAmount(value)} ${unit}`}
+        subtitle={sendState === 'sending' ? 'Submitting to Stellar' : `Sending ${toStellarAmount(value)} ${unit}`}
         steps={[
           { label: sendState === 'scanning' ? 'Waiting for card' : 'Card detected', state: sendState === 'scanning' ? 'active' : 'done' },
           { label: 'Looking up the owner on Stellar', state: sendState === 'resolving' ? 'active' : sendState === 'sending' ? 'done' : 'pending' },

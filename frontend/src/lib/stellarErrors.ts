@@ -21,7 +21,7 @@ const CODE_MESSAGES: Record<string, string> = {
 
   // Operation-level
   op_no_destination: 'That account does not exist yet. Send at least 1 XLM to create it first.',
-  op_underfunded: 'Not enough XLM in your account for this amount.',
+  op_underfunded: 'Your balance is too low for this amount.',
   op_low_reserve: 'This would drop the account below the 1 XLM minimum reserve.',
   op_line_full: "The recipient's balance limit for this asset is already full.",
   op_src_not_authorized: 'Your account is not authorized to send this asset.',

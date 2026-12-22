@@ -8,6 +8,12 @@ export type { WalletListItem }
 
 const STELLAR_PATH = "m/44'/148'/0'"
 
+/** SEP-0005 account path. Account 0 is the wallet's first (and legacy) account. */
+export function accountPath(accountIndex = 0): string {
+  if (!Number.isInteger(accountIndex) || accountIndex < 0) throw new Error(`Invalid account index: ${accountIndex}`)
+  return `m/44'/148'/${accountIndex}'`
+}
+
 export interface WalletKeys {
   mnemonic: string
   stellarSecret: string
@@ -15,6 +21,14 @@ export interface WalletKeys {
   agentSecret: string
   agentPublic: string
   label?: string
+  /**
+   * SEP-0005 account number of this account on its recovery phrase
+   * (`m/44'/148'/<accountIndex>'`), like Freighter's "Create account".
+   * Missing = 0. Its card agents derive under the same account path.
+   */
+  accountIndex?: number
+  /** Public key of account 0 on the same phrase: groups accounts by phrase. */
+  rootPublic?: string
   /**
    * Next HD index to allocate for a new agent. Agents are derived at
    * `m/44'/148'/0'/<index>'`. Index 1 is the legacy single agent
@@ -47,15 +61,19 @@ export class WalletService {
     return bip39.validateMnemonic(phrase.trim().toLowerCase())
   }
 
-  async deriveKeys(mnemonic: string, label?: string): Promise<WalletKeys> {
+  async deriveKeys(mnemonic: string, label?: string, accountIndex = 0): Promise<WalletKeys> {
     const cleaned = mnemonic.trim().toLowerCase()
     const seed = await bip39.mnemonicToSeed(cleaned)
     const seedHex = toHex(new Uint8Array(seed.buffer, seed.byteOffset, seed.byteLength))
+    const base = accountPath(accountIndex)
 
-    const { key: mainSeed } = derivePath(STELLAR_PATH, seedHex)
+    const { key: mainSeed } = derivePath(base, seedHex)
     const mainKp = Keypair.fromRawEd25519Seed(Buffer.from(mainSeed.slice(0, 32)) as any)
+    const rootPublic = accountIndex === 0
+      ? mainKp.publicKey()
+      : Keypair.fromRawEd25519Seed(Buffer.from(derivePath(STELLAR_PATH, seedHex).key.slice(0, 32)) as any).publicKey()
 
-    const agentPath = `${STELLAR_PATH}/1'`
+    const agentPath = `${base}/1'`
     const { key: agentSeed } = derivePath(agentPath, seedHex)
     const agentKp = Keypair.fromRawEd25519Seed(Buffer.from(agentSeed.slice(0, 32)) as any)
 
@@ -66,6 +84,8 @@ export class WalletService {
       agentSecret: agentKp.secret(),
       agentPublic: agentKp.publicKey(),
       label,
+      accountIndex,
+      rootPublic,
       // Legacy agent occupies index 1; new agents allocate from 2 onward.
       agentIndexNext: 2,
       retiredAgentIndexes: [],
@@ -78,7 +98,7 @@ export class WalletService {
    * Because derivation is deterministic, the same mnemonic + index always
    * yields the same keypair — which is why retired indexes must never be reused.
    */
-  deriveAgentAt(mnemonic: string, index: number): DerivedAgent {
+  deriveAgentAt(mnemonic: string, index: number, accountIndex = 0): DerivedAgent {
     if (!Number.isInteger(index) || index < 1) {
       throw new Error(`Invalid agent index: ${index}`)
     }
@@ -86,7 +106,7 @@ export class WalletService {
     // bip39.mnemonicToSeedSync is synchronous; safe here since it is pure CPU.
     const seed = bip39.mnemonicToSeedSync(cleaned)
     const seedHex = toHex(new Uint8Array(seed.buffer, seed.byteOffset, seed.byteLength))
-    const { key } = derivePath(`${STELLAR_PATH}/${index}'`, seedHex)
+    const { key } = derivePath(`${accountPath(accountIndex)}/${index}'`, seedHex)
     const kp = Keypair.fromRawEd25519Seed(Buffer.from(key.slice(0, 32)) as any)
     return { index, secret: kp.secret(), public: kp.publicKey() }
   }
@@ -104,7 +124,7 @@ export class WalletService {
     let index = keys.agentIndexNext ?? 2
     while (retired.has(index)) index++
 
-    const agent = this.deriveAgentAt(keys.mnemonic, index)
+    const agent = this.deriveAgentAt(keys.mnemonic, index, keys.accountIndex ?? 0)
     await this.saveKeys({ ...keys, agentIndexNext: index + 1 })
     return agent
   }

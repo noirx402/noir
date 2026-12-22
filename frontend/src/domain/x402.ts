@@ -509,7 +509,7 @@ export const x402 = {
     for (let i = 1; i <= maxScan; i++) {
       if (retired.has(i)) continue
       try {
-        const d = walletService.deriveAgentAt(keys.mnemonic, i)
+        const d = walletService.deriveAgentAt(keys.mnemonic, i, keys.accountIndex ?? 0)
         derivedByPubkey.set(d.public, i)
       } catch { /* skip */ }
     }
@@ -524,7 +524,7 @@ export const x402 = {
       if (index == null) continue // agent for this device isn't from our seed (or beyond scan range)
       if (retired.has(index)) continue
 
-      const derived = walletService.deriveAgentAt(keys.mnemonic, index)
+      const derived = walletService.deriveAgentAt(keys.mnemonic, index, keys.accountIndex ?? 0)
       await SecureStore.setItemAsync(legacySecretKey(index), derived.secret)
       await SecureStore.setItemAsync(legacyPublicKey(index), derived.public)
       const budgetExists = await SecureStore.getItemAsync(legacyBudgetKey(index))

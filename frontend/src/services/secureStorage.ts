@@ -54,6 +54,8 @@ async function migrateToDeviceOnly(key: string, value: string): Promise<void> {
 /** Keys whose values can move funds: the wallet keys (mnemonic + secrets) and agent secrets. */
 export function isSecretKey(key: string): boolean {
   return key === 'wallet_keys' || key === 'x402.agent.secret' || /^x402\.agent\.\d+\.secret$/.test(key)
+    // Inactive accounts' keys and their cards' agent secrets (services/accounts.ts).
+    || /^wallet_(keys|cards)\.G[A-Z2-7]{55}$/.test(key)
 }
 
 const webSecrets = new Map<string, string>()

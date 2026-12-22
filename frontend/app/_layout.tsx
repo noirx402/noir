@@ -1,6 +1,7 @@
 import '../global.css'
 import 'react-native-get-random-values'
 import 'expo-crypto'
+import { isUnlocked, isOpenRoute, lockSession } from '@/services/session'
 import { Buffer } from 'buffer'
 
 if (typeof global.Buffer === 'undefined') {
@@ -196,6 +197,16 @@ export default function RootLayout() {
     return () => subscription.remove()
   }, [])
 
+  // Cold-start guard: a link or notification can open the app straight on a
+  // screen (expo-router skips the splash then). Until the wallet is unlocked
+  // in this run, every screen but setup and the lock goes to /lock first.
+  const guardPath = usePathname()
+  useEffect(() => {
+    if (!ready) return
+    const { isOnboarded } = useAppStore.getState()
+    if (isOnboarded && !isUnlocked() && !isOpenRoute(guardPath)) router.replace('/lock')
+  }, [ready, guardPath, router])
+
   // Auto-lock: decided on RETURN to the foreground, never by a timer firing
   // while the app is in use. Leaving the app records a timestamp; coming back
   // after more than `backgroundLockTimeoutSec` shows the lock. The system
@@ -224,6 +235,7 @@ export default function RootLayout() {
       const path = pathnameRef.current
       const onLockOrSetup = path === '/lock' || path === '/' || path.startsWith('/onboarding') || path === '/setup-profile' || path === '/create-password'
       if (isOnboarded && !onLockOrSetup && awayMs >= security.backgroundLockTimeoutSec * 1000) {
+        lockSession()
         router.replace('/lock')
       }
     }

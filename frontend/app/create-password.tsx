@@ -1,4 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router'
+import { markUnlocked } from '@/services/session'
 import { CreatePasswordScreen } from '@/screens/CreatePasswordScreen'
 
 export default function CreatePasswordRoute() {
@@ -10,7 +11,7 @@ export default function CreatePasswordRoute() {
 
   return (
     <CreatePasswordScreen
-      onDone={() => (fromSettings ? router.back() : router.replace('/(tabs)'))}
+      onDone={() => { markUnlocked(); fromSettings ? router.back() : router.replace('/(tabs)') }}
       onBack={fromSettings ? () => router.back() : undefined}
     />
   )

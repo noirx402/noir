@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { markUnlocked } from '@/services/session'
 import { View, Text, StyleSheet, Image, TouchableOpacity, AppState, TextInput, KeyboardAvoidingView, Platform } from 'react-native'
 import { unlockCopy } from '@/lib/unlockCopy'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -74,7 +75,7 @@ export default function LockScreen() {
     setError('')
     try {
       const result = await authenticateWithDevice()
-      if (result.ok) return router.replace('/(tabs)')
+      if (result.ok) { markUnlocked(); return router.replace('/(tabs)') }
       if (result.reason === 'no-device-lock') resolveOptions()
       // A cancel is a deliberate choice to use the password instead — not an error.
       else if (result.reason !== 'cancelled') setError(result.message)
@@ -97,7 +98,7 @@ export default function LockScreen() {
     try {
       const result = await verifyPassword(pw)
       setPw('')
-      if (result.ok) return router.replace('/(tabs)')
+      if (result.ok) { markUnlocked(); return router.replace('/(tabs)') }
       const lockout = await getLockout()
       setLockedUntil(lockout.lockedUntil)
       setNow(Date.now())

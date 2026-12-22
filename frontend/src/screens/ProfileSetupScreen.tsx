@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { markUnlocked } from '@/services/session'
 import { View, Text, StyleSheet, TextInput, KeyboardAvoidingView, Platform, ScrollView } from 'react-native'
 import { unlockCopy } from '@/lib/unlockCopy'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -55,6 +56,8 @@ export function ProfileSetupScreen() {
       await setPassword(pw)
       if (user) setUser({ ...user, displayName: trimmed })
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+      // Just created or imported, with the password set in this flow.
+      markUnlocked()
       router.replace('/(tabs)')
     } catch (e: any) {
       setError(e?.message ?? 'Could not save your password. Try again.')

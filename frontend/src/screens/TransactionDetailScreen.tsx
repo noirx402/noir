@@ -6,7 +6,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router'
 import { Colors, Spacing, FontScaleCap, Layout, Type } from '@/constants/theme'
 import { GroupedRow, GroupedSection } from '@/components/ui/List'
 import { useAppStore } from '@/store/useAppStore'
-import { isIncomingTx, formatAmount, formatSignedAmount, txTitle, shortAddress } from '@/lib/txFormat'
+import { isIncomingTx, isSwapTx, formatAmount, formatSignedAmount, formatSwapPair, txTitle, shortAddress } from '@/lib/txFormat'
 import { openReceipt, receiptFromTransaction } from '@/lib/receipt'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { TextAction } from '@/components/ui/List'
@@ -22,14 +22,15 @@ export function TransactionDetailScreen() {
   const tx = transactions.find((t) => t.id === id) ?? null
   // Sign, title and counterparty all come from the shared rules so this
   // screen matches the list it was opened from.
-  const isIncoming = tx ? isIncomingTx(tx) : false
+  const swap = tx ? isSwapTx(tx) : false
+  const isIncoming = tx && !swap ? isIncomingTx(tx) : false
   const failed = tx?.status === 'failed'
   const title = tx ? txTitle(tx) : ''
   const signedAmount = tx ? formatSignedAmount(tx) : ''
   const plainAmount = tx ? `${formatAmount(tx.amountCents)} ${tx.assetCode}` : ''
   const counterpartyLabel = isIncoming ? 'From' : 'To'
   // On-chain records keep the full counterparty address in merchantId.
-  const counterparty = tx?.merchantId && tx.merchantId !== tx.userId ? tx.merchantId : ''
+  const counterparty = !swap && tx?.merchantId && tx.merchantId !== tx.userId ? tx.merchantId : ''
   const accent = failed ? Colors.danger : isIncoming ? Colors.success : Colors.white
   const date = tx ? new Date(tx.createdAt) : new Date()
   const formattedDate = date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
@@ -49,7 +50,7 @@ export function TransactionDetailScreen() {
     if (!tx) return
     const lines = [
       `Noir — ${title}`,
-      `Amount: ${signedAmount}`,
+      swap ? `Swapped: ${formatSwapPair(tx)}` : `Amount: ${signedAmount}`,
       counterparty ? `${counterpartyLabel}: ${counterparty}` : null,
       `Date: ${formattedDate}, ${formattedTime}`,
       `Status: ${tx.status}`,
@@ -88,13 +89,24 @@ export function TransactionDetailScreen() {
         <View style={styles.hero}>
           <Text style={styles.name} numberOfLines={2}>{title}</Text>
           <Text style={[styles.amount, { color: accent, fontSize: amountSize, lineHeight: Math.round(amountSize * 1.2) }, failed && styles.amountFailed]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>{signedAmount}</Text>
+          {swap ? <Text style={styles.name}>{formatSwapPair(tx)}</Text> : null}
           <Text style={[styles.status, { color: statusColor }]}>{statusText}</Text>
           {failed && tx.errorMessage ? <Text style={styles.errorMsg}>{tx.errorMessage}</Text> : null}
         </View>
 
         <GroupedSection style={styles.firstGroup}>
-          <GroupedRow label="Type" value={isIncoming ? 'Received' : failed ? 'Payment, not sent' : 'Sent'} />
-          <GroupedRow label="Amount" value={plainAmount} />
+          {swap && tx.swapFrom ? (
+            <>
+              <GroupedRow label="Type" value={failed ? 'Swap, not done' : 'Swap'} />
+              <GroupedRow label="Paid" value={`${formatAmount(tx.swapFrom.amountCents)} ${tx.swapFrom.assetCode}`} />
+              <GroupedRow label="Received" value={plainAmount} />
+            </>
+          ) : (
+            <>
+              <GroupedRow label="Type" value={isIncoming ? 'Received' : failed ? 'Payment, not sent' : 'Sent'} />
+              <GroupedRow label="Amount" value={plainAmount} />
+            </>
+          )}
           {counterparty ? (
             <GroupedRow label={counterpartyLabel} value={shortAddress(counterparty)} copy={counterparty} mono />
           ) : null}

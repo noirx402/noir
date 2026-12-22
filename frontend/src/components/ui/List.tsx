@@ -163,7 +163,8 @@ export function ListRow({
       {(!!value || !!valueSub) && (
         <View style={styles.valueCol}>
           {!!value && <Text style={[styles.value, { color: valueColor }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={FontScaleCap.row}>{value}</Text>}
-          {!!valueSub && <Text style={styles.valueSub} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.row}>{valueSub}</Text>}
+          {/* Shrinks first, then wraps at large text, so "Available 10,000.…" is never cut off. */}
+          {!!valueSub && <Text style={styles.valueSub} numberOfLines={titleLines} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={FontScaleCap.row}>{valueSub}</Text>}
         </View>
       )}
       {right}

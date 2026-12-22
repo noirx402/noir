@@ -4,7 +4,7 @@
  */
 import type { useRouter } from 'expo-router'
 import type { Transaction } from '@/types'
-import { isIncomingTx, txTitle } from '@/lib/txFormat'
+import { formatAmount, isIncomingTx, txTitle } from '@/lib/txFormat'
 
 export interface ReceiptData {
   title: string
@@ -64,6 +64,21 @@ export function fromReceiptParams(p: Partial<Record<string, string | string[]>>)
 
 /** Receipt for an existing history entry (Transaction Detail → "Receipt"). */
 export function receiptFromTransaction(tx: Transaction): ReceiptData {
+  if (tx.swapFrom) {
+    // Same shape as the receipt shown right after a swap: what was spent, then what came back.
+    return {
+      title: txTitle(tx),
+      amountCents: tx.swapFrom.amountCents,
+      assetCode: tx.swapFrom.assetCode,
+      direction: 'out',
+      status: tx.status,
+      createdAt: tx.createdAt,
+      counterpartyLabel: 'Received',
+      counterparty: `${formatAmount(tx.amountCents)} ${tx.assetCode}`,
+      hash: tx.stellarTxHash ?? undefined,
+      note: 'Swapped on the Stellar DEX',
+    }
+  }
   const incoming = isIncomingTx(tx)
   const counterparty = tx.merchantId && tx.merchantId !== tx.userId && tx.merchantId !== 'me' ? tx.merchantId : undefined
   return {

@@ -41,6 +41,13 @@ describe('transaction formatting', () => {
     expect(formatAmount(123_456_789)).toBe('1,234,567.89')
   })
 
+  it('keeps the decimals of amounts below 1', () => {
+    expect(formatAmount(0.15)).toBe('0.0015')
+    expect(formatAmount(50)).toBe('0.50')
+    expect(formatAmount(0.00001)).toBe('0.0000001')
+    expect(formatSignedAmount({ ...funding, direction: 'out', amountCents: 0.15 })).toBe('−0.0015 XLM')
+  })
+
   it('splits the on-chain title from the counterparty', () => {
     expect(txTitle(funding)).toBe('Account funded')
     expect(txTitle({ merchantName: 'Tap Pay' })).toBe('Tap Pay')

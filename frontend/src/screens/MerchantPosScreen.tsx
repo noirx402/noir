@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { View, Text, StyleSheet, ScrollView, Platform, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
@@ -66,6 +66,8 @@ export function MerchantPosScreen() {
   const [mode, setMode] = useState<TapMode>('receive')
   const [showQr, setShowQr] = useState(false)
   const [sendState, setSendState] = useState<'idle' | 'scanning' | 'resolving' | 'sending'>('idle')
+  const sendCancelled = useRef(false)
+  const cancelSendScan = () => { sendCancelled.current = true; void nfcService.cancelRead(); setSendState('idle') }
   const balance = useAppStore((st) => st.balance)
 
   const value = keypadValueToNumber(amount)
@@ -269,9 +271,11 @@ export function MerchantPosScreen() {
       return
     }
     setLastError(null)
+    sendCancelled.current = false
     setSendState('scanning')
     try {
       const card = await readCardHash()
+      if (sendCancelled.current) return
       if (!card) {
         setLastError(await nfcService.noCardMessage())
         return
@@ -436,6 +440,7 @@ export function MerchantPosScreen() {
           { label: 'Looking up the owner on Stellar', state: sendState === 'resolving' ? 'active' : sendState === 'sending' ? 'done' : 'pending' },
           { label: 'Signed & sent', state: sendState === 'sending' ? 'active' : 'pending' },
         ]}
+        onCancel={sendState === 'scanning' ? cancelSendScan : undefined}
       />
     </SafeAreaView>
   )

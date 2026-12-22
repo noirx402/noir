@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Share } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { Colors, Spacing, Fonts, Type, FontScaleCap } from '@/constants/theme'
 import { buildPaymentRequestUri } from '@/lib/paymentQr'
+import { stellarService } from '@/services/stellar-service'
 import { toStellarAmount } from '@/lib/stellarAccount'
 import { formatFullAmount } from '@/components/ui/format'
 import { useHorizonPayments } from '@/hooks/useHorizonPayments'
@@ -32,7 +33,7 @@ interface PaymentRequestQrProps {
  * the account live and reports the payment when it lands.
  */
 export function PaymentRequestQr({ address, amount, asset, onPaid }: PaymentRequestQrProps) {
-  const uri = buildPaymentRequestUri({ destination: address, amount: amount ? toStellarAmount(amount) : undefined, asset: asset.issuer ? { code: asset.code, issuer: asset.issuer } : undefined })
+  const uri = buildPaymentRequestUri({ destination: address, amount: amount ? toStellarAmount(amount) : undefined, asset: asset.issuer ? { code: asset.code, issuer: asset.issuer } : undefined, networkPassphrase: stellarService.passphrase })
   const fired = useRef(false)
 
   const status = useHorizonPayments(address, (r) => {

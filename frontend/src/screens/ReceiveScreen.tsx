@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { View, Text, StyleSheet, ScrollView, Share, Platform, useWindowDimensions } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -14,6 +14,7 @@ import { Colors, Spacing, Fonts, Type, Layout } from '@/constants/theme'
 import { Toast } from '@/components/Toast'
 import { useAppStore } from '@/store/useAppStore'
 import { nfcService } from '@/services/nfc'
+import { refreshStoredBalance } from '@/lib/refreshBalance'
 import { stellarService } from '@/services/stellar-service'
 import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
@@ -36,7 +37,7 @@ type ReceiveMode = 'address' | 'nfc' | 'qr'
 export function ReceiveScreen() {
   const router = useRouter()
   const params = useLocalSearchParams<{ asset?: string }>()
-  const { user, balance, devices, setBalance } = useAppStore()
+  const { user, balance, devices } = useAppStore()
   const network = useAppStore((s) => s.network)
   const { width: windowWidth } = useWindowDimensions()
   // QR fits a 360dp phone with gutters + the white card's padding; caps at 220.
@@ -78,8 +79,12 @@ export function ReceiveScreen() {
     await Share.share({ message: token ? `Send ${token.code} to me on Noir: ${address}` : `My Stellar address: ${address}` })
   }
 
+  const nfcCancelled = useRef(false)
+  const cancelNfc = () => { nfcCancelled.current = true; void nfcService.cancelRead(); setNfcState('idle') }
+
   const handleNfcReceive = useCallback(async () => {
     if (amountUnits <= 0) return
+    nfcCancelled.current = false
     const fail = (msg: string, linkHint = false, fix: typeof cardFix = null) => {
       setNfcState('idle')
       setNfcError(msg)
@@ -96,6 +101,7 @@ export function ReceiveScreen() {
 
     try {
       const tag = await nfcService.readTag(10000)
+      if (nfcCancelled.current) return
 
       if (!tag?.uid) {
         fail(await nfcService.noCardMessage())
@@ -125,13 +131,8 @@ export function ReceiveScreen() {
       if (!paid) return
 
       // Refresh the wallet balance in the background — the receipt shouldn't wait on it.
-      if (user?.stellarPublicKey) {
-        const pub = user.stellarPublicKey
-        stellarService.invalidateBalance(pub)
-        stellarService.getBalance(pub)
-          .then((onChain) => setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount, tokens: onChain.tokens }))
-          .catch(() => { /* non-critical */ })
-      }
+      // A failed read keeps the last known balance rather than writing 0.
+      if (user?.stellarPublicKey) void refreshStoredBalance(user.stellarPublicKey)
 
       setNfcState('idle')
       setAmount('')
@@ -187,7 +188,7 @@ export function ReceiveScreen() {
           <ScrollView contentContainerStyle={styles.addressArea} showsVerticalScrollIndicator={false}>
             <Text style={styles.walletName} numberOfLines={1}>{name}</Text>
             <View style={styles.qrCard}>
-              <QRCode value={token ? buildPaymentRequestUri({ destination: address, asset: { code: token.code, issuer: token.issuer } }) : address} size={qrSize} backgroundColor={Colors.white} color={Colors.black} />
+              <QRCode value={token ? buildPaymentRequestUri({ destination: address, asset: { code: token.code, issuer: token.issuer }, networkPassphrase: stellarService.passphrase }) : address} size={qrSize} backgroundColor={Colors.white} color={Colors.black} />
             </View>
             <PressableScale style={styles.addressBox} onPress={copyAddress} accessibilityRole="button" accessibilityLabel={`Your address ${address}. Copy`}>
               <Text style={styles.fullAddress}>{groupAddress(address)}</Text>
@@ -295,6 +296,7 @@ export function ReceiveScreen() {
           { label: 'Agent signs the payment', state: nfcState === 'processing' ? 'active' : 'pending' },
           { label: 'Submitted to Stellar', state: 'pending' },
         ]}
+        onCancel={nfcState === 'scanning' ? cancelNfc : undefined}
       />
 
       <Toast

@@ -6,6 +6,8 @@ import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as ImagePicker from 'expo-image-picker'
 import { scanFromURLAsync } from 'expo-camera'
 import { parseQrPh } from '@/lib/qrph'
+import { readPaymentQr } from '@/lib/paymentQr'
+import { stellarService } from '@/services/stellar-service'
 import { Ionicons } from '@expo/vector-icons'
 import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { Button } from '@/components/Button'
@@ -36,6 +38,15 @@ export default function ScanQrRoute() {
       router.replace({ pathname: '/pay-qrph', params: { qr: text } })
       return
     }
+    // Refuse a code that can't be paid here (not Stellar, another network, a
+    // memo Noir can't carry) on the scanner, and keep scanning.
+    const read = readPaymentQr(text, { networkPassphrase: stellarService.passphrase })
+    if ('error' in read) {
+      setPhotoError(read.error)
+      setTimeout(() => setScanned(false), 1500)
+      return
+    }
+    setPhotoError(null)
     if (mode === 'pay') {
       router.replace({ pathname: '/send', params: { scannedAddress: text } })
       return

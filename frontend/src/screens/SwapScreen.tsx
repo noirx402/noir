@@ -117,7 +117,7 @@ export function SwapScreen() {
     setBusy(true)
     try {
       const sent = toStellarAmount(amountNum)
-      const hash = await swapTokens({ from, to, sendAmount: sent, minReceive: min, path: quote.path })
+      const { hash, received } = await swapTokens({ from, to, sendAmount: sent, minReceive: min, path: quote.path })
       setConfirm(false)
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       openReceipt(router, {
@@ -128,8 +128,9 @@ export function SwapScreen() {
         direction: 'out',
         status: 'confirmed',
         createdAt: new Date().toISOString(),
-        counterpartyLabel: 'Received at least',
-        counterparty: `${exactAmount(min)} ${swapLabel(to)}`,
+        // The exact amount when Stellar's result says it; the guaranteed minimum otherwise.
+        counterpartyLabel: received ? 'Received' : 'Received at least',
+        counterparty: `${exactAmount(Number(received ?? min))} ${swapLabel(to)}`,
         hash,
         note: 'Swapped on the Stellar DEX',
       })

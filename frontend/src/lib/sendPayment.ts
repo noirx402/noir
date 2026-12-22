@@ -30,13 +30,15 @@ export async function sendXlm(params: {
   destination: string
   amountXlm: number
   memo?: string
+  /** Absent = text memo. See stellarService.submitPayment. */
+  memoType?: 'id' | 'hash' | 'return'
   /** Activity label, e.g. "Sent · GABC…WXYZ". */
   label: string
 }): Promise<string> {
   const localId = startLocalTx({
     merchantName: params.label,
     merchantId: params.destination,
-    amountCents: Math.round(params.amountXlm * 100),
+    amountCents: params.amountXlm * 100, // unrounded: 0.0015 XLM must not read as 0.00
     direction: 'out',
   })
   try {
@@ -48,6 +50,7 @@ export async function sendXlm(params: {
       destination: params.destination,
       amount: toStellarAmount(params.amountXlm),
       memo: params.memo?.trim() || undefined,
+      memoType: params.memoType,
     })
     if ('error' in result) throw new SubmitError(result.error, result.unconfirmedHash)
     settleLocalTx(localId, { stellarTxHash: result.hash, status: 'confirmed' })
@@ -71,12 +74,13 @@ export async function sendToken(params: {
   /** Decimal string, at most 7 places. */
   amount: string
   memo?: string
+  memoType?: 'id' | 'hash' | 'return'
   label: string
 }): Promise<string> {
   const localId = startLocalTx({
     merchantName: params.label,
     merchantId: params.destination,
-    amountCents: Math.round(Number(params.amount) * 100),
+    amountCents: Number(params.amount) * 100,
     direction: 'out',
     assetCode: params.code,
   })
@@ -91,6 +95,7 @@ export async function sendToken(params: {
       assetCode: params.code,
       assetIssuer: params.issuer,
       memo: params.memo?.trim() || undefined,
+      memoType: params.memoType,
     })
     if ('error' in result) throw new SubmitError(result.error, result.unconfirmedHash)
     settleLocalTx(localId, { stellarTxHash: result.hash, status: 'confirmed' })

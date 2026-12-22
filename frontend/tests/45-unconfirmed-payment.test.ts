@@ -58,3 +58,10 @@ it('a refused payment is Failed, and a token payment keeps its token', async () 
   await expect(sendToken({ destination: 'GDEST', code: 'USDC', issuer: 'GI', amount: '2', label: 'Sent' })).rejects.toThrow('Not enough')
   expect(tx()).toMatchObject({ status: 'failed', assetCode: 'USDC' })
 })
+
+it('hands a scanned memo ID to the payment, and keeps a tiny amount’s decimals', async () => {
+  svc.submitPayment.mockResolvedValue({ hash: 'h-memo' })
+  await sendXlm({ destination: 'GDEST', amountXlm: 0.0015, memo: '1234567890', memoType: 'id', label: 'Sent' })
+  expect(svc.submitPayment).toHaveBeenLastCalledWith(expect.objectContaining({ memo: '1234567890', memoType: 'id', amount: '0.0015' }))
+  expect(tx().amountCents).toBeCloseTo(0.15)
+})

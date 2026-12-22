@@ -44,3 +44,27 @@ describe('swap helpers', () => {
     expect(rate('0', '1')).toBe(0)
   })
 })
+
+describe('swap receipt amount', () => {
+  it('reads what a strict-send swap delivered from the result XDR', async () => {
+    const sdk = await import('@stellar/stellar-sdk/axios')
+    const { swapReceived } = await import('@/services/stellar-service')
+    const { xdr } = sdk
+    const kp = sdk.Keypair.random()
+    const success = new xdr.PathPaymentStrictSendResultSuccess({
+      offers: [],
+      last: new xdr.SimplePaymentResult({ destination: xdr.PublicKey.publicKeyTypeEd25519(kp.rawPublicKey()), asset: xdr.Asset.assetTypeNative(), amount: xdr.Int64.fromString('106900000') }),
+    })
+    const opResult = xdr.OperationResult.opInner(
+      xdr.OperationResultTr.pathPaymentStrictSend(xdr.PathPaymentStrictSendResult.pathPaymentStrictSendSuccess(success)),
+    )
+    const result = new xdr.TransactionResult({
+      feeCharged: xdr.Int64.fromString('100'),
+      result: xdr.TransactionResultResult.txSuccess([opResult]),
+      ext: new xdr.TransactionResultExt(0),
+    })
+    expect(swapReceived(result.toXDR('base64'))).toBe('10.6900000')
+    expect(swapReceived(undefined)).toBeUndefined()
+    expect(swapReceived('garbage')).toBeUndefined()
+  })
+})

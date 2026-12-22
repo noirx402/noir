@@ -13,19 +13,45 @@ export function isIncomingTx(tx: Pick<Transaction, 'direction' | 'merchantName'>
   return LEGACY_INCOMING_NAMES.has(tx.merchantName)
 }
 
-/** 1000000 cents → "10,000.00" (grouping done by hand; no Intl dependency). */
+/** A swap: a path payment from this account to itself. */
+export function isSwapTx(tx: Pick<Transaction, 'swapFrom'>): boolean {
+  return !!tx.swapFrom
+}
+
+/**
+ * 1000000 cents → "10,000.00" (grouping done by hand; no Intl dependency).
+ * Below 1, up to Stellar's 7 decimals are kept, so 0.0015 XLM is "0.0015",
+ * not "0.00".
+ */
 export function formatAmount(amountCents: number): string {
   const negative = amountCents < 0
-  const fixed = (Math.abs(amountCents) / 100).toFixed(2)
+  const units = Math.abs(amountCents) / 100
+  let fixed = units.toFixed(2)
+  if (units > 0 && units < 1) {
+    const precise = units.toFixed(7).replace(/0+$/, '')
+    if (precise.split('.')[1].length > 2) fixed = precise
+  }
   const [whole, frac] = fixed.split('.')
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
   return `${negative ? '-' : ''}${grouped}.${frac}`
 }
 
 /** "+10,000.00 XLM" / "−25.00 XLM"; failed transactions moved nothing, so no sign. */
-export function formatSignedAmount(tx: Pick<Transaction, 'direction' | 'merchantName' | 'amountCents' | 'assetCode' | 'status'>): string {
-  const sign = tx.status === 'failed' ? '' : isIncomingTx(tx) ? '+' : '−'
+export function formatSignedAmount(tx: Pick<Transaction, 'direction' | 'merchantName' | 'amountCents' | 'assetCode' | 'status'> & Partial<Pick<Transaction, 'swapFrom'>>): string {
+  const sign = tx.status === 'failed' ? '' : tx.swapFrom || isIncomingTx(tx) ? '+' : '−'
   return `${sign}${formatAmount(tx.amountCents ?? 0)} ${tx.assetCode || 'XLM'}`
+}
+
+/** What a swap spent, signed: "−5.00 XLM". Empty for anything else. */
+export function formatSwapSpent(tx: Pick<Transaction, 'status'> & Partial<Pick<Transaction, 'swapFrom'>>): string {
+  if (!tx.swapFrom) return ''
+  return `${tx.status === 'failed' ? '' : '−'}${formatAmount(tx.swapFrom.amountCents)} ${tx.swapFrom.assetCode}`
+}
+
+/** "5.00 XLM → 10.69 USDC" for a swap; empty for anything else. */
+export function formatSwapPair(tx: Pick<Transaction, 'amountCents' | 'assetCode'> & Partial<Pick<Transaction, 'swapFrom'>>): string {
+  if (!tx.swapFrom) return ''
+  return `${formatAmount(tx.swapFrom.amountCents)} ${tx.swapFrom.assetCode} → ${formatAmount(tx.amountCents)} ${tx.assetCode}`
 }
 
 /**

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
+import { Button } from '@/components/Button'
 
 export interface ProcessingStep {
   label: string
@@ -19,6 +20,12 @@ interface ProcessingOverlayProps {
   steps?: ProcessingStep[]
   /** Bottom line. Defaults to the Stellar note; local work (keys, password) passes its own. */
   footnote?: string
+  /**
+   * Offers a Cancel button, also run by the phone's Back. Pass it while
+   * waiting for a card tap (stop the read there); leave it out while signing
+   * or submitting, which can't be called back.
+   */
+  onCancel?: () => void
 }
 
 /**
@@ -44,9 +51,9 @@ export function afterOverlayPaints(): Promise<void> {
  * the user sees one clear "this is happening" screen instead of a spinner
  * appended under a form they can still poke at.
  */
-export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle, steps, footnote = 'Keep the app open — this takes a few seconds on Stellar.' }: ProcessingOverlayProps) {
+export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle, steps, footnote = 'Keep the app open — this takes a few seconds on Stellar.', onCancel }: ProcessingOverlayProps) {
   return (
-    <Modal visible={visible} animationType="fade" statusBarTranslucent onRequestClose={() => { /* not dismissible */ }}>
+    <Modal visible={visible} animationType="fade" statusBarTranslucent onRequestClose={() => { onCancel?.() /* otherwise not dismissible */ }}>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: Colors.surfaceBg }]} />
       <SafeAreaView style={styles.container}>
         <View style={styles.stage} accessibilityLiveRegion="polite">
@@ -70,6 +77,7 @@ export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle
         )}
 
         <Text style={styles.footnote}>{footnote}</Text>
+        {onCancel ? <Button label="Cancel" variant="gray" onPress={onCancel} fullWidth style={styles.cancel} accessibilityLabel="Cancel and stop waiting for the card" /> : null}
       </SafeAreaView>
     </Modal>
   )
@@ -87,4 +95,5 @@ const styles = StyleSheet.create({
   stepLabel: { ...Type.body, flexShrink: 1 },
   stepLabelPending: { color: Colors.labelSecondary },
   footnote: { ...Type.footnote, alignSelf: 'stretch', textAlign: 'center' },
+  cancel: { marginTop: Spacing.md },
 })

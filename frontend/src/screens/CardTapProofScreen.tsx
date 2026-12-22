@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { View, Text, StyleSheet, TextInput, ScrollView, KeyboardAvoidingView, Platform } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -32,6 +32,7 @@ export function CardTapProofScreen() {
   const [metaKey, setMetaKey] = useState('')
   const [fileKey, setFileKey] = useState('')
   const [scanning, setScanning] = useState(false)
+  const cancelled = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -47,11 +48,15 @@ export function CardTapProofScreen() {
     )
   }
 
+  const cancelScan = () => { cancelled.current = true; void nfcService.cancelRead(); setScanning(false) }
+
   const save = async () => {
     setError(null)
+    cancelled.current = false
     setScanning(true)
     try {
       const tag = await nfcService.readTag(15_000)
+      if (cancelled.current) return
       if (!tag) throw new Error(await nfcService.noCardMessage())
       if (hashTagUid(tag.uid) !== device.deviceUidHash) throw new Error(`That isn’t ${device.label}. Tap the card this screen is for.`)
       const cfg = sunConfigFromTap({ metaReadKey: metaKey, fileReadKey: fileKey }, tag.ndefUrl)
@@ -123,7 +128,7 @@ export function CardTapProofScreen() {
           </View>
         )}
       </KeyboardAvoidingView>
-      <ProcessingOverlay visible={scanning} variant="nfc" title={`Hold ${device.label} to your phone`} subtitle="Checking its tap proof" />
+      <ProcessingOverlay visible={scanning} variant="nfc" title={`Hold ${device.label} to your phone`} subtitle="Checking its tap proof" onCancel={cancelScan} />
     </SafeAreaView>
   )
 }

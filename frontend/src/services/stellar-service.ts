@@ -223,6 +223,39 @@ export function balanceOf(account: any): BalanceResult {
   }
 }
 
+/** The memo for a payment, or undefined for none. Throws on a value Stellar would refuse. */
+export function buildMemo(value: string | undefined, type?: 'id' | 'hash' | 'return'): Memo | undefined {
+  const v = value?.trim()
+  if (!v) return undefined
+  if (!type) return Memo.text(v)
+  if (type === 'id') {
+    if (!/^\d{1,20}$/.test(v) || BigInt(v) > 18446744073709551615n) throw new Error('That memo ID isn’t a valid number.')
+    return Memo.id(v)
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(v)) throw new Error('That memo isn’t a valid 32-byte hash.')
+  return type === 'hash' ? Memo.hash(v) : Memo.return(v)
+}
+
+/**
+ * What a strict-send swap actually delivered, read from the transaction
+ * result (7-decimal string), or undefined when it can't be read.
+ */
+export function swapReceived(resultXdr: string | undefined): string | undefined {
+  if (!resultXdr) return undefined
+  try {
+    const ops = xdr.TransactionResult.fromXDR(resultXdr, 'base64').result().results() ?? []
+    for (const op of ops) {
+      const tr = op.tr()
+      if (tr.switch().name !== 'pathPaymentStrictSend') continue
+      const stroops = BigInt(tr.pathPaymentStrictSendResult().success().last().amount().toString())
+      const whole = stroops / 10_000_000n
+      const frac = (stroops % 10_000_000n).toString().padStart(7, '0')
+      return `${whole}.${frac}`
+    }
+  } catch { /* fall back to the quoted minimum */ }
+  return undefined
+}
+
 export class StellarService {
   private horizon: Horizon.Server
   private soroban: rpc.Server
@@ -344,30 +377,10 @@ export class StellarService {
     return exists
   }
 
-  async getBalance(publicKey: string): Promise<BalanceResult> {
-    try {
-      // Only successful loads are cached; the 0-balance fallback below is not.
-      return await this.balanceCache(publicKey, BALANCE_CACHE_TTL_MS, async () => {
-        const account = await withTimeout(this.horizon.loadAccount(publicKey), '[getBalance]', 12000)
-        return balanceOf(account)
-      })
-    } catch (e: any) {
-      const status = e?.response?.status ?? e?.response?.statusCode
-      const isNotFound = status === 404 || e?.name === 'NotFoundError'
-      if (!isNotFound) {
-        logger.warn(
-          `[getBalance] non-404 error for ${publicKey.slice(0, 8)}... on ${this.network}:`,
-          e?.message ?? e,
-        )
-      }
-      return { xlm: 0, subentryCount: 0, tokens: [] }
-    }
-  }
-
   /**
-   * Like getBalance, but a network failure throws instead of reading as 0 XLM.
-   * Use it where "empty" and "couldn't check" need different messages. A
-   * missing (never-funded) account is still a real 0.
+   * XLM + token balances. Only a missing (never-funded) account reads as 0;
+   * any other failure throws, so callers can keep the last known balance or
+   * say "couldn't check" instead of showing a false empty wallet.
    */
   async getBalanceStrict(publicKey: string): Promise<BalanceResult> {
     try {
@@ -407,6 +420,7 @@ export class StellarService {
         let direction: 'in' | 'out' = 'out'
         let counterparty = ''
         let label = ''
+        let swapFrom: Transaction['swapFrom']
 
         switch (r.type) {
           case 'create_account':
@@ -416,14 +430,34 @@ export class StellarService {
             label = direction === 'in' ? 'Account funded' : 'Account created'
             break
           case 'payment':
-          case 'path_payment_strict_send':
-          case 'path_payment_strict_receive':
             amount = parseFloat(r.amount)
             assetCode = r.asset_type === 'native' ? 'XLM' : r.asset_code
             direction = r.to === publicKey ? 'in' : 'out'
             counterparty = direction === 'in' ? r.from : r.to
             label = direction === 'in' ? 'Received' : 'Sent'
             break
+          case 'path_payment_strict_send':
+          case 'path_payment_strict_receive': {
+            // `amount`/`asset_*` are what arrived; `source_*` is what left.
+            const sourceCode = r.source_asset_type === 'native' ? 'XLM' : r.source_asset_code
+            const destCode = r.asset_type === 'native' ? 'XLM' : r.asset_code
+            if (r.from === publicKey && r.to === publicKey) {
+              // A swap: both sides are ours, so show what was spent and what came back.
+              amount = parseFloat(r.amount)
+              assetCode = destCode
+              direction = 'in'
+              swapFrom = { amountCents: parseFloat(r.source_amount) * 100, assetCode: sourceCode }
+              label = `Swapped ${sourceCode} → ${destCode}`
+              break
+            }
+            direction = r.to === publicKey ? 'in' : 'out'
+            // Outgoing: what left this account, not what the recipient got.
+            amount = parseFloat(direction === 'in' ? r.amount : (r.source_amount ?? r.amount))
+            assetCode = direction === 'in' ? destCode : (r.source_amount ? sourceCode : destCode)
+            counterparty = direction === 'in' ? r.from : r.to
+            label = direction === 'in' ? 'Received' : 'Sent'
+            break
+          }
           case 'invoke_host_function': {
             const change = (r.asset_balance_changes ?? []).find(
               (c: any) => c.from === publicKey || c.to === publicKey,
@@ -448,12 +482,14 @@ export class StellarService {
           merchantName: short ? `${label} · ${short}` : label,
           userId: publicKey,
           deviceId: '',
-          amountCents: Math.round(amount * 100),
+          // Not rounded to cents: a 0.0015 XLM payment must not read as 0.00.
+          amountCents: amount * 100,
           assetCode: assetCode as AssetCode,
           status: r.transaction_successful === false ? 'failed' : 'confirmed',
           errorMessage: null,
           createdAt: r.created_at,
           direction,
+          ...(swapFrom ? { swapFrom } : {}),
         })
       }
       return out
@@ -481,10 +517,17 @@ export class StellarService {
     amount: string
     assetCode?: string
     assetIssuer?: string
-    /** Optional MEMO_TEXT. Stellar caps this at 28 bytes; longer text is rejected. */
+    /** Optional memo. Text is capped at 28 bytes by Stellar; longer text is rejected. */
     memo?: string
+    /**
+     * Absent = MEMO_TEXT. 'id' takes a decimal uint64 string; 'hash' and
+     * 'return' take 64 hex characters (exchanges credit deposits by these).
+     */
+    memoType?: 'id' | 'hash' | 'return'
   }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
+      // Build the memo first: a bad one must stop the payment, never be dropped.
+      const memo = buildMemo(params.memo, params.memoType)
       const sourceKp = Keypair.fromSecret(params.sourceSecret)
       const sourcePub = sourceKp.publicKey()
 
@@ -522,8 +565,7 @@ export class StellarService {
         }),
       )
 
-      const memoText = params.memo?.trim()
-      if (memoText) builder.addMemo(Memo.text(memoText))
+      if (memo) builder.addMemo(memo)
 
       const tx = builder.build()
 
@@ -585,7 +627,7 @@ export class StellarService {
    */
   async submitSwap(params: {
     sourceSecret: string; from: SwapAsset; to: SwapAsset; sendAmount: string; minReceive: string; path: SwapAsset[]
-  }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
+  }): Promise<{ hash: string; received?: string } | { error: string; unconfirmedHash?: string }> {
     try {
       const kp = Keypair.fromSecret(params.sourceSecret)
       const account: any = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[submitSwap]', 12000)
@@ -605,9 +647,10 @@ export class StellarService {
       }))
       const tx = builder.build()
       tx.sign(kp)
-      const result = await withTimeout(this.horizon.submitTransaction(tx), '[submitSwap]', 20000)
+      const result: any = await withTimeout(this.horizon.submitTransaction(tx), '[submitSwap]', 20000)
       this.invalidateBalance(kp.publicKey())
-      return { hash: result.hash }
+      const received = swapReceived(result?.result_xdr)
+      return received ? { hash: result.hash, received } : { hash: result.hash }
     } catch (err: any) {
       return { error: swapErrorText(err) }
     }

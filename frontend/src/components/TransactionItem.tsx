@@ -5,7 +5,7 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import * as Haptics from 'expo-haptics'
 import { useRouter } from 'expo-router'
 import { Transaction } from '@/types'
-import { isIncomingTx, formatAmount, formatSignedAmount, txTitle } from '@/lib/txFormat'
+import { isIncomingTx, isSwapTx, formatAmount, formatSignedAmount, formatSwapPair, formatSwapSpent, txTitle } from '@/lib/txFormat'
 import { txCounterparty } from '@/components/ui/format'
 import { Colors, Spacing, Type, Layout, FontScaleCap } from '@/constants/theme'
 
@@ -27,8 +27,9 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
   const FALLBACK_CONFIG = { color: Colors.mutedWhite, icon: 'help-circle-outline' as const, label: 'Unknown' }
 
   const config = statusConfig[transaction.status] ?? FALLBACK_CONFIG
-  const amountStr = `${formatAmount(transaction.amountCents)} ${transaction.assetCode}`
-  const isIncoming = isIncomingTx(transaction)
+  const swap = isSwapTx(transaction)
+  const amountStr = swap ? formatSwapPair(transaction) : `${formatAmount(transaction.amountCents)} ${transaction.assetCode}`
+  const isIncoming = !swap && isIncomingTx(transaction)
 
   const handlePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
@@ -42,7 +43,7 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
   const failed = transaction.status === 'failed'
   const time = new Date(transaction.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
   const title = txTitle(transaction)
-  const direction = isIncoming ? 'Received' : 'Sent'
+  const direction = swap ? 'Swapped' : isIncoming ? 'Received' : 'Sent'
   const amountColor = failed ? Colors.labelSecondary : isIncoming ? Colors.success : Colors.white
 
   return (
@@ -55,7 +56,7 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
       testID={testID}
     >
       <View style={[styles.iconWrap, { backgroundColor: failed ? Colors.fillTertiary : isIncoming ? `${Colors.success}26` : Colors.groupedBg }]}>
-        <Ionicons name={failed ? 'close' : isIncoming ? 'arrow-down' : 'arrow-up'} size={18} color={failed ? Colors.danger : isIncoming ? Colors.success : Colors.white} />
+        <Ionicons name={failed ? 'close' : swap ? 'swap-horizontal' : isIncoming ? 'arrow-down' : 'arrow-up'} size={18} color={failed ? Colors.danger : isIncoming ? Colors.success : Colors.white} />
       </View>
       <View style={styles.info}>
         <Text style={styles.merchant} numberOfLines={1}>{title}</Text>
@@ -63,6 +64,7 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
       </View>
       <View style={styles.amountSection}>
         <Text style={[styles.amount, { color: amountColor }, failed && styles.struck]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={FontScaleCap.row}>{formatSignedAmount(transaction)}</Text>
+        {swap ? <Text style={styles.status} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.row}>{formatSwapSpent(transaction)}</Text> : null}
         {transaction.status !== 'confirmed' && <Text style={[styles.status, { color: config.color }]}>{config.label}</Text>}
       </View>
       <View style={styles.separator} />

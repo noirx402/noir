@@ -25,6 +25,7 @@ import { authenticateWithDevice } from '@/services/biometrics'
 import { logger } from '@/lib/logger'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
+import { useBackTo } from '@/hooks/useBackTo'
 
 // react-native-webview 14 intersects its iOS/Android/Windows prop types, which
 // collapse to `never` under our TS config. The component is fine at runtime;
@@ -342,6 +343,15 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
       setSigning(false)
     }
   }
+
+  // The phone's Back goes back a page while the site has history, then closes
+  // the browser, instead of leaving the tab with the page lost.
+  const backRef = useRef({ canGoBack: false, onClose })
+  backRef.current = { canGoBack: nav.back, onClose }
+  useBackTo(true, () => {
+    if (backRef.current.canGoBack) web.current?.goBack()
+    else backRef.current.onClose()
+  })
 
   const onNav = (e: WebViewNavigation) => {
     setNav({ url: e.url, title: e.title, back: e.canGoBack, fwd: e.canGoForward })

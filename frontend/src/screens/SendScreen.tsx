@@ -19,14 +19,15 @@ import { GroupedRow, GroupedSection, ListControl, ListRow } from '@/components/u
 import { Button } from '@/components/Button'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { ErrorMessage } from '@/components/ErrorMessage'
-import { SignSheet } from '@/components/popup/Popup'
+import { SignSheet, PopupWarning } from '@/components/popup/Popup'
 import { KeyboardAwareScreen } from '@/components/KeyboardAwareScreen'
 import { useAppStore } from '@/store/useAppStore'
 import { knownAsset } from '@/domain/assets'
 import { readCardHash, resolveCardRecipient } from '@/lib/cardTap'
 import { nfcService } from '@/services/nfc'
 import { sendXlm, sendToken } from '@/lib/sendPayment'
-import { parsePaymentQr } from '@/lib/paymentQr'
+import { readPaymentQr, memoTypeLabel, type PaymentMemoType } from '@/lib/paymentQr'
+import { useBackTo } from '@/hooks/useBackTo'
 import { formatListAmount } from '@/components/ui/format'
 import { Segmented } from '@/components/ui/Segmented'
 import { stellarService } from '@/services/stellar-service'
@@ -55,6 +56,10 @@ export function SendScreen() {
   const [recipient, setRecipient] = useState('')
   const [recipientTouched, setRecipientTouched] = useState(false)
   const [note, setNote] = useState('')
+  // A memo from a payment-request QR that isn't text (an exchange's memo ID or
+  // hash). It is sent exactly as scanned and can't be edited, only cleared by
+  // choosing another recipient.
+  const [qrMemo, setQrMemo] = useState<{ value: string; type: PaymentMemoType } | null>(null)
   const [step, setStep] = useState<'amount' | 'recipient' | 'review'>('amount')
   const [showConfirm, setShowConfirm] = useState(false)
   const [sending, setSending] = useState(false)
@@ -85,12 +90,16 @@ export function SendScreen() {
     const raw = params?.scannedAddress as string | undefined
     if (!raw) return
     router.setParams({ scannedAddress: undefined })
-    const req = parsePaymentQr(raw)
-    if (!req) {
-      setError('That QR code isn’t a Stellar address or payment request.')
-      setStep('recipient')
+    const read = readPaymentQr(raw, { networkPassphrase: stellarService.passphrase })
+    if ('error' in read) {
+      // Refused: nothing from the code is used. Stay put, or ask for an amount
+      // first, so the screen never says "Sending 0 XLM".
+      setError(read.error)
+      const entered = parseFloat(amount) || 0
+      if (entered <= 0 || step === 'review') setStep(entered > 0 ? 'recipient' : 'amount')
       return
     }
+    const req = read.request
     if (req.asset) {
       const held = balance.tokens?.find((t) => t.code === req.asset!.code && t.issuer === req.asset!.issuer)
       if (!held) {
@@ -106,7 +115,9 @@ export function SendScreen() {
     setRecipientLabel(null)
     setRecipient(req.destination)
     setRecipientTouched(true)
-    if (req.memo) setNote(req.memo)
+    setQrMemo(req.memo && req.memoType ? { value: req.memo, type: req.memoType } : null)
+    if (req.memo && !req.memoType) setNote(req.memo)
+    else if (req.memoType) setNote('')
     if (req.amount) setAmount(req.amount)
     setStep(req.amount || parseFloat(amount) > 0 ? 'review' : 'amount')
   }, [params?.scannedAddress])
@@ -130,13 +141,22 @@ export function SendScreen() {
   const insufficientFunds = amountNum > spendable || (!!token && noFeeXlm)
 
   const trimmedRecipient = recipient.trim()
-  const recipientValid = isValidStellarAddress(trimmedRecipient)
+  const ownAddress = !!user?.stellarPublicKey && trimmedRecipient === user.stellarPublicKey
+  const recipientValid = isValidStellarAddress(trimmedRecipient) && !ownAddress
+  // Say why as soon as a full-length address is wrong, not only after the field loses focus.
   const recipientError =
-    recipientTouched && trimmedRecipient.length > 0 && !recipientValid
-      ? 'That is not a valid Stellar address. It should start with G and be 56 characters.'
-      : null
+    ownAddress
+      ? 'That’s your own address. Sending to yourself only costs a fee. Choose another recipient.'
+      : (recipientTouched || trimmedRecipient.length >= 56) && trimmedRecipient.length > 0 && !recipientValid
+        ? 'That is not a valid Stellar address. It should start with G and be 56 characters.'
+        : null
+  // Paying a token back to its issuer destroys it: the issuer doesn't hold its own token.
+  const toIssuer = !!token && trimmedRecipient === token.issuer
+  const issuerWarning = toIssuer ? `This address is the issuer of ${code}. Sending ${code} to its issuer burns it: it leaves circulation and you won’t get it back.` : null
 
-  const memoValid = isValidMemoText(note)
+  const memoValid = !!qrMemo || isValidMemoText(note)
+  /** What goes in the memo field: the scanned non-text memo, or the typed note. */
+  const memoValue = qrMemo ? qrMemo.value : note
   const total = amountNum + BASE_FEE_XLM
   const totalText = token ? `${amountText} + ${toStellarAmount(BASE_FEE_XLM)} XLM fee` : `${exactAmount(total)} XLM`
   /** Why this amount can't be sent, and what to do about it. */
@@ -164,11 +184,16 @@ export function SendScreen() {
    * linking does, and look up who owns it in device_registry. Your own card
    * is refused: it is topped up instead (the "Your cards" list).
    */
+  const nfcCancelled = useRef(false)
+  const cancelNfc = () => { nfcCancelled.current = true; void nfcService.cancelRead(); setNfcState('idle') }
+
   const handleTapRecipient = async () => {
     setError(null)
+    nfcCancelled.current = false
     setNfcState('scanning')
     try {
       const card = await readCardHash()
+      if (nfcCancelled.current) return
       if (!card) {
         setError(await nfcService.noCardMessage())
         return
@@ -178,6 +203,7 @@ export function SendScreen() {
       const to = await resolveCardRecipient(card.hash, devices, user.stellarPublicKey)
       setRecipient(to.address)
       setRecipientLabel(to.label)
+      setQrMemo(null)
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
       setRecipientTouched(true)
       setStep('review')
@@ -190,6 +216,7 @@ export function SendScreen() {
 
   const handleSelectRecipient = (addr: string) => {
     setRecipientLabel(null)
+    setQrMemo(null)
     setRecipient(addr)
     setRecipientTouched(true)
     setStep('review')
@@ -198,7 +225,7 @@ export function SendScreen() {
   const handleReview = () => {
     setRecipientTouched(true)
     if (!recipientValid) {
-      setError('Enter a valid Stellar address before continuing.')
+      setError(ownAddress ? null : 'Enter a valid Stellar address before continuing.')
       return
     }
     setError(null)
@@ -206,6 +233,7 @@ export function SendScreen() {
   }
 
   const handleSend = async () => {
+    if (!recipientValid) return
     setShowConfirm(false)
     setSending(true)
     setError(null)
@@ -222,9 +250,9 @@ export function SendScreen() {
               ? `The issuer hasn’t approved that account to hold ${code}.`
               : `That account hasn’t added ${code} yet, so it can’t receive it. Ask them to add the token first.`)
         }
-        hash = await sendToken({ destination: trimmedRecipient, code: token.code, issuer: token.issuer, amount: toStellarAmount(amountNum), memo: note, label })
+        hash = await sendToken({ destination: trimmedRecipient, code: token.code, issuer: token.issuer, amount: toStellarAmount(amountNum), memo: memoValue, memoType: qrMemo?.type, label })
       } else {
-        hash = await sendXlm({ destination: trimmedRecipient, amountXlm: amountNum, memo: note, label })
+        hash = await sendXlm({ destination: trimmedRecipient, amountXlm: amountNum, memo: memoValue, memoType: qrMemo?.type, label })
       }
       setShowConfirm(false)
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
@@ -239,7 +267,7 @@ export function SendScreen() {
         counterpartyLabel: 'To',
         counterparty: trimmedRecipient,
         hash,
-        note: note.trim() ? `Memo: ${note.trim()}` : undefined,
+        note: qrMemo ? `${memoTypeLabel(qrMemo.type)}: ${qrMemo.value}` : note.trim() ? `Memo: ${note.trim()}` : undefined,
       })
     } catch (e: any) {
       setError(humanizeStellarError(e))
@@ -254,6 +282,10 @@ export function SendScreen() {
   const linked = devices.filter((d) => !!d.agentPublicKey)
 
   const editPayment = () => { setSendFailed(null); setError(null); setStep('review') }
+
+  // The phone's Back steps back inside Send (Review → recipient → amount)
+  // instead of dropping the payment.
+  useBackTo(!sendFailed && step !== 'amount', () => setStep((s) => (s === 'review' ? 'recipient' : 'amount')))
 
   if (sendFailed) {
     // No answer is not a refusal: the payment may still settle, so never say
@@ -368,7 +400,7 @@ export function SendScreen() {
               multiline
               scrollEnabled={false}
               submitBehavior="blurAndSubmit"
-              onChangeText={(text) => { setError(null); setRecipientLabel(null); setRecipient(text.replace(/[\r\n]/g, '')) }}
+              onChangeText={(text) => { setError(null); setRecipientLabel(null); setQrMemo(null); setRecipient(text.replace(/[\r\n]/g, '')) }}
               onBlur={() => setRecipientTouched(true)}
               placeholder="Stellar address"
               placeholderTextColor={Colors.labelTertiary}
@@ -423,6 +455,7 @@ export function SendScreen() {
             { label: 'Review payment', state: 'pending' },
           ]}
           footnote="Nothing is sent until you confirm on the next screen."
+          onCancel={nfcState === 'scanning' ? cancelNfc : undefined}
         />
       </KeyboardAwareScreen>
     )
@@ -445,6 +478,11 @@ export function SendScreen() {
         <GroupedSection style={styles.totalGroup}>
           <GroupedRow label="Total" value={totalText} emphasis />
         </GroupedSection>
+        {qrMemo ? (
+          <GroupedSection header="Memo" footer="From the payment request. The recipient needs it to credit this payment, so it’s sent exactly as scanned.">
+            <GroupedRow label={memoTypeLabel(qrMemo.type)} value={qrMemo.value} copy={qrMemo.value} mono />
+          </GroupedSection>
+        ) : (
         <GroupedSection header="Note" footer="Optional. Sent as a Stellar memo, which anyone can read.">
           <View style={styles.noteField}>
             <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
@@ -460,7 +498,10 @@ export function SendScreen() {
             <Text style={[styles.noteCount, !memoValid && styles.noteCountError]}>{memoByteLength(note)}/{MEMO_TEXT_MAX_BYTES}</Text>
           </View>
         </GroupedSection>
+        )}
         {!memoValid ? <ErrorMessage message={`That note is too long. Keep it under ${MEMO_TEXT_MAX_BYTES} characters (emoji and accents count as more than one).`} variant="inline" /> : null}
+        {issuerWarning ? <PopupWarning text={issuerWarning} tone="danger" /> : null}
+        {recipientError ? <ErrorMessage message={recipientError} variant="inline" /> : null}
         {limitText ? <ErrorMessage message={limitText} variant="inline" /> : null}
         {error ? <ErrorMessage message={error} variant="inline" /> : null}
       </ScrollView>
@@ -473,12 +514,13 @@ export function SendScreen() {
         title={`Send ${amountText}?`}
         // The rows shorten addresses, so the full one is spelled out here.
         message={`To ${groupAddress(trimmedRecipient)}`}
-        warning="Stellar payments are final. Check the address: a payment can’t be reversed."
+        warning={issuerWarning ?? 'Stellar payments are final. Check the address: a payment can’t be reversed.'}
+        tone={issuerWarning ? 'danger' : undefined}
         details={[
           ...(recipientLabel ? [{ label: 'Recipient', value: recipientLabel }] : []),
           { label: 'Network fee', value: `${toStellarAmount(BASE_FEE_XLM)} XLM` },
           ...(token ? [{ label: 'Token issuer', value: `${token.issuer.slice(0, 6)}…${token.issuer.slice(-6)}`, mono: true }] : []),
-          ...(note.trim() ? [{ label: 'Public note', value: note.trim() }] : []),
+          ...(qrMemo ? [{ label: memoTypeLabel(qrMemo.type), value: qrMemo.value, mono: true }] : note.trim() ? [{ label: 'Public note', value: note.trim() }] : []),
           { label: 'Total', value: totalText, emphasis: true },
         ]}
         signLabel="Sign & send"

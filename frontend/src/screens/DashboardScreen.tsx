@@ -23,7 +23,7 @@ import { ListSection, ListRow } from '@/components/ui/List'
 import { Segmented } from '@/components/ui/Segmented'
 import { stellarService } from '@/services/stellar-service'
 import { Transaction } from '@/types'
-import { isIncomingTx, formatSignedAmount, txTitle } from '@/lib/txFormat'
+import { isIncomingTx, isSwapTx, formatSignedAmount, formatSwapPair, formatSwapSpent, txTitle } from '@/lib/txFormat'
 import { formatListAmount, shortWhen, txCounterparty } from '@/components/ui/format'
 import { NetworkPicker } from '@/components/NetworkPicker'
 import { WalletSwitcher } from '@/components/WalletSwitcher'
@@ -448,20 +448,22 @@ function Action({ label, children, onPress, primary, disc = 52 }: { label: strin
 
 const ActivityRow = memo(function ActivityRow({ tx, onPress, last }: { tx: Transaction; onPress: () => void; last?: boolean }) {
   if (!tx || typeof tx !== 'object') return null
-  const incoming = isIncomingTx(tx)
+  const swap = isSwapTx(tx)
+  const incoming = !swap && isIncomingTx(tx)
   const failed = tx.status === 'failed'
-  const direction = incoming ? 'Received' : 'Sent'
+  const direction = swap ? 'Swapped' : incoming ? 'Received' : 'Sent'
   const when = shortWhen(tx.createdAt)
   const status = tx.status === 'confirmed' ? '' : ` · ${tx.status.charAt(0).toUpperCase()}${tx.status.slice(1)}`
   return (
     <ListRow
-      iconNode={<Ionicons name={failed ? 'close' : incoming ? 'arrow-down' : 'arrow-up'} size={18} color={failed ? Colors.danger : incoming ? Colors.success : Colors.white} />}
+      iconNode={<Ionicons name={failed ? 'close' : swap ? 'swap-horizontal' : incoming ? 'arrow-down' : 'arrow-up'} size={18} color={failed ? Colors.danger : incoming ? Colors.success : Colors.white} />}
       iconColor={failed ? Colors.danger : incoming ? Colors.success : undefined}
       tileColor={failed || incoming ? undefined : Colors.elevatedBg}
       title={txTitle(tx)}
       subtitle={`${txCounterparty(tx) || direction} · ${when}${status}`}
-      accessibilityLabel={`${txTitle(tx)}, ${direction} ${formatSignedAmount(tx)}, ${when}${status}`}
+      accessibilityLabel={swap ? `${direction} ${formatSwapPair(tx)}, ${when}${status}` : `${txTitle(tx)}, ${direction} ${formatSignedAmount(tx)}, ${when}${status}`}
       value={formatSignedAmount(tx)}
+      valueSub={swap ? formatSwapSpent(tx) : undefined}
       valueColor={failed ? Colors.labelSecondary : incoming ? Colors.success : Colors.white}
       onPress={onPress}
       last={last}

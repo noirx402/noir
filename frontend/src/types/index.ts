@@ -62,6 +62,11 @@ export interface Transaction {
   createdAt: string
   /** Set for on-chain history; older local/backend records omit it. */
   direction?: 'in' | 'out'
+  /**
+   * A swap (a path payment from this account to itself): what was spent.
+   * `amountCents`/`assetCode` then hold what was received.
+   */
+  swapFrom?: { amountCents: number; assetCode: string }
 }
 
 export interface Balance {

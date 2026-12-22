@@ -6,7 +6,7 @@ import { AppConfig } from '@/constants/config'
 import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { spendableBalance, minimumBalance, toStellarAmount } from '@/lib/stellarAccount'
-import { KNOWN_ASSETS, type AssetRef } from '@/domain/assets'
+import { KNOWN_ASSETS, usdStablecoins, type AssetRef } from '@/domain/assets'
 
 const SecureStore = {
   getItemAsync: secureGetItem,
@@ -182,9 +182,10 @@ export const DEFAULT_CARD_PER_PAYMENT = CARD_LIMITS.USDC.perPayment
 export const DEFAULT_CARD_DAILY = CARD_LIMITS.USDC.daily
 
 /** The starting policy for a card that holds `choice`: its token contract and default limits. */
-export function defaultCardPolicy(choice: CardTokenChoice): AgentPolicyInput {
-  const l = CARD_LIMITS[choice]
-  const token = choice === 'XLM' ? tokenContractOf('native') : tokenContractOf(defaultCardAsset())
+export function defaultCardPolicy(choice: CardTokenChoice | AssetRef): AgentPolicyInput {
+  // Any verified US-dollar stablecoin (USDT, PYUSD…) gets the dollar limits.
+  const l = CARD_LIMITS[typeof choice === 'string' ? choice : 'USDC']
+  const token = choice === 'XLM' ? tokenContractOf('native') : tokenContractOf(typeof choice === 'string' ? defaultCardAsset() : choice)
   return { ...buildAgentPolicy({ maxAmountXlm: l.perPayment, dailyXlm: l.daily, expiryDays: 0 }), token }
 }
 
@@ -1412,7 +1413,9 @@ export const x402 = {
    */
   async claimPayments(walletSecret: string, token?: string): Promise<string> {
     const pub = Keypair.fromSecret(walletSecret).publicKey()
-    const tokens = token ? [token] : [tokenContractOf('native'), tokenContractOf(defaultCardAsset())].filter((t, i, a) => a.indexOf(t) === i)
+    const net = stellarService.networkName === 'mainnet' ? 'mainnet' : 'testnet'
+    const tokens = token ? [token] : [tokenContractOf('native'), tokenContractOf(defaultCardAsset()), ...usdStablecoins(net).map((a) => tokenContractOf(a))]
+      .filter((t, i, a) => a.indexOf(t) === i)
     const hashes: string[] = []
     let lastError: unknown = null
     for (const t of tokens) {

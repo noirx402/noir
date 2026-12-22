@@ -4,13 +4,13 @@ import {
   type NoirAgentClient, type NoirOperation, type NoirEventType,
 } from '@noirx402/agent-sdk'
 import { presentedKey, type ApiKeyRecord, type KeyStore, type Scope } from './keys.js'
-import type { RateLimiter } from './ratelimit.js'
-import { checkWebhookUrl, isEventType, type WebhookHub } from './webhooks.js'
+import { rateKeyForIp, type RateLimiter } from './ratelimit.js'
+import { checkWebhookUrl, isEventType, MAX_WEBHOOKS_PER_KEY, type WebhookHub } from './webhooks.js'
 import { ownerAuthFrom, RelayError, type PaymentRelay } from './relay.js'
 import { bridgeErrorFrom, type GaianBridge } from './gaianRoutes.js'
 
 export type NoirApiClient = Pick<NoirAgentClient,
-  'config' | 'getPolicy' | 'getDeviceOwner' | 'getEscrowBalance' | 'getPendingBalance' | 'listDevices' | 'getPeriodRemaining' |
+  'config' | 'getPolicy' | 'getDeviceOwner' | 'getEscrowBalance' | 'getPendingBalance' | 'getPendingCount' | 'listDevices' | 'getPeriodRemaining' |
   'checkPayment' | 'prepare' | 'submit' | 'getEvents'>
 
 export interface AppOptions {
@@ -32,9 +32,25 @@ export interface AppOptions {
   relay?: PaymentRelay
   /** Pay QR codes through Gaian. Its routes use the wallet's Stellar signature, not API keys. */
   gaian?: GaianBridge
+  /** Per-client and whole-server requests per minute for the relay and Gaian routes (defaults below). */
+  routeLimits?: Partial<typeof ROUTE_LIMITS>
+  /** Where upstream error details go (default console.error). Never sent to callers. */
+  logError?: (where: string, err: unknown) => void
+}
+
+/** Requests per minute: per client (IPv4 address or IPv6 /64) and for all clients together. */
+export const ROUTE_LIMITS = {
+  relayPerClient: 240,
+  relayGlobal: 20_000,
+  gaianPerClient: 60,
+  gaianGlobal: 3_000,
 }
 
 const MAX_BODY = 64 * 1024
+/** A signed payment request is well under 1 KB; a result is smaller still. */
+const MAX_RELAY_BODY = 2 * 1024
+/** How much of an oversized body is read and thrown away before the socket is cut. */
+const DRAIN_LIMIT = 1024 * 1024
 
 class HttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message) }
@@ -133,8 +149,13 @@ function routes(o: AppOptions): Route[] {
     r('GET', '/v1/wallets/:address/devices', 'read', async ({ params }) =>
       ({ devices: await client.listDevices(account(params[0], 'address')) })),
 
-    r('GET', '/v1/merchants/:address/pending', 'read', async ({ params }) =>
-      ({ pending: await client.getPendingBalance(account(params[0], 'address')) })),
+    // Pending tap payments are kept per token: ?token=<token contract id> is required.
+    r('GET', '/v1/merchants/:address/pending', 'read', async ({ params, query }) => {
+      const merchant = account(params[0], 'address')
+      const token = account(query.get('token') ?? '', 'token')
+      const [pending, count] = await Promise.all([client.getPendingBalance(merchant, token), client.getPendingCount(merchant, token)])
+      return { pending, count }
+    }),
 
     r('POST', '/v1/payments/check', 'read', async ({ body }) => {
       const b = await body()
@@ -173,6 +194,9 @@ function routes(o: AppOptions): Route[] {
       if (typeof b.url !== 'string') throw bad('url is required')
       const urlErr = checkWebhookUrl(b.url, !!o.allowInsecureWebhooks)
       if (urlErr) throw bad(urlErr)
+      if (hub.countFor(key.id) >= MAX_WEBHOOKS_PER_KEY) {
+        throw new HttpError(409, 'too_many_webhooks', `A key can hold at most ${MAX_WEBHOOKS_PER_KEY} webhooks; delete one first`)
+      }
       let types: NoirEventType[] | undefined
       if (b.types !== undefined) {
         if (!Array.isArray(b.types) || !b.types.every(isEventType)) throw bad('types must be a list of Noir event types')
@@ -206,15 +230,25 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
   res.end(body)
 }
 
-function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** decodeURIComponent, with a malformed escape as a 400 rather than a crash into a 500. */
+function decodeParam(v: string): string {
+  try { return decodeURIComponent(v) } catch { throw bad('Malformed URL escape') }
+}
+
+function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => {
       size += c.length
-      if (size > MAX_BODY) { reject(new HttpError(413, 'payload_too_large', 'Body over 64 KB')); req.destroy() } else chunks.push(c)
+      if (size <= max) chunks.push(c)
+      // Over the cap: answer 413 and discard the rest unread, so the client
+      // still gets the answer; cut the connection only if it keeps going.
+      else if (size - c.length <= max) reject(new HttpError(413, 'payload_too_large', `Body over ${Math.round(max / 1024)} KB`))
+      else if (size > DRAIN_LIMIT) req.destroy()
     })
     req.on('end', () => {
+      if (size > max) return
       if (size === 0) return resolve({})
       try {
         const v = JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -226,19 +260,15 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   })
 }
 
-const RELAY_RATE_PER_MIN = 240
-const GAIAN_RATE_PER_MIN = 60
-
 async function relayRoute(relay: PaymentRelay, req: IncomingMessage, url: URL): Promise<unknown> {
   const p = url.pathname
   let m: RegExpExecArray | null
   if (p === '/v1/relay/requests' && req.method === 'POST') {
-    const b = await readBody(req)
-    return relay.submit(b as never)
+    return relay.submit(await readBody(req, MAX_RELAY_BODY))
   }
   if ((m = /^\/v1\/relay\/requests\/([0-9a-f]{32})$/.exec(p)) && req.method === 'GET') return relay.status(m[1])
   if ((m = /^\/v1\/relay\/requests\/([0-9a-f]{32})\/result$/.exec(p)) && req.method === 'POST') {
-    const b = await readBody(req)
+    const b = await readBody(req, MAX_RELAY_BODY)
     const result = b.status === 'paid'
       ? { status: 'paid' as const, txHash: String(b.txHash ?? '') }
       : b.status === 'declined' ? { status: 'declined' as const, reason: typeof b.reason === 'string' ? b.reason : undefined } : null
@@ -246,7 +276,7 @@ async function relayRoute(relay: PaymentRelay, req: IncomingMessage, url: URL): 
     return relay.report(m[1], result, ownerAuthFrom(req.headers))
   }
   if ((m = /^\/v1\/relay\/devices\/([^/]+)\/requests$/.exec(p)) && req.method === 'GET') {
-    return { requests: await relay.pendingFor(device(decodeURIComponent(m[1]), 'device hash'), ownerAuthFrom(req.headers)) }
+    return { requests: await relay.pendingFor(device(decodeParam(m[1]), 'device hash'), ownerAuthFrom(req.headers)) }
   }
   throw new HttpError(404, 'not_found', 'No such relay endpoint')
 }
@@ -264,6 +294,13 @@ export function clientIp(req: IncomingMessage, trustProxyHops = 0): string {
 export function createApp(o: AppOptions) {
   const table = routes(o)
   const cors = new Set(o.corsOrigins ?? [])
+  const lim = { ...ROUTE_LIMITS, ...o.routeLimits }
+  const logError = o.logError ?? ((where: string, e: unknown) => console.error(`[${where}] upstream error:`, (e as Error)?.message ?? e))
+  /** Per-client bucket first, then the group's shared one; either can refuse. */
+  const takeGroup = (group: string, req: IncomingMessage, perClient: number, global: number) => {
+    const one = o.limiter.take(`${group}:${rateKeyForIp(clientIp(req, o.trustProxyHops))}`, perClient)
+    return one.ok ? o.limiter.take(`${group}:*`, global) : one
+  }
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://noir.local')
@@ -285,25 +322,25 @@ export function createApp(o: AppOptions) {
     if (url.pathname === '/v1/health') return send(res, 200, { ok: true }, corsHeaders)
 
     if (o.relay && url.pathname.startsWith('/v1/relay/')) {
-      const limit = o.limiter.take(`relay:${clientIp(req, o.trustProxyHops)}`, RELAY_RATE_PER_MIN)
+      const limit = takeGroup('relay', req, lim.relayPerClient, lim.relayGlobal)
       if (!limit.ok) return send(res, 429, { error: { code: 'rate_limited', message: 'Too many requests' } }, { ...corsHeaders, 'Retry-After': String(limit.retryAfterSec) })
       try {
         return send(res, 200, await relayRoute(o.relay, req, url), corsHeaders)
       } catch (e) {
         if (e instanceof RelayError || e instanceof HttpError) return send(res, e.status, { error: { code: e.code, message: e.message } }, corsHeaders)
         // Details go to the log, not to the caller.
-        console.error('[relay] upstream error:', (e as Error)?.message ?? e)
+        logError('relay', e)
         return send(res, 502, { error: { code: 'upstream_error', message: 'Couldn’t reach Stellar. Try again.' } }, corsHeaders)
       }
     }
 
     if (o.gaian && url.pathname.startsWith('/v1/gaian/')) {
-      const limit = o.limiter.take(`gaian:${clientIp(req, o.trustProxyHops)}`, GAIAN_RATE_PER_MIN)
+      const limit = takeGroup('gaian', req, lim.gaianPerClient, lim.gaianGlobal)
       if (!limit.ok) return send(res, 429, { error: { code: 'rate_limited', message: 'Too many requests' } }, { ...corsHeaders, 'Retry-After': String(limit.retryAfterSec) })
       try {
         return send(res, 200, await o.gaian.handle(req, url), corsHeaders)
       } catch (e) {
-        const err = bridgeErrorFrom(e)
+        const err = bridgeErrorFrom(e, logError)
         return send(res, err.status, { error: { code: err.code, message: err.message } }, corsHeaders)
       }
     }
@@ -331,7 +368,7 @@ export function createApp(o: AppOptions) {
     }
 
     try {
-      const params = route.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent)
+      const params = route.pattern.exec(url.pathname)!.slice(1).map(decodeParam)
       const data = await route.handler({ key, params, query: url.searchParams, body: () => readBody(req) })
       send(res, 200, data, rlHeaders)
     } catch (e) {
@@ -339,7 +376,9 @@ export function createApp(o: AppOptions) {
       if (e instanceof NoirContractError) {
         return send(res, 422, { error: { code: 'contract_refused', contractError: e.errorName, message: e.message } }, rlHeaders)
       }
-      send(res, 502, { error: { code: 'upstream_error', message: String((e as Error)?.message ?? e) } }, rlHeaders)
+      // RPC/network details go to the log, not to the caller.
+      logError('api', e)
+      send(res, 502, { error: { code: 'upstream_error', message: 'Couldn’t reach Stellar. Try again.' } }, rlHeaders)
     }
   }
 }

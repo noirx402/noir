@@ -60,9 +60,9 @@ beforeAll(async () => {
 })
 afterAll(() => { server.close() })
 
-async function as(kp: Keypair, method: 'GET' | 'POST', path: string, body?: unknown, tamper?: (h: Record<string, string>) => void) {
+async function as(kp: Keypair, method: 'GET' | 'POST', path: string, body?: unknown, tamper?: (h: Record<string, string>) => void, at = Date.now()) {
   const raw = body === undefined ? '' : JSON.stringify(body)
-  const headers = relayAuthHeaders(kp.secret(), 'gaian', requestAuthSubject(method, path, raw))
+  const headers = relayAuthHeaders(kp.secret(), 'gaian', requestAuthSubject(method, path, raw), at)
   tamper?.(headers)
   const res = await fetch(base + path, { method, headers: { ...headers, ...(raw ? { 'Content-Type': 'application/json' } : {}) }, body: raw || undefined })
   return { status: res.status, json: await res.json() as any }
@@ -80,7 +80,8 @@ describe('/v1/gaian bridge', () => {
     expect(linked.headers['X-Gaian-Signature']).toBe(gaianSignature('sec', 'gaian_pub_test', 'POST', linked.path, '', linked.body, Number(linked.headers['X-Gaian-Timestamp'])))
     expect(linked.headers['X-Request-ID']).toMatch(/^[0-9a-f-]{36}$/)
     const users = calls.filter((c) => c.path === '/api/v2/users').length
-    await as(alice, 'POST', '/v1/gaian/account', {})
+    // Signed a second later: the same signature twice would be a replay.
+    expect((await as(alice, 'POST', '/v1/gaian/account', {}, undefined, Date.now() + 1000)).status).toBe(200)
     expect(calls.filter((c) => c.path === '/api/v2/users').length).toBe(users)
   })
 

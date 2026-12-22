@@ -7,7 +7,11 @@ export interface ServerConfig {
   keys: ApiKeyRecord[]
   defaultRateLimit: number
   corsOrigins: string[]
-  /** NOIR_TRUST_PROXY_HOPS: load balancers in front that set X-Forwarded-For. */
+  /**
+   * NOIR_TRUST_PROXY_HOPS: proxies in front that append to X-Forwarded-For.
+   * Only safe when the server is reachable through them alone and the count
+   * is exact; otherwise clients choose their own rate-limit key (README).
+   */
   trustProxyHops: number
   webhooksFile?: string
   allowInsecureWebhooks: boolean

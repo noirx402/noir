@@ -68,6 +68,7 @@ describe('payment-request relay', () => {
     expect((await answer(owner, id, { status: 'paid', txHash: 'a'.repeat(64) })).status).toBe(200)
     const done = await (await fetch(`${base}/v1/relay/requests/${id}`)).json()
     expect([done.status, done.txHash]).toEqual(['paid', 'a'.repeat(64)])
+    clock += 1000 // each signed poll is good once: the phone signs a fresh timestamp
     expect((await (await poll(owner)).json()).requests).toHaveLength(0)
     // Settled once only.
     expect((await answer(owner, id, { status: 'declined' })).status).toBe(409)

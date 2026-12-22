@@ -19,6 +19,7 @@ const client: NoirApiClient = {
   getPeriodRemaining: async () => ({ remaining: 200_000_000n, resetsAt: new Date('2030-01-02T00:00:00Z') }),
   getEscrowBalance: async () => 123n,
   getPendingBalance: async () => 7n,
+  getPendingCount: async () => 2,
   listDevices: async () => [HASH],
   checkPayment: async (p) => (p.amount > 50_000_000n ? { ok: false, reason: 'over_limit' } : { ok: true }),
   prepare: async (source, op) => { prepared.push({ source, op }); return 'AAAA-unsigned' },

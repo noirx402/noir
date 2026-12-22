@@ -53,7 +53,7 @@ Device hashes are the 64-hex SHA-256 Noir registers for an NFC tag.
 | `GET /v1/devices/:hash/policy` | read | `{ agent, maxAmount, asset, expiresAt, periodSecs, periodCap }` or 404 (`periodCap` `"0"` = no daily limit) |
 | `GET /v1/devices/:hash/period?agent=` | read | `{ agent, remaining, resetsAt }` left in today's window; `null` with no daily limit |
 | `GET /v1/wallets/:address/devices` | read | `{ devices: [hash…] }` |
-| `GET /v1/merchants/:address/pending` | read | `{ pending }` |
+| `GET /v1/merchants/:address/pending?token=C…` | read | `{ pending, count }` in that token |
 | `POST /v1/payments/check` | read | `{ ok: true }` or `{ ok: false, reason }` |
 | `GET /v1/events?fromLedger=&cursor=&limit=` | read | `{ events, cursor, latestLedger }` |
 | `POST /v1/transactions/prepare` | write | `{ xdr, networkPassphrase, operation }` |
@@ -101,7 +101,12 @@ Each delivery is `POST {"subscription":"wh_…","event":{…}}` with
 `verifyWebhookSignature(secret, rawBody, header)` from the SDK, reject anything
 older than 5 minutes, and dedupe on `event.id` (delivery is at-least-once).
 Webhook URLs must be public `https://` targets; private and loopback addresses
-are refused. All subscriptions share one event watcher.
+are refused. The host name is resolved again on every delivery, every address
+it returns must be public (private, loopback, link-local/metadata, CGNAT,
+benchmarking, NAT64 and other reserved ranges are refused), and the connection
+goes to the address that was checked, so a re-pointed name can't reach an
+internal service. Redirects aren't followed. A key can hold 20 webhooks. All
+subscriptions share one event watcher.
 
 ## Payment-request relay
 
@@ -122,14 +127,42 @@ signature instead:
 | `POST /v1/relay/requests/:id/result` | owner's phone | the same headers over `noir-relay:result\n<id>\n<ts>`; body `{ "status": "paid", "txHash" }` or `{ "status": "declined", "reason" }` |
 
 `X-Noir-Owner` must be the card's owner or its agent, read from
-`device_registry` and `agent_registry` on-chain (cached for 5 minutes), and the
-timestamp must be within 60 seconds. `relayAuthHeaders(secret, action, subject)`
+`device_registry` and `agent_registry` on-chain (cached for 30 seconds; an
+unregistered card isn't cached), and the timestamp must be within 60 seconds.
+Each signature is accepted once: sign a fresh timestamp for every call. `relayAuthHeaders(secret, action, subject)`
 in the SDK builds the headers. The relay checks the merchant's signature,
 network, expiry and nonce, but the owner's phone checks them all again: it
 never trusts the relay. A `paid` result is a transaction hash the merchant can
-look up on-chain; the relay can't fake a payment.
+look up on-chain; the relay can't fake a payment. The merchant's phone does
+look it up, and shows the payment only when that transaction called
+`payment_escrow.pay` or `authorize` for this card, merchant, token and amount.
+One transaction hash settles one request.
 
-Limits: 20 open requests per card, 240 relay calls per minute per IP.
+The relay stores only the fields the merchant signed (anything else in the
+body is dropped) and refuses bodies over 2 KB.
+
+Limits: 20 open requests per card and 3 per (merchant key, card); 240 relay
+calls per minute per client (an IPv4 address or an IPv6 /64) and 20,000 per
+minute for all clients together. Gaian routes: 60 per minute per client, 3,000
+overall; account set-up 10 per wallet per hour and 200 new Gaian users per hour
+for the whole gateway. Gaian requests are also single-use signatures.
+
+### Client addresses behind a proxy (`NOIR_TRUST_PROXY_HOPS`)
+
+Per-client limits key on the caller's address. With `NOIR_TRUST_PROXY_HOPS=0`
+(the default) that is the TCP peer; behind a load balancer every caller would
+share the balancer's address, so set it to the number of proxies in front that
+**append** to `X-Forwarded-For` (one load balancer = 1). The gateway then takes
+the entry that many places from the right, the one your outermost trusted proxy
+wrote.
+
+Get it right: set too high, the gateway reads an entry the client wrote itself
+and anyone can pick their own rate-limit key; set it when the port is also
+reachable directly (not only through the proxy), and a direct caller can send
+any `X-Forwarded-For` it likes. So set it only when the gateway is reachable
+through the proxy alone, and only to the number of proxies that append (a CDN
+in front of a load balancer = 2). Proxies that overwrite the header instead of
+appending, or a `Forwarded` header, aren't supported.
 
 ## Errors
 
@@ -144,7 +177,7 @@ Limits: 20 open requests per card, 240 relay calls per minute per IP.
 | 404 | `not_found`, `device_not_found`, `agent_not_found` |
 | 422 | `contract_refused` (+ `contractError`, the contract's own error name) |
 | 429 | `rate_limited` |
-| 502 | `upstream_error` (Soroban RPC) |
+| 502 | `upstream_error` (Soroban RPC or Gaian; details go to the server log only) |
 
 ## Limits
 
@@ -156,6 +189,6 @@ to a shared store.
 ## Develop
 
 ```bash
-npm test        # 24 tests: auth, scopes, rate limits, validation, webhooks, relay
+npm test        # auth, scopes, rate limits, validation, webhooks, relay, Gaian, security hardening
 npm run typecheck
 ```

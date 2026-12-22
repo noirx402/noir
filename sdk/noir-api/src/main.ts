@@ -15,7 +15,7 @@ if (keys.size === 0) console.warn('noir-api: no API keys configured; every reque
 
 const client = new NoirAgentClient(cfg.client)
 const log = (msg: string) => console.log(`[noir-api] ${msg}`)
-const hub = new WebhookHub(client, { file: cfg.webhooksFile, log })
+const hub = new WebhookHub(client, { file: cfg.webhooksFile, log, allowPrivate: cfg.allowInsecureWebhooks })
 hub.start()
 
 const server = createServer(createApp({

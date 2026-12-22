@@ -33,6 +33,8 @@ import { spendableBalance, toStellarAmount, BASE_FEE_XLM } from '@/lib/stellarAc
 import { formatAmount } from '@/lib/txFormat'
 import { parseSunUrl } from '@noirx402/agent-sdk'
 import { relayConfigured, requestPayment, waitForPayment } from '@/services/paymentRelay'
+import { verifyTapPayment, tapRefusalMessage, rpcGetTransaction } from '@/services/tapPaymentCheck'
+import { AppConfig } from '@/constants/config'
 import { ListRow } from '@/components/ui/List'
 
 type TapMode = 'receive' | 'send' | 'qr'
@@ -159,10 +161,11 @@ export function MerchantPosScreen() {
             if ('error' in added) throw new Error(`This card pays in ${asset.code}. Add ${asset.code} to your wallet to receive it (${added.error}).`)
           }
         }
-        const { id } = await requestPayment({
+        const amountStroops = BigInt(Math.round(parseFloat(amount) * 10_000_000))
+        const { id, signed } = await requestPayment({
           merchantSecret: keys.stellarSecret,
           deviceHash: scannedHash,
-          amountStroops: BigInt(Math.round(parseFloat(amount) * 10_000_000)),
+          amountStroops,
           asset: cardToken,
           label: user?.displayName || 'Noir merchant',
           sun: scanned.ndefUrl ? parseSunUrl(scanned.ndefUrl) ?? undefined : undefined,
@@ -172,6 +175,20 @@ export function MerchantPosScreen() {
           throw new Error(r.status === 'expired'
             ? 'The card’s owner didn’t answer within a minute. Nothing was paid.'
             : `Not paid: ${r.reason ?? 'the card’s owner declined.'}`)
+        }
+        // The hash comes from the payer's phone via the relay: check on-chain
+        // that it really is this payment before saying it was received.
+        const check = await verifyTapPayment(r.txHash, {
+          escrowContract: AppConfig.stellar.paymentEscrowContract,
+          recipient: keys.stellarPublic,
+          asset: cardToken,
+          amount: amountStroops,
+          deviceHash: scannedHash,
+          requestedAt: signed.request.createdAt,
+        }, { getTransaction: rpcGetTransaction })
+        if (!check.ok) {
+          logger.warn('Relayed payment did not check out:', check.reason, r.txHash)
+          throw new Error(tapRefusalMessage(check.reason))
         }
         txHash = r.txHash
         void refreshClaimable()

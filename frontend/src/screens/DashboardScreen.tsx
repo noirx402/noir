@@ -12,6 +12,7 @@ import { useFocusEffect } from 'expo-router'
 import { useAppStore } from '@/store/useAppStore'
 import { knownAsset } from '@/domain/assets'
 import { mergeHistory } from '@/lib/localTx'
+import { fundNewAccount, useFunding } from '@/lib/testnetFunding'
 import { TestnetFaucetBanner } from '@/components/TestnetFaucetBanner'
 import { SkeletonLoader } from '@/components/SkeletonLoader'
 import { EmptyState } from '@/components/EmptyState'
@@ -87,7 +88,11 @@ export function DashboardScreen() {
     chainHistory: false,
     balance: false,
   })
-  const [balanceUpdatedAt, setBalanceUpdatedAt] = useState<number | null>(null)
+  // When this account's balance (on this network) was last read. Until then the
+  // amount is "…", or "—" if it couldn't be read: never a 0.00 nobody checked.
+  const [balanceRead, setBalanceRead] = useState<{ key: string; at: number } | null>(null)
+  const balanceUpdatedAt = balanceRead?.key === historyKey ? balanceRead.at : null
+  const funding = useFunding((s) => !!user?.stellarPublicKey && s.accounts.includes(user.stellarPublicKey))
   const mounted = useRef(true)
 
   useEffect(() => {
@@ -111,6 +116,11 @@ export function DashboardScreen() {
 
       const startedFor = `${useAppStore.getState().network}:${user?.stellarPublicKey ?? ''}`
       const failures: SourceFlags = { history: false, chainHistory: false, balance: false }
+      // An answer that arrives after a switch of account or network is not about what's on screen.
+      const stillCurrent = () => {
+        const s = useAppStore.getState()
+        return `${s.network}:${s.user?.stellarPublicKey ?? ''}` === startedFor
+      }
 
       // On-chain payment history straight from Horizon (newest first). Keep
       // locally-recorded txs that Horizon hasn't indexed yet; drop them once
@@ -118,7 +128,7 @@ export function DashboardScreen() {
       if (user?.stellarPublicKey) {
         try {
           const onChain = await stellarService.getPaymentHistory(user.stellarPublicKey)
-          setTransactions(mergeHistory(onChain, useAppStore.getState().transactions))
+          if (stillCurrent()) setTransactions(mergeHistory(onChain, useAppStore.getState().transactions))
         } catch {
           failures.history = true
         }
@@ -126,9 +136,11 @@ export function DashboardScreen() {
 
       if (user?.stellarPublicKey) {
         try {
-          const onChain = await stellarService.getBalance(user.stellarPublicKey)
-          setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount, tokens: onChain.tokens })
-          if (mounted.current) setBalanceUpdatedAt(Date.now())
+          const onChain = await stellarService.getBalanceStrict(user.stellarPublicKey)
+          if (stillCurrent()) {
+            setBalance({ xlm: onChain.xlm, subentryCount: onChain.subentryCount, tokens: onChain.tokens })
+            if (mounted.current) setBalanceRead({ key: startedFor, at: Date.now() })
+          }
         } catch {
           failures.balance = true
         }
@@ -137,8 +149,10 @@ export function DashboardScreen() {
       // Navigating away mid-flight used to leave setRefreshing(false) to run on
       // an unmounted component.
       if (!mounted.current) return
-      setSourceFailed(failures)
-      setHistoryLoadedFor(startedFor)
+      if (stillCurrent()) {
+        setSourceFailed(failures)
+        setHistoryLoadedFor(startedFor)
+      }
       if (userInitiated) setRefreshing(false)
     },
     [setTransactions, setBalance, user?.stellarPublicKey]
@@ -210,6 +224,7 @@ export function DashboardScreen() {
   const [accountsToken, setAccountsToken] = useState(0)
   useFocusEffect(useCallback(() => { setAccountsToken((n) => n + 1) }, []))
   const accountName = activeAccount?.label || 'Account 1'
+  const xlmShown = balanceUpdatedAt || balance.xlm > 0 ? formatListAmount(balance.xlm) : sourceFailed.balance ? '—' : '…'
   const spendable = spendableBalance(balance.xlm, balance.subentryCount ?? 0)
   // "…" while a card's balance loads, "—" when it couldn't be read.
   const cardPending = cardsLoaded ? '—' : '…'
@@ -257,9 +272,9 @@ export function DashboardScreen() {
         {/* Balance */}
         <View style={styles.balanceBlock}>
           <Text style={styles.balanceLabel}>XLM balance</Text>
-          <View style={styles.balanceRow} accessible accessibilityLabel={`${formatListAmount(balance.xlm)} XLM`}>
+          <View style={styles.balanceRow} accessible accessibilityLabel={xlmShown === '…' ? 'Loading balance' : xlmShown === '—' ? 'Balance unavailable' : `${xlmShown} XLM`}>
             <Text style={styles.balance} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
-              {formatListAmount(balance.xlm)}
+              {xlmShown}
             </Text>
             <Text style={styles.balanceAsset} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>XLM</Text>
           </View>
@@ -269,7 +284,7 @@ export function DashboardScreen() {
             </Text>
           ) : (
             <Text style={styles.fresh} numberOfLines={2}>
-              {balanceUpdatedAt ? `Updated ${formatRelativeTime(balanceUpdatedAt)}` : 'Updating…'}
+              {funding && balance.xlm === 0 ? 'Adding free test XLM…' : balanceUpdatedAt ? `Updated ${formatRelativeTime(balanceUpdatedAt)}` : 'Updating…'}
             </Text>
           )}
           <PressableScale style={styles.addrRow} onPress={copyAddress} disabled={!hasKey} accessibilityRole="button" accessibilityLabel="Copy wallet address">
@@ -284,10 +299,10 @@ export function DashboardScreen() {
           <Action disc={discSize} label="Receive" onPress={() => router.push('/receive')}><Ionicons name="arrow-down" size={22} color={Colors.goldText} /></Action>
           <Action disc={discSize} label="Swap" onPress={() => router.push('/swap')}><Ionicons name="swap-horizontal" size={22} color={Colors.goldText} /></Action>
           <Action disc={discSize} label="Tap" onPress={() => router.push('/tap')}><TapGlyph size={22} color={Colors.goldText} /></Action>
-          <Action disc={discSize} label="Top up" onPress={() => router.push(devices.length === 1 ? `/agent-fund/${devices[0].id}` : devices[0] ? '/(tabs)/pos' : '/link-device')}><Ionicons name="add" size={24} color={Colors.goldText} /></Action>
+          <Action disc={discSize} label={devices.length ? 'Fund card' : 'Link card'} onPress={() => router.push(devices.length === 1 ? `/agent-fund/${devices[0].id}` : devices[0] ? '/(tabs)/pos' : '/link-device')}><Ionicons name="add" size={24} color={Colors.goldText} /></Action>
         </View>
 
-        {storeNetwork === 'testnet' && hasKey && balance.xlm === 0 && <TestnetFaucetBanner />}
+        {storeNetwork === 'testnet' && hasKey && !!balanceUpdatedAt && balance.xlm === 0 && !funding && <TestnetFaucetBanner />}
 
         <Segmented
           value={tab}
@@ -305,9 +320,9 @@ export function DashboardScreen() {
               iconNode={<TokenIcon asset="native" size={30} />}
               title="Stellar Lumens"
               subtitle="XLM"
-              value={formatListAmount(balance.xlm)}
+              value={xlmShown}
               valueColor={Colors.white}
-              valueSub={`Available ${formatListAmount(spendable)}`}
+              valueSub={xlmShown === '…' || xlmShown === '—' ? undefined : `Available ${formatListAmount(spendable)}`}
             />
             <ListRow
               iconNode={<View style={styles.coin}><TapGlyph size={17} color={Colors.gold} /></View>}
@@ -385,7 +400,7 @@ export function DashboardScreen() {
         onActiveChange={setActiveAccount}
         onImportRequest={() => router.push('/import-wallet')}
         // A new account starts unfunded; Friendbot opens it on Testnet only.
-        onAccountCreated={(pub) => { if (stellarService.networkName === 'testnet') stellarService.fundAccount(pub).catch(() => {}) }}
+        onAccountCreated={(pub) => { void fundNewAccount(pub) }}
       />
 
       <Dialog
@@ -481,7 +496,7 @@ const styles = StyleSheet.create({
   addrText: { ...Type.footnote, fontFamily: Fonts.mono },
 
   // Five equal columns across the content width (no fixed-width cells: they
-  // overflowed a 360dp screen and clipped Send / Top up).
+  // overflowed a 360dp screen and clipped Send / Fund card).
   actions: { flexDirection: 'row', justifyContent: 'space-between', paddingBottom: Spacing.lg },
   action: { flex: 1, maxWidth: 76, minHeight: 44, alignItems: 'center', gap: Spacing.sm },
   actionDisc: { backgroundColor: Colors.goldTint, alignItems: 'center', justifyContent: 'center' },

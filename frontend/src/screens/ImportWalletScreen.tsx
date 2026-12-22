@@ -6,12 +6,13 @@ import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
-import { addImportedWallet } from '@/services/accounts'
+import { addFoundAccounts, addImportedWallet, findMoreAccounts } from '@/services/accounts'
 import { walletService, WalletKeys } from '@/services/wallet'
 import { ProcessingOverlay, afterOverlayPaints, stepsAt } from '@/components/flow/ProcessingOverlay'
 
 interface ImportWalletScreenProps {
-  onComplete: (keys: WalletKeys) => void | Promise<void>
+  /** `moreAccounts`: further accounts of the phrase found on Stellar and listed too. */
+  onComplete: (keys: WalletKeys, moreAccounts: number) => void | Promise<void>
   onBack: () => void
 }
 
@@ -44,7 +45,10 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
       // Keeps the current wallet (parked) instead of overwriting its keys.
       await addImportedWallet(keys)
       setStage(2)
-      await onComplete(keys)
+      // The phrase's other accounts, if it has any. Never fails the import.
+      const more = await findMoreAccounts(phrase).then(addFoundAccounts).catch(() => 0)
+      setStage(3)
+      await onComplete(keys, more)
     } catch (e: any) {
       setError(e.message || 'Couldn’t import the wallet. Try again.')
       setLoading(false)
@@ -97,8 +101,8 @@ export function ImportWalletScreen({ onComplete, onBack }: ImportWalletScreenPro
         visible={loading}
         title="Importing your wallet"
         subtitle="Restoring your Stellar keys from your recovery phrase."
-        steps={stepsAt(['Deriving your keys', 'Encrypting them on this phone', 'Getting your wallet ready'], stage)}
-        footnote="Keep the app open — this happens on your phone, nothing is sent anywhere."
+        steps={stepsAt(['Deriving your keys', 'Encrypting them on this phone', 'Looking for more accounts', 'Getting your wallet ready'], stage)}
+        footnote="Keep the app open. Your phrase and keys never leave this phone."
       />
     </SafeAreaView>
   )

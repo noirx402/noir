@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
 import { stellarService } from '@/services/stellar-service'
+import { unlistedTransactions } from '@/lib/txFormat'
 import { stellarNetwork, AppConfig, setActiveContractNetwork } from '@/constants/config'
 import {
   User,
@@ -168,9 +169,9 @@ export const useAppStore = create<AppState>()(
         user: state.user,
         devices: state.devices,
         pendingTxHashes: state.pendingTxHashes,
-        // In-flight payments survive an app restart so Activity still shows
-        // them; everything else is re-read from Horizon.
-        transactions: state.transactions.filter((t) => t.status === 'pending'),
+        // In-flight and failed payments survive an app restart so Activity
+        // still shows them; everything else is re-read from Horizon.
+        transactions: unlistedTransactions(state.transactions),
         isOnboarded: state.isOnboarded,
         isWalletCreated: state.isWalletCreated,
         network: state.network,

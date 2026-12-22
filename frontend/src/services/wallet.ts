@@ -62,9 +62,19 @@ export class WalletService {
   }
 
   async deriveKeys(mnemonic: string, label?: string, accountIndex = 0): Promise<WalletKeys> {
+    const [keys] = await this.deriveAccounts(mnemonic, [accountIndex])
+    return { ...keys, label }
+  }
+
+  /** Several accounts of one phrase. The slow part (phrase to seed) runs once. */
+  async deriveAccounts(mnemonic: string, accountIndexes: number[]): Promise<WalletKeys[]> {
     const cleaned = mnemonic.trim().toLowerCase()
     const seed = await bip39.mnemonicToSeed(cleaned)
     const seedHex = toHex(new Uint8Array(seed.buffer, seed.byteOffset, seed.byteLength))
+    return accountIndexes.map((i) => this.keysAt(cleaned, seedHex, i))
+  }
+
+  private keysAt(cleaned: string, seedHex: string, accountIndex: number): WalletKeys {
     const base = accountPath(accountIndex)
 
     const { key: mainSeed } = derivePath(base, seedHex)
@@ -83,7 +93,6 @@ export class WalletService {
       stellarPublic: mainKp.publicKey(),
       agentSecret: agentKp.secret(),
       agentPublic: agentKp.publicKey(),
-      label,
       accountIndex,
       rootPublic,
       // Legacy agent occupies index 1; new agents allocate from 2 onward.

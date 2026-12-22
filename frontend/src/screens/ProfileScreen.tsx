@@ -10,14 +10,14 @@ import { Button } from '@/components/Button'
 import { Toast } from '@/components/Toast'
 import { renameAccount } from '@/services/accounts'
 import { WalletSwitcher } from '@/components/WalletSwitcher'
-import { stellarService } from '@/services/stellar-service'
+import { fundNewAccount } from '@/lib/testnetFunding'
 import { useAppStore } from '@/store/useAppStore'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { ListRow, TextAction, ListSection } from '@/components/ui/List'
 
 export function ProfileScreen() {
   const router = useRouter()
-  const { user, setUser } = useAppStore()
+  const { user } = useAppStore()
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'info' | 'error'; title: string; message?: string }>({
@@ -40,8 +40,7 @@ export function ProfileScreen() {
       return
     }
     if (user) {
-      setUser({ ...user, displayName: trimmed })
-      // Home and Settings show the active account's label, so rename that too.
+      // The label is the name Home, Receive and payment requests show.
       try {
         if (user.stellarPublicKey) await renameAccount(user.stellarPublicKey, trimmed)
       } catch {
@@ -66,7 +65,7 @@ export function ProfileScreen() {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.hero}>
             <View style={styles.avatar}><Text style={styles.avatarText}>{display.charAt(0).toUpperCase()}</Text></View>
-            <Text style={styles.name} numberOfLines={1} accessibilityRole="header">{display}</Text>
+            <Text style={styles.name} numberOfLines={2} accessibilityRole="header">{display}</Text>
             <PressableScale
               style={styles.addr}
               onPress={async () => { if (key) { await Clipboard.setStringAsync(key); showToast('Address copied', 'Your Stellar address is on the clipboard.', 'success') } }}
@@ -83,13 +82,13 @@ export function ProfileScreen() {
             <ListSection header="Name" footer="Names this account on this phone, and shows when you ask someone for a payment.">
               <View style={styles.edit}>
                 <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold} style={styles.input} value={name} onChangeText={setName} placeholder="Name" placeholderTextColor={Colors.labelTertiary} maxLength={32} autoFocus returnKeyType="done" onSubmitEditing={handleSave} accessibilityLabel="Name" />
-                <Button label="Save" onPress={handleSave} fullWidth />
+                <Button label="Save" onPress={handleSave} disabled={!name.trim()} fullWidth />
                 <TextAction label="Cancel" onPress={() => { setEditing(false) }} />
               </View>
             </ListSection>
           ) : (
             <ListSection header="Name" footer="Names this account on this phone, and shows when you ask someone for a payment.">
-              <ListRow title="Name" value={display} chevron onPress={() => { setName(display); setEditing(true) }} />
+              <ListRow title={display} chevron accessibilityLabel={`Name, ${display}. Edit`} onPress={() => { setName(display); setEditing(true) }} />
             </ListSection>
           )}
 
@@ -100,7 +99,7 @@ export function ProfileScreen() {
                 refreshToken={focusCount}
                 onImportRequest={() => router.push('/import-wallet')}
                 // A new account starts unfunded; Friendbot opens it on Testnet only.
-                onAccountCreated={(pub) => { if (stellarService.networkName === 'testnet') stellarService.fundAccount(pub).catch(() => {}) }}
+                onAccountCreated={(pub) => { void fundNewAccount(pub) }}
               />
             </View>
           </ListSection>

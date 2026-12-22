@@ -107,9 +107,14 @@ export function WalletSwitcher({ onImportRequest, onAccountCreated, visible: vis
       ask({ title: 'This account is in use', message: 'Switch to another account first, then remove this one.' })
       return
     }
+    const index = wallets.findIndex((w) => w.stellarPublic === publicKey)
+    const target = wallets[index]
+    const phraseStaysHere = wallets.some((w) => w.stellarPublic !== publicKey && phraseGroup(w) === phraseGroup(target))
     ask({
-      title: 'Remove account?',
-      message: 'Its keys and cards are deleted from this phone. Its funds stay on Stellar: restore it any time with its recovery phrase.',
+      title: `Remove ${target?.label || `Account ${index + 1}`}?`,
+      message: phraseStaysHere
+        ? 'Its keys and cards are deleted from this phone. Its funds stay on Stellar. To get it back, switch to another account of the same recovery phrase and tap Create account.'
+        : 'Its keys and cards are deleted from this phone. Its funds stay on Stellar. No other account here uses its recovery phrase, so make sure the phrase is written down: importing it is the only way back.',
       remove: publicKey,
     })
   }

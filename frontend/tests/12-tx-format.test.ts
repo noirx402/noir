@@ -44,6 +44,8 @@ describe('transaction formatting', () => {
   it('splits the on-chain title from the counterparty', () => {
     expect(txTitle(funding)).toBe('Account funded')
     expect(txTitle({ merchantName: 'Tap Pay' })).toBe('Tap Pay')
+    expect(txTitle({ merchantName: 'Sent · GABC', status: 'failed' })).toBe('Not sent')
+    expect(txTitle({ merchantName: 'Sent · GABC', status: 'confirmed' })).toBe('Sent')
   })
 
   it('shortens Stellar addresses only', () => {

@@ -16,7 +16,11 @@ async function walletSecret(): Promise<{ secret: string; pub: string }> {
 /** Re-reads the wallet's balances (XLM and tokens) into the store. */
 export async function refreshBalances(pub: string): Promise<void> {
   stellarService.invalidateBalance(pub)
+  const { network } = useAppStore.getState()
   const b = await stellarService.getBalanceStrict(pub)
+  // The account or network was switched meanwhile: this is no longer its balance.
+  const now = useAppStore.getState()
+  if (now.network !== network || (now.user && now.user.stellarPublicKey !== pub)) return
   useAppStore.getState().setBalance({ xlm: b.xlm, subentryCount: b.subentryCount, tokens: b.tokens })
 }
 

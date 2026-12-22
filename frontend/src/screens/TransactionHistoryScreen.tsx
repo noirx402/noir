@@ -81,6 +81,7 @@ export function TransactionHistoryScreen({ asTab = false }: { asTab?: boolean } 
         const onChain = await stellarService.getPaymentHistory(walletPub)
         // Keep locally-recorded txs (e.g. pending taps) that Horizon hasn't
         // indexed yet; drop them once their hash shows up on-chain.
+        if (useAppStore.getState().user?.stellarPublicKey !== walletPub) return
         setTransactions(mergeHistory(onChain, useAppStore.getState().transactions))
         if (mode === 'pull') haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success))
       } catch (e: any) {

@@ -93,7 +93,7 @@ export function TransactionDetailScreen() {
         </View>
 
         <GroupedSection style={styles.firstGroup}>
-          <GroupedRow label="Type" value={isIncoming ? 'Received' : 'Sent'} />
+          <GroupedRow label="Type" value={isIncoming ? 'Received' : failed ? 'Payment, not sent' : 'Sent'} />
           <GroupedRow label="Amount" value={plainAmount} />
           {counterparty ? (
             <GroupedRow label={counterpartyLabel} value={shortAddress(counterparty)} copy={counterparty} mono />

@@ -1,11 +1,9 @@
-import { useState, useEffect, useRef, Fragment } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   View,
   Text,
   StyleSheet,
   TextInput,
-  Animated,
-  Easing,
   Linking,
   ScrollView,
   KeyboardAvoidingView,
@@ -19,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { Buffer } from 'buffer'
+import { nfcService } from '@/services/nfc'
 import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useNfc } from '@/hooks/useNfc'
 import { useAppStore } from '@/store/useAppStore'
@@ -61,7 +60,7 @@ type Step =
 
 const LABELS = ['My Wallet Card', 'Daily Carry', 'Home Key']
 
-const OTHER = 'Other'
+const OTHER = 'Custom'
 
 // Ordered provisioning phases shown in the progress tracker.
 type Phase = 'keys' | 'agent' | 'chain'
@@ -92,10 +91,10 @@ function describeError(registerError: string, scanError: string | null) {
     return { kind: 'unfunded' as const, icon: 'wallet-outline' as const, title: 'Wallet not funded yet', body: 'New Stellar wallets need a little XLM before they can sign.', raw: msg }
   }
   if (/insufficient|underfunded|INSUFFICIENT/i.test(msg)) {
-    return { kind: 'lowBalance' as const, icon: 'wallet-outline' as const, title: 'Not enough XLM', body: 'Add a little XLM to cover the network fee and the card’s reserve, then try again.', raw: msg }
+    return { kind: 'lowBalance' as const, icon: 'wallet-outline' as const, title: 'Not enough XLM', body: 'Add a little XLM to cover the network fee, then try again.', raw: msg }
   }
   if (/timed out|network|fetch|unreachable/i.test(msg)) {
-    return { kind: 'offline' as const, icon: 'cloud-offline-outline' as const, title: 'Stellar didn’t respond', body: 'Check your connection and try again. Nothing was sent and nothing was charged.', raw: msg }
+    return { kind: 'offline' as const, icon: 'cloud-offline-outline' as const, title: 'Stellar didn’t respond', body: 'Check your connection and try again. Anything already done on Stellar is kept, not repeated.', raw: msg }
   }
   // registerDeviceAndAgentOnChain already absorbs AlreadyRegistered, so a #4
   // reaching here is agent_registry InvalidPolicy (e.g. expiry in the past).
@@ -108,7 +107,7 @@ function describeError(registerError: string, scanError: string | null) {
   if (msg.includes('No wallet loaded') || msg.includes('No agent public key')) {
     return { kind: 'generic' as const, icon: 'key-outline' as const, title: 'Wallet locked', body: 'Unlock or set up your wallet, then try linking again.', raw: msg }
   }
-  return { kind: 'generic' as const, icon: 'alert-circle-outline' as const, title: 'Couldn’t link the card', body: 'Something went wrong while registering. Nothing was charged — you can safely try again.', raw: msg }
+  return { kind: 'generic' as const, icon: 'alert-circle-outline' as const, title: 'Couldn’t link the card', body: 'Something went wrong while linking. Trying again is safe: anything already done on Stellar is kept, not repeated.', raw: msg }
 }
 
 export function DeviceProvisioningScreen() {
@@ -116,7 +115,7 @@ export function DeviceProvisioningScreen() {
   const { width: screenW, height: screenH } = useWindowDimensions()
   // Illustrations scale with the phone: ~200 on a 390 dp phone, smaller on 360.
   const artSize = Math.round(Math.min(200, screenW * 0.5))
-  const { isSupported, unavailableReason, isEnabled, lastTag, error, scanTag, goToNfcSettings, clearTag } = useNfc()
+  const { isSupported, unavailableReason, isEnabled, error, scanTag, goToNfcSettings, clearTag } = useNfc()
   const { user, addDevice, network } = useAppStore()
   const [step, setStep] = useState<Step>('intro')
   // What the card holds and pays with. USDC by default: it is what QR and
@@ -129,10 +128,9 @@ export function DeviceProvisioningScreen() {
   // The card-agent explainer: shown before the first link, reopenable.
   const [showIntro, setShowIntro] = useState(false)
   useEffect(() => { agentIntroSeen().then((seen) => { if (!seen) setShowIntro(true) }).catch(() => {}) }, [])
-  const [label, setLabel] = useState('')
+  const [label, setLabel] = useState(LABELS[0])
   const [customName, setCustomName] = useState('')
   const previewLabel = (label === OTHER ? customName.trim() : label) || `${user?.displayName || 'My'} Card`
-  const [agentCreated, setAgentCreated] = useState(false)
 
   const [displayLabel, setDisplayLabel] = useState('')
   const [agentPubKey, setAgentPubKey] = useState('')
@@ -150,35 +148,14 @@ export function DeviceProvisioningScreen() {
   const [showErrorDetail, setShowErrorDetail] = useState(false)
   const inputRef = useRef<TextInput>(null)
   const introScroll = useRef<ScrollView>(null)
-  const pulse = useState(new Animated.Value(1))[0]
-  const spin = useState(new Animated.Value(0))[0]
-  const spinner = spin.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  })
+  // Bumped on every scan and on cancel: a scan that finishes after the
+  // person cancelled or closed the screen must not move the flow on.
+  const scanGen = useRef(0)
+  useEffect(() => () => { scanGen.current++; void nfcService.cancelRead() }, [])
 
   const FRIENDBOT_URL = stellarService.networkName === 'testnet'
     ? `https://friendbot-testnet.stellar.org`
     : null
-
-  useEffect(() => {
-    // 'checking' used to drive this too, but it no longer renders anything
-    // tied to pulse/spin — both spots now use the reanimated VerifyingPulse.
-    if (step === 'scanning' || step === 'registering') {
-      const anim = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulse, { toValue: 0.6, duration: 1000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-          Animated.timing(pulse, { toValue: 1, duration: 1000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        ]),
-      )
-      const spinAnim = Animated.loop(
-        Animated.timing(spin, { toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: true }),
-      )
-      anim.start()
-      if (step === 'registering') spinAnim.start()
-      return () => { anim.stop(); spinAnim.stop() }
-    }
-  }, [step])
 
   useEffect(() => {
     if (step !== 'confirm' || !user?.stellarPublicKey) return
@@ -186,7 +163,6 @@ export function DeviceProvisioningScreen() {
       const funded = await stellarService.accountExists(user.stellarPublicKey)
       if (!funded) {
         setFunding(true)
-        setBalanceXlm('Funding...')
         const ok = await stellarService.fundAccount(user.stellarPublicKey, 3)
         if (ok) {
           await stellarService.waitForAccount(user.stellarPublicKey)
@@ -203,9 +179,11 @@ export function DeviceProvisioningScreen() {
   }, [step, user?.stellarPublicKey])
 
   const handleScan = async () => {
+    const gen = ++scanGen.current
     setStep('scanning')
     try {
       const tag = await scanTag()
+      if (gen !== scanGen.current) return
       if (!tag || !tag.uid) {
         setStep('error')
         return
@@ -228,6 +206,7 @@ export function DeviceProvisioningScreen() {
         setStep('checking')
         try {
           const owned = await x402.getDeviceOwnership(hashHex, walletPub)
+          if (gen !== scanGen.current) return
           setOwnership(owned)
           if (owned.status === 'other') { setStep('owned_other'); return }
           if (owned.status === 'mine') { setStep('already_linked'); return }
@@ -236,11 +215,14 @@ export function DeviceProvisioningScreen() {
           logger.warn('[provision] ownership check failed, continuing:', e?.message)
         }
       }
+      if (gen !== scanGen.current) return
       setStep('confirm')
     } catch {
-      setStep('error')
+      if (gen === scanGen.current) setStep('error')
     }
   }
+
+  const cancelScan = () => { scanGen.current++; void nfcService.cancelRead(); reset() }
 
   const handleRegister = async () => {
     setStep('registering')
@@ -249,7 +231,6 @@ export function DeviceProvisioningScreen() {
     setPhase('keys')
 
     try {
-      setStatusMessage('Reading your wallet keys')
       const keys = await walletService.loadKeys()
       if (!keys?.stellarSecret) {
         setStep('error')
@@ -257,30 +238,22 @@ export function DeviceProvisioningScreen() {
         return
       }
 
-      setStatusMessage('Reading the card’s ID')
       const hashHex = tagHash || hashTagUid(tagUid)
 
       // Each NFC card gets its OWN agent (independent balance + budget).
       // If this device hash already has an agent (re-provisioning), reuse it;
       // otherwise allocate a fresh HD-derived agent index.
       setPhase('agent')
-      setStatusMessage('Creating the card’s agent')
-      let _agentPubKey: string
-      try {
-        const existingIdx = await x402.getAgentIndexForDevice(hashHex)
-        if (existingIdx != null) {
-          const existing = await x402.getAgent(existingIdx)
-          _agentPubKey = existing?.publicKey ?? keys.agentPublic
-        } else {
-          const fresh = await x402.createAgent({ label: displayLabel, deviceHash: hashHex })
-          _agentPubKey = fresh.publicKey
-        }
-      } catch (e: any) {
-        logger.warn('agent creation failed, falling back to legacy agent:', e?.message)
-        _agentPubKey = keys.agentPublic
+      // Never fall back to a shared key: two cards on one agent key would let
+      // either card's agent spend from the other's tap balance.
+      let _agentPubKey = ''
+      const existingIdx = await x402.getAgentIndexForDevice(hashHex)
+      if (existingIdx != null) {
+        _agentPubKey = (await x402.getAgent(existingIdx))?.publicKey ?? ''
+      } else {
+        _agentPubKey = (await x402.createAgent({ label: displayLabel, deviceHash: hashHex })).publicKey
       }
       setAgentPubKey(_agentPubKey)
-      setAgentCreated(true)
 
       if (!_agentPubKey) {
         setStep('error')
@@ -290,7 +263,6 @@ export function DeviceProvisioningScreen() {
 
       // ── Register device + agent sharing one Horizon account load ──
       setPhase('chain')
-      setStatusMessage('Waiting for Stellar to confirm')
       try {
         // Already-registered is handled inside; anything else (incl.
         // agent_registry InvalidPolicy) must surface as an error.
@@ -308,8 +280,6 @@ export function DeviceProvisioningScreen() {
         }
         throw e
       }
-
-      setStatusMessage('Confirmed on Stellar')
 
       const newDevice: Device = {
         id: hashHex,
@@ -353,11 +323,11 @@ export function DeviceProvisioningScreen() {
 
   const reset = () => {
     setStep('intro')
+    setStatusMessage('')
     setDisplayLabel('')
     setAgentPubKey('')
     setTagUid('')
     setTagModel(undefined)
-    setStatusMessage('')
     setRegisterError('')
     setTagHash('')
     setOwnership(null)
@@ -399,11 +369,11 @@ export function DeviceProvisioningScreen() {
             {[...LABELS, OTHER].map((l, i, all) => (
               <GroupRow
                 key={l}
-                title={l === OTHER ? 'Other…' : l}
+                title={l === OTHER ? 'Custom name' : l}
                 right={label === l ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : undefined}
                 last={i === all.length - 1 && label !== OTHER}
                 onPress={() => { setLabel(l); setCustomName(''); if (l === OTHER) setTimeout(() => inputRef.current?.focus(), 50) }}
-                accessibilityLabel={`${l === OTHER ? 'Other name' : l}${label === l ? ', selected' : ''}`}
+                accessibilityLabel={`${l === OTHER ? 'Custom name' : l}${label === l ? ', selected' : ''}`}
               />
             ))}
             {label === OTHER && (
@@ -417,7 +387,7 @@ export function DeviceProvisioningScreen() {
           </Group>
         </ScrollView>
         <View style={styles.footer}>
-          <Button label="Scan card" icon="radio" onPress={handleScan} fullWidth />
+          <Button label="Scan card" icon="radio" onPress={handleScan} disabled={label === OTHER && !customName.trim()} fullWidth />
           <TextAction label="How card agents work" icon="information-circle-outline" onPress={() => setShowIntro(true)} />
         </View>
       </>
@@ -430,15 +400,13 @@ export function DeviceProvisioningScreen() {
           <Text style={styles.title} accessibilityRole="header">{step === 'scanning' ? 'Hold your card to the phone' : 'Checking the card'}</Text>
           <Text style={styles.body}>{step === 'scanning' ? 'Keep it flat on the back, near the camera.' : 'Making sure it isn’t linked to another wallet.'}</Text>
         </View>
-        <View style={styles.footer}><Button label="Cancel" variant="gray" onPress={reset} fullWidth /></View>
+        <View style={styles.footer}><Button label="Cancel" variant="gray" onPress={cancelScan} fullWidth /></View>
       </>
     )
   } else if (step === 'confirm') {
     content = (
       <View style={styles.center}>
-        <Ionicons name="checkmark-circle" size={56} color={Colors.success} />
-        <Text style={styles.title}>Card read</Text>
-        <Text style={styles.body}>{tagSummary(tagModel)}</Text>
+        <CardFace label={displayLabel || 'Your card'} caption={tagSummary(tagModel)} status="Card read · ready to sign" maxWidth={320} />
       </View>
     )
   } else if (step === 'registering') {
@@ -446,8 +414,8 @@ export function DeviceProvisioningScreen() {
       <>
         <View style={styles.center}>
           <VerifyingPulse size={Math.round(artSize * 0.75)} />
-          <Text style={styles.title}>Linking {displayLabel || 'your card'}</Text>
-          {!!statusMessage && <Text style={styles.body}>{statusMessage}</Text>}
+          <Text style={styles.title} accessibilityRole="header">Linking {displayLabel || 'your card'}</Text>
+          <Text style={styles.body}>Keep the app open. This takes a few seconds.</Text>
         </View>
         <View style={styles.steps}>
           {PHASE_LABELS.map((l, i) => <StepRow key={l} done={i < phaseIndex} active={i === phaseIndex} label={l} />)}
@@ -458,9 +426,9 @@ export function DeviceProvisioningScreen() {
     content = (
       <>
         <View style={styles.center}>
-          <CardFace label={displayLabel || 'Your card'} caption="Tap to pay" status={agentCreated ? 'Linked · agent ready' : 'Linked on Stellar'} statusColor={Colors.success} maxWidth={320} />
+          <CardFace label={displayLabel || 'Your card'} caption="Tap to pay" status="Linked on Stellar" statusColor={Colors.success} maxWidth={320} />
           <Text style={styles.title} accessibilityRole="header">Card linked</Text>
-          <Text style={styles.body}>{displayLabel} is registered on Stellar{agentCreated ? ' and its agent is ready' : ''}. Top it up to start tapping.</Text>
+          <Text style={styles.body}>Add {cardToken} to its tap balance to start paying. Taps spend only that balance, within the limits you signed.</Text>
         </View>
         <View style={styles.footer}>
           <Button label="Top up card" onPress={() => { const id = tagHash; reset(); router.replace(id ? `/agent-fund/${id}` : '/(tabs)/pos') }} fullWidth />
@@ -486,7 +454,7 @@ export function DeviceProvisioningScreen() {
   } else if (step === 'already_linked') {
     content = (
       <ErrorState icon="checkmark-circle-outline" tone="success" title="Already linked to you" message={`${displayLabel || 'This card'} is already one of your cards. Nothing to do.`}
-        primary={{ label: 'View my cards', onPress: () => { reset(); router.push('/(tabs)/pos') } }}
+        primary={{ label: 'View my cards', onPress: () => { reset(); router.replace('/(tabs)/pos') } }}
         secondary={{ label: 'Scan another card', onPress: reset }} />
     )
   } else if (step === 'error') {
@@ -583,7 +551,8 @@ export function DeviceProvisioningScreen() {
             </GroupControl>
           </Group>
           <Group raised>
-            <GroupValueRow label="Network fee" value={`Usually under 1 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} last />
+            <GroupValueRow label="Network fee" value={`Usually under 1 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} />
+            <GroupValueRow label="Wallet balance" value={funding ? 'Getting test XLM…' : balanceXlm === null ? 'Checking…' : balanceXlm === '—' ? '—' : `${balanceXlm} XLM`} last />
           </Group>
         </ScrollView>
       </Sheet>

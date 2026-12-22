@@ -80,9 +80,6 @@ export function AgentIntro({ onDone }: { onDone: () => void }) {
         <View style={styles.art} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Ionicons name={page.icon} size={iconSize} color={Colors.gold} />
         </View>
-        <Text style={styles.step} accessibilityLabel={`Step ${i + 1} of ${AGENT_INTRO_PAGES.length}`}>
-          {i + 1} / {AGENT_INTRO_PAGES.length}
-        </Text>
         <Text style={styles.title} accessibilityRole="header">{page.title}</Text>
         <Text style={styles.text}>{page.body}</Text>
         <View style={styles.points}>
@@ -95,7 +92,7 @@ export function AgentIntro({ onDone }: { onDone: () => void }) {
         </View>
       </ScrollView>
       <View style={styles.footer}>
-        <View style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={styles.dots} accessible accessibilityLabel={`Page ${i + 1} of ${AGENT_INTRO_PAGES.length}`}>
           {AGENT_INTRO_PAGES.map((_, n) => <View key={n} style={[styles.dot, n === i && styles.dotOn]} />)}
         </View>
         <Button
@@ -121,7 +118,6 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.md },
   art: { alignSelf: 'center', marginBottom: Spacing.md },
-  step: { ...Type.footnote, ...Type.num, textAlign: 'center', marginBottom: Spacing.xs },
   title: { ...Type.title1, textAlign: 'center' },
   text: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', marginTop: Spacing.sm },
   points: { marginTop: Spacing.lg, gap: Spacing.md, padding: Spacing.md, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg },

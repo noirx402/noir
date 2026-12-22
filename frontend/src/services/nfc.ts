@@ -242,6 +242,13 @@ class NFCService {
     }
   }
 
+  /** Stop a scan in progress, e.g. when the person taps Cancel or leaves the screen. */
+  async cancelRead(): Promise<void> {
+    try {
+      await NfcManager?.cancelTechnologyRequest?.()
+    } catch {}
+  }
+
   async cleanup(): Promise<void> {
     if (!NfcManager) return
     try {

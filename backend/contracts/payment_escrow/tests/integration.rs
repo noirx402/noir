@@ -594,4 +594,89 @@ mod tests {
         assert!(f.escrow.try_authorize(&f.agent, &f.device_hash, &merchant, &f.token_id, &80, &1).is_err());
         assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 100);
     }
+
+    // ── pay: straight to the recipient, no claim ─────────────────────
+
+    #[test]
+    fn test_pay_sends_the_token_straight_to_the_recipient() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 1000, 0);
+        let shop = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &800);
+        f.escrow.pay(&f.agent, &f.device_hash, &shop, &f.token_id, &300, &1);
+        let tok = token::Client::new(&env, &f.token_id);
+        assert_eq!(tok.balance(&shop), 300);
+        assert_eq!(f.escrow.balance_of(&f.device_hash), 500);
+        // Nothing is left pending: the recipient has no claim step.
+        assert_eq!(f.escrow.pending_balance(&shop), 0);
+        assert!(f.escrow.try_claim(&f.token_id, &shop).is_err());
+    }
+
+    /// pay and authorize share one nonce sequence and one daily cap.
+    #[test]
+    fn test_pay_shares_nonce_and_daily_cap_with_authorize() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup_with_period(&env, 0, 0, 86_400, 500);
+        let shop = random_address(&env);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &5_000);
+        f.escrow.authorize(&f.agent, &f.device_hash, &shop, &f.token_id, &300, &1);
+        assert!(f.escrow.try_pay(&f.agent, &f.device_hash, &shop, &f.token_id, &100, &1).is_err(), "replayed nonce");
+        assert!(f.escrow.try_pay(&f.agent, &f.device_hash, &shop, &f.token_id, &201, &2).is_err(), "over the daily cap");
+        f.escrow.pay(&f.agent, &f.device_hash, &shop, &f.token_id, &200, &3);
+        assert_eq!(f.escrow.period_remaining(&f.device_hash, &f.agent).0, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #3)")]
+    fn test_pay_over_the_per_payment_cap_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 100, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &800);
+        f.escrow.pay(&f.agent, &f.device_hash, &random_address(&env), &f.token_id, &101, &1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #3)")]
+    fn test_pay_by_a_stranger_agent_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 1000, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &800);
+        f.escrow.pay(&random_address(&env), &f.device_hash, &random_address(&env), &f.token_id, &10, &1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #2)")]
+    fn test_pay_more_than_the_escrow_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 0, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &50);
+        f.escrow.pay(&f.agent, &f.device_hash, &random_address(&env), &f.token_id, &51, &1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #10)")]
+    fn test_pay_to_the_escrow_itself_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 0, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &50);
+        f.escrow.pay(&f.agent, &f.device_hash, &f.escrow.address, &f.token_id, &5, &1);
+    }
+
+    /// Without the agent's signature nothing moves.
+    #[test]
+    fn test_pay_requires_the_agent_signature() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let f = setup(&env, 0, 0);
+        f.escrow.fund_escrow(&f.token_id, &f.wallet, &f.device_hash, &50);
+        env.set_auths(&[]);
+        assert!(f.escrow.try_pay(&f.agent, &f.device_hash, &random_address(&env), &f.token_id, &5, &1).is_err());
+        assert_eq!(f.escrow.balance_of(&f.device_hash), 50);
+    }
 }

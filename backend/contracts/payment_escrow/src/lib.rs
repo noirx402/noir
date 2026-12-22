@@ -97,6 +97,15 @@ pub struct AuthorizeEvent {
 }
 
 /// Emitted when a merchant claims pending payments. Topics: ("claim", merchant).
+#[contractevent(topics = ["pay"], data_format = "single-value")]
+pub struct PayEvent {
+    #[topic]
+    pub device_hash: BytesN<32>,
+    #[topic]
+    pub recipient: Address,
+    pub amount: i128,
+}
+
 #[contractevent(topics = ["claim"], data_format = "single-value")]
 pub struct ClaimEvent {
     #[topic]
@@ -181,6 +190,75 @@ impl PaymentEscrow {
         amount: i128,
         nonce: u64,
     ) {
+        Self::debit_card(&env, &agent, &device_hash, &merchant, &asset, amount, nonce);
+
+        let idx_key = DataKey::PendingIndex(merchant.clone());
+        let mut idx: u32 = env
+            .storage()
+            .persistent()
+            .get(&idx_key)
+            .unwrap_or(0);
+        idx += 1;
+        env.storage().persistent().set(&idx_key, &idx);
+
+        let payment = Payment {
+            device_hash: device_hash.clone(),
+            asset,
+            amount,
+            timestamp: env.ledger().timestamp(),
+        };
+        // Persistent, not temporary: an unclaimed payment has already left the
+        // device balance, so letting it expire would strand the funds.
+        env.storage()
+            .persistent()
+            .set(&DataKey::PendingPayment((merchant.clone(), idx)), &payment);
+
+        AuthorizeEvent {
+            device_hash,
+            merchant,
+            amount,
+        }
+        .publish(&env);
+    }
+
+    /// Tap-to-pay straight to the recipient: the same checks and debit as
+    /// `authorize`, then the card's token goes to `recipient` in the same
+    /// transaction, with no `claim` step. Anyone can be the recipient; the
+    /// card's policy (owner-signed cap, daily limit, expiry) is what bounds
+    /// a payment. If the recipient can't hold the token (no trustline), the
+    /// transfer fails and the whole call reverts, debit included.
+    pub fn pay(
+        env: Env,
+        agent: Address,
+        device_hash: BytesN<32>,
+        recipient: Address,
+        asset: Address,
+        amount: i128,
+        nonce: u64,
+    ) {
+        Self::debit_card(&env, &agent, &device_hash, &recipient, &asset, amount, nonce);
+        soroban_sdk::token::Client::new(&env, &asset).transfer(&env.current_contract_address(), &recipient, &amount);
+        PayEvent { device_hash, recipient, amount }.publish(&env);
+    }
+
+    /// Every check a card payment must pass, then the debit from the card's
+    /// escrow. Shared by `authorize` (pays into the merchant's pending
+    /// balance) and `pay` (pays the recipient at once), so the two can never
+    /// drift apart.
+    fn debit_card(
+        env: &Env,
+        agent: &Address,
+        device_hash: &BytesN<32>,
+        merchant: &Address,
+        asset: &Address,
+        amount: i128,
+        nonce: u64,
+    ) {
+        let env = env.clone();
+        let agent = agent.clone();
+        let device_hash = device_hash.clone();
+        let merchant = merchant.clone();
+        let asset = asset.clone();
         agent.require_auth();
 
         // Replay protection: each (device, agent) pair carries a monotonically
@@ -258,34 +336,6 @@ impl PaymentEscrow {
         env.storage()
             .persistent()
             .set(&balance_key, &(balance - amount));
-
-        let idx_key = DataKey::PendingIndex(merchant.clone());
-        let mut idx: u32 = env
-            .storage()
-            .persistent()
-            .get(&idx_key)
-            .unwrap_or(0);
-        idx += 1;
-        env.storage().persistent().set(&idx_key, &idx);
-
-        let payment = Payment {
-            device_hash: device_hash.clone(),
-            asset,
-            amount,
-            timestamp: env.ledger().timestamp(),
-        };
-        // Persistent, not temporary: an unclaimed payment has already left the
-        // device balance, so letting it expire would strand the funds.
-        env.storage()
-            .persistent()
-            .set(&DataKey::PendingPayment((merchant.clone(), idx)), &payment);
-
-        AuthorizeEvent {
-            device_hash,
-            merchant,
-            amount,
-        }
-        .publish(&env);
     }
 
     pub fn claim(env: Env, token: Address, merchant: Address) {

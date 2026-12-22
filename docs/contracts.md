@@ -2,16 +2,16 @@
 
 The three Soroban contracts in [`backend/contracts/`](../backend/contracts/). This page is the public interface reference: every function, argument, error code, event and storage key, taken from the Rust source. If this page and the source ever disagree, the source wins.
 
-| Contract | Source | Tests | Testnet ID (2026-10-07 deploy) |
+| Contract | Source | Tests | Testnet ID (2026-12-22 deploy) |
 |----------|--------|-------|--------------------------------|
-| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY`](https://stellar.expert/explorer/testnet/contract/CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY) |
-| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 21 | [`CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A`](https://stellar.expert/explorer/testnet/contract/CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A) |
-| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 29 | [`CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI`](https://stellar.expert/explorer/testnet/contract/CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI) |
+| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH`](https://stellar.expert/explorer/testnet/contract/CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH) |
+| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 26 | [`CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ`](https://stellar.expert/explorer/testnet/contract/CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ) |
+| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 52 | [`CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S`](https://stellar.expert/explorer/testnet/contract/CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S) |
 
-WASM hashes and deploy transactions: [`deploy-evidence/deploy-testnet-20261221T130728Z.md`](../deploy-evidence/deploy-testnet-20261221T130728Z.md).
+WASM hashes and deploy transactions: [`deploy-evidence/deploy-testnet-20261222T070907Z.md`](../deploy-evidence/deploy-testnet-20261222T070907Z.md).
 
 > [!WARNING]
-> **Live Testnet runs the daily-limit code.** Redeployed on 2026-12-21 ([deploy record](../deploy-evidence/deploy-testnet-20261221T130728Z.md)) with a new deployer account; the live [security matrix passed](../deploy-evidence/week4-security-matrix-20261221T131328Z.md) against these IDs, including the daily-limit cases (P7, N13, P8). `register_agent` takes 8 arguments. The 2026-10-24 IDs are retired: they take 6 and refuse the current app and SDK 0.4.0.
+> **Live Testnet runs the hardened escrow.** Redeployed on 2026-12-22 ([deploy record](../deploy-evidence/deploy-testnet-20261222T070907Z.md)) with the [security-review fixes](#escrow-hardening-2026-12-22) on top of the daily limit and `pay`. The interface changed: `sweep_on_revoke(token, device_hash)` has no agent argument, `pending_balance` takes a token, and event data is a map. Earlier IDs (2026-12-21, 2026-12-22 `pay` deploy, 2026-10-24) are retired; their balances and policies do not carry over.
 
 ## Conventions
 
@@ -19,7 +19,7 @@ WASM hashes and deploy transactions: [`deploy-evidence/deploy-testnet-20261221T1
 - **Amounts are `i128` in stroops** of the token contract (1 XLM = 10,000,000 stroops). Token arguments are Stellar Asset Contract (SAC) addresses; for native XLM on Testnet use `stellar contract id asset --asset native --network testnet`.
 - **Auth.** Every state-changing call starts with `require_auth()` on the party whose consent it needs. The app never enforces authorization on its own.
 - **Errors** reach clients as `Error(Contract, #N)`. The app maps them to user-facing text in [`frontend/src/domain/contractErrors.ts`](../frontend/src/domain/contractErrors.ts).
-- **Storage.** All state is `persistent`. Pending merchant payments used to be `temporary` and could expire unclaimed; they are persistent since the Week 4 fixes.
+- **Storage.** Contract configuration (admin, registry IDs) is `instance` storage; everything else is `persistent`. Every write bumps the entry's TTL to ~30 days (re-bumped when it drops below ~29), so balances, pending payments and nonces in use are never archived. Pending merchant payments used to be `temporary` and could expire unclaimed; they are persistent since the Week 4 fixes.
 
 ---
 
@@ -48,7 +48,7 @@ enum DataKey { Admin, WalletDeviceCount(Address), WalletDeviceByIndex(Address, u
 | `register(wallet: Address, device_hash: BytesN<32>, agent: Address)` | `wallet` | Records `DeviceInfo { owner: wallet, agent, status: 0 }` and appends the hash to the wallet's index. Emits `register`. | `AlreadyRegistered` |
 | `revoke(wallet: Address, device_hash: BytesN<32>)` | `wallet` | Deletes the device entry and compacts the wallet index, so the tag can be registered again. Emits `revoke`. | `DeviceNotFound`, `NotOwner` |
 | `get_device(device_hash) -> DeviceInfo` | — | Read the full record. | `DeviceNotFound` |
-| `get_owner(device_hash) -> Address` | — | Owner wallet. Used by `payment_escrow` for defund, sweep and the fund check. | `DeviceNotFound` |
+| `get_owner(device_hash) -> Address` | — | Owner wallet. `payment_escrow` reads it when an escrow is first funded (to record the escrow owner) and on every payment. | `DeviceNotFound` |
 | `get_agent(device_hash) -> Address` | — | Agent recorded at registration. | `DeviceNotFound` |
 | `is_authorized(device_hash, agent) -> bool` | — | `true` if `agent` matches and `status == 0`; `false` for unknown devices. | — |
 | `wallet_device_count(wallet) -> u32` | — | Number of devices owned by `wallet`. | — |
@@ -127,7 +127,7 @@ Expiry: a policy is expired when `expires_at != 0 && ledger.timestamp() > expire
 
 ## payment_escrow
 
-Holds a pre-funded balance per device, authorizes in-policy payments with nonce replay protection, batch-settles to merchants, and returns funds to the owner. It calls the other two contracts through `contractimport!`, so they must be built first ([build order](deployment.md#1-build)).
+Holds a pre-funded balance per device, authorizes in-policy payments with nonce replay protection, batch-settles to merchants, and returns funds to the escrow owner (the device owner recorded when the escrow was funded). It calls the other two contracts through `contractimport!`, so they must be built first ([build order](deployment.md#1-build)).
 
 ### Types
 
@@ -135,14 +135,20 @@ Holds a pre-funded balance per device, authorizes in-policy payments with nonce 
 pub struct Payment { pub device_hash: BytesN<32>, pub asset: Address, pub amount: i128, pub timestamp: u64 }
 
 enum DataKey {
-    Admin, AgentRegistry, DeviceRegistry,
-    EscrowBalance(BytesN<32>),               // persistent
-    EscrowToken(BytesN<32>),                 // persistent, token the balance is held in
-    PendingIndex(Address),                   // persistent, per merchant
-    PendingPayment((Address, u32)),          // persistent, per merchant + index
-    AuthNonce((BytesN<32>, Address)),        // persistent, per device + agent
-    PeriodSpend((BytesN<32>, Address)),      // persistent, per device + agent: { window_start, spent }
+    Admin, AgentRegistry, DeviceRegistry,          // instance
+    EscrowBalance(BytesN<32>),                     // persistent
+    EscrowToken(BytesN<32>),                       // persistent, token the balance is held in
+    EscrowOwner(BytesN<32>),                       // persistent, device owner when the escrow was funded
+    PendingHead((Address, Address)),               // persistent, per (merchant, token): next index to pay out
+    PendingTail((Address, Address)),               // persistent, per (merchant, token): last index handed out
+    PendingTotal((Address, Address)),              // persistent, per (merchant, token): sum of queued amounts
+    PendingPayment((Address, Address, u32)),       // persistent, per (merchant, token, index)
+    AuthNonce((BytesN<32>, Address)),              // persistent, per device + agent
+    PeriodSpend((BytesN<32>, Address)),            // persistent, per device + agent: { window_start, spent }
 }
+
+pub const MAX_CLAIM_BATCH: u32 = 25;               // most pending payments one claim pays out
+pub const MAX_NONCE_LEAD_MS: u64 = 86_400_000;     // how far a nonce may run ahead of ledger time (ms)
 ```
 
 ### Functions
@@ -150,44 +156,50 @@ enum DataKey {
 | Function | Auth | Behaviour | Errors |
 |----------|------|-----------|--------|
 | `initialize(admin, agent_registry_id: Address, device_registry_id: Address)` | `admin` | Stores the admin and both registry IDs once. | `AlreadyInitialized` |
-| `fund_escrow(token, wallet, device_hash, amount: i128)` | `wallet` | `amount > 0`; `device_registry.get_owner(device_hash)` must succeed; a funded escrow only takes more of the token it already holds. Transfers `amount` from `wallet` into the contract, credits the device balance, records the token. Emits `fund`. | `InvalidAmount`, `DeviceNotRegistered`, `InvalidAsset` |
-| `authorize(agent, device_hash, merchant, asset, amount: i128, nonce: u64)` | `agent` | 1. `nonce > last_nonce(device, agent)` or `DuplicateAuth`; stores the nonce. 2. `merchant` is not the escrow contract or `InvalidRecipient`. 3. Device registered or `DeviceNotRegistered`. 4. `agent_registry.check_payment(...)` and the policy's `owner` is the device's current owner, or `AgentNotAuthorized`. 5. With a `period_cap`, the window resets once `now >= window_start + period_secs`, and `spent + amount <= period_cap` or `PeriodCapExceeded`. 6. `asset` is the escrow's token or `InvalidAsset`. 7. Balance `>= amount` or `InsufficientBalance`. Deducts the balance and records a pending `Payment` (with its asset) for `merchant`. Emits `authorize`. | `DuplicateAuth`, `InvalidRecipient`, `DeviceNotRegistered`, `AgentNotAuthorized`, `PeriodCapExceeded`, `InvalidAsset`, `InsufficientBalance` |
-| `pay(agent, device_hash, recipient, asset, amount: i128, nonce: u64)` | `agent` | The same checks 1–7 as `authorize` (one shared routine, one nonce sequence, one daily window), then transfers `amount` of the card's token from the escrow to `recipient` in the same call: no pending payment, no `claim`. Any address can receive; one that can't hold the token (no trustline) makes the transfer fail and the whole call revert. Emits `pay`. | as `authorize` |
-| `claim(token, merchant)` | `merchant` | Sums the pending payments for `merchant` made in `token`, clears them, and transfers the total in one token transfer. Payments in another token stay pending. Emits `claim`. | `NothingToClaim` |
-| `defund_escrow(token, device_hash, amount: i128)` | device owner | Owner (resolved from `device_registry`) withdraws part of the balance, in the escrow's token. Emits `defund`. | `InvalidAmount`, `InvalidAsset`, `InsufficientBalance` |
-| `sweep_on_revoke(token, device_hash, agent) -> i128` | device owner | Refuses while `agent_registry.is_auth(device_hash, agent)` is true. Otherwise transfers the **entire** balance (in the escrow's token) to the owner and returns it; returns `0` on an empty escrow. Emits `sweep` when it moves funds. | `AgentStillActive`, `InvalidAsset` |
+| `fund_escrow(token, wallet, device_hash, amount: i128)` | `wallet` | `amount > 0`; `device_registry.get_owner(device_hash)` must succeed. On an empty escrow, records that owner as the **escrow owner** and `token` as the escrow token. A funded escrow only takes more of the same token, and only while the device's registry owner is still the escrow owner. Transfers `amount` from `wallet` (anyone may top up) into the contract and credits the device balance. Emits `fund`. | `InvalidAmount`, `DeviceNotRegistered`, `InvalidAsset`, `NotDeviceOwner`, `Overflow` |
+| `authorize(agent, device_hash, merchant, asset, amount: i128, nonce: u64)` | `agent` | 1. `nonce > last_nonce(device, agent)` or `DuplicateAuth`, and `nonce <= ledger_timestamp * 1000 + MAX_NONCE_LEAD_MS` or `NonceTooFar`; stores the nonce. 2. `merchant` is not the escrow contract or `InvalidRecipient`. 3. Device registered or `DeviceNotRegistered`. 4. `agent_registry.check_payment(...)` and the policy's `owner` is the device's current owner, or `AgentNotAuthorized`. 5. If the escrow has an owner, it is that same current owner, or `NotDeviceOwner`. 6. `asset` is the escrow's token or `InvalidAsset`. 7. With a `period_cap`, the window resets once `now >= window_start + period_secs`, and `spent + amount <= period_cap` or `PeriodCapExceeded`. 8. Balance `>= amount` or `InsufficientBalance`. Deducts the balance and appends a pending `Payment` to the `(merchant, asset)` queue. Emits `authorize`. | `DuplicateAuth`, `NonceTooFar`, `InvalidRecipient`, `DeviceNotRegistered`, `AgentNotAuthorized`, `NotDeviceOwner`, `InvalidAsset`, `PeriodCapExceeded`, `InsufficientBalance`, `Overflow` |
+| `pay(agent, device_hash, recipient, asset, amount: i128, nonce: u64)` | `agent` | The same checks 1–8 as `authorize` (one shared routine, one nonce sequence, one daily window), then transfers `amount` of the card's token from the escrow to `recipient` in the same call: no pending payment, no `claim`. Any address can receive; one that can't hold the token (no trustline) makes the transfer fail and the whole call revert. Emits `pay`. | as `authorize` |
+| `claim(token, merchant)` | `merchant` | Pays out the merchant's oldest pending payments in `token`, **at most `MAX_CLAIM_BATCH` (25) per call**, in one token transfer, and keeps its place in the queue. If `pending_count` is still above zero afterwards, call again. Payments in another token sit in their own queue and are untouched. Emits `claim`. | `NothingToClaim`, `Overflow` |
+| `defund_escrow(token, device_hash, amount: i128)` | escrow owner | The escrow owner (recorded at funding, not re-read from `device_registry`) withdraws part of the balance, in the escrow's token. Works after the device was revoked or re-registered by someone else. Emits `defund`. | `NotDeviceOwner` (never funded), `InvalidAmount`, `InvalidAsset`, `InsufficientBalance` |
+| `sweep_on_revoke(token, device_hash) -> i128` | escrow owner | Refuses with `AgentStillActive` while `agent_registry` holds a live (unexpired) policy for the device granted by the escrow owner; the contract looks this up itself. A policy granted by someone else does not block it. Otherwise transfers the **entire** balance (in the escrow's token) to the escrow owner and returns it; returns `0` and moves nothing for an empty or never-funded escrow. Emits `sweep` when it moves funds. | `AgentStillActive`, `InvalidAsset` |
 | `escrow_token(device_hash) -> Option<Address>` | — | Token the device's escrow is held in, if it was ever funded. | — |
+| `escrow_owner(device_hash) -> Option<Address>` | — | Address that can withdraw the escrow (the device owner when it was funded), if it was ever funded. | — |
 | `balance_of(device_hash) -> i128` | — | Current escrow balance. | — |
-| `pending_balance(merchant) -> i128` | — | Sum of pending, unclaimed payments for `merchant`. | — |
-| `period_remaining(device_hash, agent) -> (i128, u64, u64)` | — | What the agent can still pay in the current window, and the window's start and end. `-1` remaining when the policy has no period cap. | `AgentNotAuthorized` if no policy |
+| `pending_balance(merchant, token) -> i128` | — | Sum of the merchant's pending, unclaimed payments in `token` (a running total per token). | — |
+| `pending_count(merchant, token) -> u32` | — | How many payments in `token` wait for the merchant to claim. | — |
+| `period_remaining(device_hash, agent) -> (i128, u64, u64)` | — | What the agent can still pay in the current window (never below 0), and the window's start and end. `-1` remaining when the policy has no period cap. | `AgentNotAuthorized` if no policy |
 
 ### Errors
 
 | Code | Name | When |
 |------|------|------|
 | 1 | `AlreadyInitialized` | `initialize` called twice |
-| 2 | `InsufficientBalance` | `authorize` or `defund_escrow` for more than the device balance |
+| 2 | `InsufficientBalance` | `authorize`, `pay` or `defund_escrow` for more than the device balance |
 | 3 | `AgentNotAuthorized` | `check_payment` failed: wrong or revoked agent, wrong asset, `amount <= 0`, over the cap, or expired |
-| 4 | `NotDeviceOwner` | Registry ID missing (contract not initialized) |
+| 4 | `NotDeviceOwner` | `fund_escrow` top-up, `authorize` or `pay` while the device's registry owner differs from the escrow owner (the previous owner must withdraw first); `defund_escrow` on an escrow that was never funded |
 | 5 | `NothingToClaim` | `claim` with no pending payments |
-| 6 | `DuplicateAuth` | `authorize` nonce not strictly greater than the last one (replay) |
-| 7 | `AgentStillActive` | `sweep_on_revoke` while the agent is still authorized |
-| 8 | `DeviceNotRegistered` | `fund_escrow` or `authorize` for a device `device_registry` does not know (never registered or revoked) |
+| 6 | `DuplicateAuth` | `authorize` / `pay` nonce not strictly greater than the last one (replay) |
+| 7 | `AgentStillActive` | `sweep_on_revoke` while the escrow owner's policy for the device is live |
+| 8 | `DeviceNotRegistered` | `fund_escrow`, `authorize` or `pay` for a device `device_registry` does not know (never registered or revoked) |
 | 9 | `InvalidAsset` | Token differs from the one the device's escrow is held in |
-| 10 | `InvalidRecipient` | `authorize` with the escrow contract as `merchant` |
+| 10 | `InvalidRecipient` | `authorize` / `pay` with the escrow contract as recipient |
 | 11 | `InvalidAmount` | `fund_escrow` / `defund_escrow` with `amount <= 0` |
-| 12 | `PeriodCapExceeded` | `authorize` past the policy's `period_cap` in the current window (daily limit) |
+| 12 | `PeriodCapExceeded` | `authorize` / `pay` past the policy's `period_cap` in the current window (daily limit) |
+| 13 | `Overflow` | An amount or index sum would overflow |
+| 14 | `NonceTooFar` | Nonce more than `MAX_NONCE_LEAD_MS` (one day, in ms) ahead of the ledger clock |
 
 ### Events
 
-| Topics | Data |
-|--------|------|
-| `("fund", device_hash)` | `amount: i128` |
-| `("authorize", device_hash, merchant)` | `amount: i128` |
-| `("pay", device_hash, recipient)` | `amount: i128` |
-| `("claim", merchant)` | `total: i128` |
-| `("defund", device_hash)` | `amount: i128` |
-| `("sweep", device_hash)` | `balance: i128` |
+Event data is a map (`#[contractevent]` structs), not a bare number.
+
+| Topics | Data (map) |
+|--------|------------|
+| `("fund", device_hash)` | `{ amount, token }` |
+| `("authorize", device_hash, merchant)` | `{ amount, token }` |
+| `("pay", device_hash, recipient)` | `{ amount, token }` |
+| `("claim", merchant)` | `{ token, total }` |
+| `("defund", device_hash)` | `{ amount, owner, token }` — `owner` received the funds |
+| `("sweep", device_hash)` | `{ balance, owner, token }` — `owner` received the funds |
 
 ---
 
@@ -235,7 +247,7 @@ Issue D of the non-custodial review: a per-payment cap alone lets a stolen agent
 Live check: rows N13, P7 and P8 in `sdk/agent-sdk/tests/security-matrix.testnet.test.ts`.
 
 > [!WARNING]
-> Never call `device_registry.revoke` while the escrow balance is above zero. `defund_escrow` and `sweep_on_revoke` resolve the owner through `device_registry`, so revoking the device first strands the funds. The app's `x402.unlinkDevice` runs the safe order shown above.
+> Keep the safe unlink order shown above (`x402.unlinkDevice` does). Since the 2026-12-22 hardening, `defund_escrow` and `sweep_on_revoke` pay the escrow owner recorded at funding, so revoking the device first no longer strands funds, but a leftover balance blocks the tag's next owner from funding or paying until the previous owner withdraws it.
 
 ## Direct payment: `pay` (added 2026-12-22)
 
@@ -245,21 +257,37 @@ There is no merchant registry: any address can receive. What bounds a payment is
 
 Live on Testnet since the 2026-12-22 redeploy ([record](../deploy-evidence/deploy-testnet-20261222T000021Z.md)). Tests: `test_pay_*` in `payment_escrow/tests/integration.rs` (7); live rows P9 and N14a–c of the security matrix.
 
+## Escrow hardening (2026-12-22)
+
+From a security review of the three contracts (88 tests, was 77). Live on Testnet since the second 2026-12-22 redeploy ([record](../deploy-evidence/deploy-testnet-20261222T070907Z.md)).
+
+| Area | What is now guaranteed | Tests |
+|------|------------------------|-------|
+| Escrow ownership | An escrow belongs to the device owner recorded when it was funded (`escrow_owner`). Only that address can withdraw it (`defund_escrow`, `sweep_on_revoke`), also after the device is revoked or the hash re-registered. Nobody else can top it up or spend it while it holds a balance (`NotDeviceOwner`). | `test_reregistered_hash_cannot_take_leftover_escrow`, `test_original_owner_can_defund_after_reregistration`, `test_escrow_owner_is_the_device_owner_not_the_funder` |
+| Bounded claims | Pending payments queue per (merchant, token); `claim` pays at most 25 per call and resumes where it stopped, so a claim always fits in one transaction however many payments are queued, and a queue in one token never holds up another. | `test_claim_pays_in_bounded_batches`, `test_other_token_payments_do_not_block_claim` |
+| Pending totals | `pending_balance(merchant, token)` is a per-token running total, never a sum across tokens; sums are checked (`Overflow`). | `test_claim_only_pays_the_payment_asset` |
+| Nonce range | A nonce must be within one day of ledger time (`NonceTooFar`), so the (device, agent) slot can't be pushed to an unusable value. Millisecond timestamps (`Date.now()`) and small counters both fit. | `test_max_u64_nonce_rejected`, `test_ms_timestamp_nonces_accepted_within_a_day` |
+| Sweep check | `sweep_on_revoke(token, device_hash)` looks up the live policy itself instead of trusting a caller-supplied agent; it refuses only while the escrow owner's own policy is live. | `test_sweep_refused_while_owner_policy_live`, `test_sweep_allowed_once_policy_expired` |
+| Views and events | `period_remaining` never goes negative; event data carries the token (and the receiving owner for defund/sweep). | `test_period_remaining_clamped_after_cap_lowered`, `test_escrow_events_carry_token_and_owner` |
+| Storage TTL | Config is in instance storage; instance and persistent entries are TTL-bumped on write, so cards in use are not archived. | — |
+
+**Breaking:** `sweep_on_revoke` drops its `agent` argument, `pending_balance` takes a `token`, event data is a map. Known limit, documented in source: the daily cap is a fixed window, so up to 2× `period_cap` can move across a window boundary.
+
 ## Invoking with the Stellar CLI
 
 ```bash
 # Read a policy (simulation only, no fee)
-stellar contract invoke --id CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A \
+stellar contract invoke --id CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ \
   --source <identity> --network testnet --send=no -- \
   get_policy --device_hash <64-hex-char hash>
 
 # Check whether a payment would pass (amount in stroops)
-stellar contract invoke --id CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A \
+stellar contract invoke --id CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ \
   --source <identity> --network testnet --send=no -- \
   check_payment --device_hash <hash> --agent <G…> --asset <SAC C…> --amount 10000000
 
 # Escrow balance
-stellar contract invoke --id CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI \
+stellar contract invoke --id CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S \
   --source <identity> --network testnet --send=no -- \
   balance_of --device_hash <hash>
 ```

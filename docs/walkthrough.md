@@ -96,7 +96,7 @@ The items marked ⏳ are listed in [Still to do](README.md#still-to-do). Steps 6
 
 ## 7. Merchant settlement → `claim` ⏳
 
-**Target flow:** the merchant calls `payment_escrow.claim(token, merchant)`, which transfers all pending payments in one transfer. `pending_balance(merchant)` shows what is claimable.
+**Target flow:** the merchant calls `payment_escrow.claim(token, merchant)`, which pays up to 25 pending payments in that token in one transfer (call again while `pending_count(merchant, token)` is above zero). `pending_balance(merchant, token)` shows what is claimable.
 
 **Status:** ⏳ to do. Covered by `test_claim_payments` / `test_claim_nothing_fails`; implemented in the SDK (`NoirAgentClient.claim`) and the REST gateway (`kind: "claim"`). No live `claim` transaction yet.
 

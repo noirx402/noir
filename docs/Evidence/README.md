@@ -4,12 +4,12 @@ Visual proof that the three Noir Wallet Soroban contracts are deployed,
 initialized, and verifiable on Stellar testnet. These screenshots back the
 contract IDs listed in the [root README](../../README.md#smart-contracts) and
 the machine-readable record in
-[`deploy-evidence/deploy-testnet-20261221T130728Z.md`](../../deploy-evidence/deploy-testnet-20261221T130728Z.md). The screenshots below were taken of earlier deployments; the IDs in the README are the current ones.
+[`deploy-evidence/deploy-testnet-20261222T070907Z.md`](../../deploy-evidence/deploy-testnet-20261222T070907Z.md). The screenshots below were taken of earlier deployments; the IDs in the README are the current ones.
 
 > **Why these IDs change:** each `./scripts/redeploy-contracts.sh` run deploys
 > **fresh contract instances**, so every redeploy mints **new contract IDs** —
 > it is a clean slate, not an in-place upgrade. The IDs below are from the
-> latest run (2026-10-07, deployer `GA33JXYP…4RDP`).
+> latest run (2026-12-22, deployer `GBOTQMAL…S5AX`).
 >
 > Note: the explorer screenshot filenames below still show the 2026-10-01
 > contract IDs (`CCSW6R7A…`, `CBP6KC6I…`, `CAHYPZNU…`) — they predate this
@@ -19,9 +19,9 @@ the machine-readable record in
 
 | Contract | ID | Explorer |
 |----------|----|----------|
-| device_registry | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` | [view](https://stellar.expert/explorer/testnet/contract/CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY) |
-| agent_registry | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` | [view](https://stellar.expert/explorer/testnet/contract/CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A) |
-| payment_escrow | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` | [view](https://stellar.expert/explorer/testnet/contract/CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI) |
+| device_registry | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` | [view](https://stellar.expert/explorer/testnet/contract/CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH) |
+| agent_registry | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` | [view](https://stellar.expert/explorer/testnet/contract/CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ) |
+| payment_escrow | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` | [view](https://stellar.expert/explorer/testnet/contract/CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S) |
 
 ### WASM SHA-256 hashes
 
@@ -31,9 +31,9 @@ this repo.
 
 | Contract | SHA-256 |
 |----------|---------|
-| device_registry.wasm | `4a9eac1e4ee51cc0477b4134c1d4f5e4efc39d014881e58ff4a6a532c7bde71a` |
-| agent_registry.wasm | `29450fa976f9e9520b4036b29df4933c2e5bc040cdbe84f42c1d8ff54540dad5` |
-| payment_escrow.wasm | `ef7652f355cb336f57619d72e5c4426b567d68b5c0a0989c017a8269b98399dc` |
+| device_registry.wasm | `a82859b5e187ed384ee56e742d42e6a534b77a1288d7bca087b3d2343bf4fbe3` |
+| agent_registry.wasm | `e846ef8017e6ce1fcb8c909fa1c869ac46ee2cc06b81f0d798cff7c4658f7a75` |
+| payment_escrow.wasm | `1c05ec21e5ee6907aec9405947d63d579cf339a19b44e5baf016075de87a573a` |
 
 ## Wallet create / import (Android)
 

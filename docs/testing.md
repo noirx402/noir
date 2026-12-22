@@ -6,7 +6,7 @@ How to run every test suite, what each one covers, and which test proves each SO
 
 | Suite | Command | Result |
 |-------|---------|--------|
-| Soroban contracts | `cargo test` in `backend/` (host target) | **60 passed**, 0 failed (10 + 21 + 29) |
+| Soroban contracts | `cargo test` in `backend/` (host target) | **88 passed**, 0 failed (10 + 26 + 52) |
 | App unit tests | `npm test` in `frontend/` | **306 passed** in 23 files |
 | App type check | `npx tsc --noEmit` in `frontend/` | clean |
 | Agent SDK | `npm test` in `sdk/agent-sdk/` | 18 passed; live suites skipped (`npm run test:testnet`, `npm run test:security-matrix`) |

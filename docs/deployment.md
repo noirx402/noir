@@ -111,7 +111,7 @@ cd frontend && npm run test:testnet
 The script only patches `frontend/.env`. After a redeploy passes live acceptance and should become the public reference deploy, search for all three old IDs and replace active references; preserve dated historical evidence:
 
 ```bash
-git grep -l CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY
+git grep -l CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH
 ```
 
 Files that carry the IDs: `README.md`, `frontend/.env.example`, `frontend/eas.json`, `docs/*.md`, `docs/Evidence/README.md`, `landing/lib/site.ts`, `sdk/agent-sdk/src/networks.ts`, `PROGRESS.md`.

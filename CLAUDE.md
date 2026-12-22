@@ -57,22 +57,28 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
 ## Current state (as of 2026-12-22)
 
 - **Deployed Testnet Contract IDs** (current — matches `frontend/.env`):
-  - device_registry: `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY`
-  - agent_registry: `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A`
-  - payment_escrow: `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI`
-  - Evidence: `deploy-evidence/deploy-testnet-20261222T000021Z.md` (redeployed
-    2026-12-22 with `payment_escrow.pay`; WASM SHA-256 hashes listed there). **New deployer/admin**
+  - device_registry: `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH`
+  - agent_registry: `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ`
+  - payment_escrow: `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S`
+  - Evidence: `deploy-evidence/deploy-testnet-20261222T070907Z.md` (second 2026-12-22
+    redeploy: escrow security-review fixes; WASM SHA-256 hashes listed there). **New deployer/admin**
     `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (local identity `deployer`; the same
     key is the GitHub secret `STELLAR_DEPLOYER_SECRET`). The old deployer key was lost.
     Older screenshots: `docs/Evidence/week4-security/`.
   - **Every redeploy mints brand-new IDs** (clean slate, not an upgrade). After any
     redeploy, grep the repo for the old IDs and propagate the new ones everywhere
     (README, `frontend/.env` + `.env.example`, `docs/stellar-development-guide.md`,
-    `docs/Evidence/README.md`, `Noir/DeviceRegistry.md`/`AgentRegistry.md`/`PaymentEscrow.md`,
-    `landing/lib/site.ts`, `sdk/agent-sdk/src/networks.ts`,
+    `docs/Evidence/README.md`, `docs/contracts.md`, `docs/installation.md`, `frontend/eas.json`,
+    `Noir/DeviceRegistry.md`/`AgentRegistry.md`/`PaymentEscrow.md`, `landing/lib/site.ts`,
+    `sdk/agent-sdk/src/networks.ts` + `sdk/agent-sdk/README.md`, `extension/` tests/store scripts,
     PROGRESS.md). `scripts/redeploy-contracts.sh UPDATE_ENV=1` auto-patches `frontend/.env`
     only — the docs above are manual.
-- Contract tests: 77 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 41).
+- Contract tests: 88 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 52).
+  **Hardened escrow live since the second 2026-12-22 redeploy** (`docs/contracts.md#escrow-hardening-2026-12-22`):
+  escrow owner recorded at funding (only it can defund/sweep; nobody else funds/spends while it holds
+  a balance, `NotDeviceOwner`), `claim` pays at most 25 per call (queue per merchant+token, `pending_count`),
+  `pending_balance(merchant, token)`, nonce must be within a day of ledger time (`NonceTooFar = 14`,
+  `Overflow = 13`), `sweep_on_revoke(token, device_hash)` without agent arg, event data is a map with `token`.
   **`payment_escrow.pay` live since the 2026-12-22 redeploy**: same checks as `authorize`, pays the
   recipient directly (no claim). New cards hold USDC by default (XLM optional); default limits
   USDC 100/payment + 500/day, XLM 250 + 1,000 (`CARD_LIMITS` in `frontend/src/domain/x402.ts`).
@@ -121,8 +127,9 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
   not trust `*.stellar.org`'s Sectigo chain — use Node or hardware for anything networked.
 - NTAG213 provisioning flow still needs on-device testing (NFC write timeout,
   ownership screens, scan animation, taller policy signature sheet).
-- Escrow invariant: never call `device_registry.revoke` while escrow > 0 — it
-  strands funds. Use `x402.unlinkDevice` (see `Noir/Flow - Escrow Payment.md`).
+- Escrow invariant: don't call `device_registry.revoke` while escrow > 0. Since 2026-12-22 it no
+  longer strands funds (defund/sweep pay the recorded escrow owner), but the leftover blocks the
+  tag's next owner. Use `x402.unlinkDevice` (see `Noir/Flow - Escrow Payment.md`).
 - `authorize` (tap-to-pay) is Week 3.
 - Week 3 (full x402 flow + security test matrix) and Week 4 (final release + evidence
   package + demo video) not started.

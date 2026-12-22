@@ -194,17 +194,16 @@ Reject (all verified by contract tests):
 
 ## Deployed Contract IDs
 
-### Testnet (redeployed 2026-12-22 — `payment_escrow.pay` live, clean state; WASM hashes in deploy-evidence/deploy-testnet-20261222T000021Z.md)
+### Testnet (redeployed 2026-12-22, second run — escrow security-review fixes, clean state)
 Admin / deployer: `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (identity `deployer`; new key, the previous one was lost — the admin has no powers over funds, see docs/custody.md#contract-admins)
-Full evidence (tx links, init args): `deploy-evidence/deploy-testnet-20261221T130728Z.md`
-Live security matrix against these IDs: `deploy-evidence/week4-security-matrix-20261221T131328Z.md` — **PASS** (16/16)
-App Week 2 flow through the app's own code: `deploy-evidence/week2-testnet-flow-20261221T131445Z.md` — **PASS**
+Full evidence (tx links, init args, WASM hashes): `deploy-evidence/deploy-testnet-20261222T070907Z.md`
+Live security matrix / app Week 2 flow against these IDs: not yet recorded (last PASS runs were on the 2026-12-21 IDs).
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
-| device_registry | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` | `4a9eac1e4ee51cc0477b4134c1d4f5e4efc39d014881e58ff4a6a532c7bde71a` |
-| agent_registry | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` | `29450fa976f9e9520b4036b29df4933c2e5bc040cdbe84f42c1d8ff54540dad5` |
-| payment_escrow | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` | `ef7652f355cb336f57619d72e5c4426b567d68b5c0a0989c017a8269b98399dc` |
+| device_registry | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` | `a82859b5e187ed384ee56e742d42e6a534b77a1288d7bca087b3d2343bf4fbe3` |
+| agent_registry | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` | `e846ef8017e6ce1fcb8c909fa1c869ac46ee2cc06b81f0d798cff7c4658f7a75` |
+| payment_escrow | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` | `1c05ec21e5ee6907aec9405947d63d579cf339a19b44e5baf016075de87a573a` |
 
 > Admin changed from `noir-deployer` (`GCDAAT6G…`) to `deployer` (`GA33JXYP…`) in this redeploy. README and `frontend/.env.example` still list the 2026-10-01 IDs.
 
@@ -220,9 +219,44 @@ Admin `GCDAAT6G6BUANDLY432YEAFY2MHUDP4PVEQ6ODMKWMUL6THLDY4GY2KD` · evidence `de
 
 </details>
 
+<details><summary>Previous: 2026-12-22 first run (`pay` added) and 2026-12-21 (daily limit) — superseded</summary>
+
+2026-12-22 first run · evidence `deploy-evidence/deploy-testnet-20261222T000021Z.md`
+
+| Contract | ID |
+|----------|----|
+| device_registry | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` |
+| agent_registry | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` |
+| payment_escrow | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` |
+
+2026-12-21 · evidence `deploy-evidence/deploy-testnet-20261221T130728Z.md` · security matrix
+`deploy-evidence/week4-security-matrix-20261221T131328Z.md` PASS (16/16).
+
+</details>
+
 Redeploy script: `scripts/redeploy-contracts.sh` (build → hash → deploy → initialize → write evidence).
 
 ---
+
+## Session Log — 2026-12-22 (second redeploy: security review fixes)
+
+- Security review of the three contracts; fixes in `payment_escrow` (88 contract tests, was 77:
+  device 10 + agent 26 + escrow 52). Details: `docs/contracts.md#escrow-hardening-2026-12-22`.
+  - Escrow owner recorded when an escrow is first funded (`escrow_owner` view): only that address can
+    defund/sweep, also after a revoke or re-registration; top-ups and payments are refused
+    (`NotDeviceOwner`) while the device's registry owner differs.
+  - Pending payments queue per (merchant, token); `claim` pays at most 25 per call (`pending_count` view),
+    so it always fits in one transaction. `pending_balance(merchant, token)` is per token.
+  - Nonces must be within a day of ledger time (`NonceTooFar = 14`); checked sums (`Overflow = 13`).
+  - `sweep_on_revoke(token, device_hash)`: no agent argument; the contract checks for a live policy from
+    the escrow owner itself. `period_remaining` never negative. Event data is a map carrying `token`
+    (and `owner` for defund/sweep). Config in instance storage; TTL bumps on every write.
+- Breaking for clients: `sweep_on_revoke` signature, `pending_balance` signature, event data shape.
+  SDK/app follow-ups in `dea6153`; relay hardening in `4ce39f7`, `fe5fc5a`.
+- Redeployed to Testnet (`deploy-evidence/deploy-testnet-20261222T070907Z.md`): device
+  `CBL6535T…NWQH`, agent `CAVZY6LC…REBOQ`, escrow `CDGWVPYS…RH5S`. IDs propagated to README,
+  `frontend/.env(.example)`, `frontend/eas.json`, docs, Noir notes, landing, SDK `networks.ts`, extension.
+- Still to do on these IDs: live security matrix, `npm run test:testnet`, APK rebuild.
 
 ## Session Log — 2026-12-22 (USDC cards, direct pay, swaps, QR Ph)
 

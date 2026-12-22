@@ -114,7 +114,7 @@ sequenceDiagram
 
 ## 5. Revocation and fund recovery
 
-Revoking an agent must not strand escrowed funds. `sweep_on_revoke` returns the device's entire remaining balance to the owner, and refuses while the agent is still authorized.
+Revoking an agent must not strand escrowed funds. `sweep_on_revoke` returns the device's entire remaining balance to the escrow owner (the device owner recorded when the escrow was funded), and refuses while that owner's policy for the device is still live.
 
 ```mermaid
 sequenceDiagram
@@ -125,14 +125,13 @@ sequenceDiagram
 
     U->>AR: revoke_agent(wallet, device_hash)
     Note over AR: policy removed → is_auth() false
-    U->>PE: sweep_on_revoke(token, device_hash, agent)
-    PE->>DR: get_owner(device_hash)
-    DR-->>PE: owner
-    Note over PE: require_auth(owner)
-    PE->>AR: is_auth(device_hash, agent)
-    AR-->>PE: false
-    Note over PE: still true → AgentStillActive
+    U->>PE: sweep_on_revoke(token, device_hash)
+    Note over PE: owner = escrow_owner(device_hash), require_auth(owner)
+    PE->>AR: get_policy(device_hash), is_auth(device_hash, policy.agent)
+    AR-->>PE: no live policy from owner
+    Note over PE: owner's policy live → AgentStillActive
     PE->>U: transfer entire escrow balance, zero it
+    U->>DR: revoke(wallet, device_hash)
 ```
 
 ---
@@ -168,7 +167,7 @@ A payment is accepted only when all of the following hold:
 | NFC tag | Untrusted. Clonable by design, so it holds no secret. A cloned UID is useless without a funded escrow and an in-policy agent, and the owner can revoke. |
 | Agent key | Semi-trusted, constrained. It can spend only the approved asset, up to the cap, before expiry, and only from that device's escrow. |
 | Owner wallet | Fully trusted. Sole authority for register, policy, funding, defund, and revocation. |
-| Contracts | Trusted after review. Validated by 77 automated contract tests covering the positive and negative paths, plus the live security matrix; see [threat-model.md](threat-model.md); unaudited by a third party (out of sprint scope). |
+| Contracts | Trusted after review. Validated by 88 automated contract tests covering the positive and negative paths, plus the live security matrix; see [threat-model.md](threat-model.md); unaudited by a third party (out of sprint scope). |
 
 ---
 

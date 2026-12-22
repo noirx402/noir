@@ -77,6 +77,29 @@ export async function waitForPayment(id: string, opts: { pollMs?: number; signal
 const autoKey = (hash: string) => `noir.autoApprove.${hash}`
 const sunKey = (hash: string) => `x402.sun.${hash}`
 const SEEN_KEY = 'noir.relay.seenNonces'
+const PAYEES_KEY = 'noir.relay.knownPayees'
+const PAYEES_MAX = 200
+
+/**
+ * Payees the owner has approved by hand before. Anyone can ask a card for
+ * money and call themselves anything: the shop name in a request is typed by
+ * the requester and proves nothing. So a request is never paid without
+ * asking unless its payee address is one the owner already approved.
+ */
+export async function knownPayees(): Promise<string[]> {
+  try { return JSON.parse((await AsyncStorage.getItem(PAYEES_KEY)) ?? '[]') } catch { return [] }
+}
+export async function isKnownPayee(address: string): Promise<boolean> {
+  return (await knownPayees()).includes(address)
+}
+export async function rememberPayee(address: string): Promise<void> {
+  const list = (await knownPayees()).filter((a) => a !== address)
+  list.push(address)
+  await AsyncStorage.setItem(PAYEES_KEY, JSON.stringify(list.slice(-PAYEES_MAX)))
+}
+export async function forgetPayee(address: string): Promise<void> {
+  await AsyncStorage.setItem(PAYEES_KEY, JSON.stringify((await knownPayees()).filter((a) => a !== address)))
+}
 const SEEN_MAX = 500
 
 export async function getAutoApprove(hash: string): Promise<bigint> {
@@ -126,11 +149,15 @@ export interface OwnerDeps {
   setSun: (hash: string, cfg: CardSunConfig) => Promise<void>
   seen: (nonce: string) => Promise<boolean>
   markSeen: (nonce: string) => Promise<void>
-  /** Signs and submits payment_escrow.authorize; returns the tx hash. */
+  /** Signs and submits the card payment (payment_escrow.pay); returns the tx hash. */
   /** `asset` is the request's token contract; the contract refuses it unless it is the card's. */
   pay: (card: OwnerCard, merchant: string, amountStroops: bigint, asset: string) => Promise<string>
   /** Asks the owner (sign sheet in the app, or a notification). Resolves null when nobody answered yet. */
-  confirm: (card: OwnerCard, signed: SignedPaymentRequest) => Promise<boolean | null>
+  confirm: (card: OwnerCard, signed: SignedPaymentRequest, ctx: { newPayee: boolean }) => Promise<boolean | null>
+  /** Whether the owner approved this payee address by hand before. Default: no, so every payment asks. */
+  isKnownPayee?: (address: string) => Promise<boolean>
+  /** Records a payee the owner just approved by hand. */
+  rememberPayee?: (address: string) => Promise<void>
   report: (id: string, card: OwnerCard, result: { status: 'paid'; txHash: string } | { status: 'declined'; reason: string }) => Promise<void>
   now?: () => number
 }
@@ -196,8 +223,12 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
   // proves nothing: someone who read it once could ask again and again.
   // Without a verified NTAG 424 tap proof, the owner approves every payment;
   // auto-approve only applies to taps that proved they are fresh.
-  if (decision.action === 'confirm' || !sun) {
-    const answer = await deps.confirm(card, signed)
+  // Nobody can be told apart as a "merchant", so auto-approve also needs a
+  // payee the owner approved by hand before.
+  const payee = signed.request.merchant
+  const knownPayee = (await deps.isKnownPayee?.(payee)) ?? false
+  if (decision.action === 'confirm' || !sun || !knownPayee) {
+    const answer = await deps.confirm(card, signed, { newPayee: !knownPayee })
     if (answer === null) return { outcome: 'waiting' }
     if (!answer) {
       await deps.markSeen(signed.request.nonce)
@@ -205,6 +236,7 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
     }
     // The owner may answer close to the deadline.
     if ((deps.now?.() ?? Date.now()) / 1000 > signed.request.expiresAt) return decline('Request expired before it was approved')
+    await deps.rememberPayee?.(payee).catch(() => {})
   }
 
   await deps.markSeen(signed.request.nonce)

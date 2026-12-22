@@ -12,11 +12,11 @@ import { Keypair } from '@stellar/stellar-sdk'
 import type { SignedPaymentRequest } from '@noirx402/agent-sdk'
 import { Config } from '@/constants/config'
 import { useAppStore } from '@/store/useAppStore'
-import { x402 } from '@/domain/x402'
+import { x402, tokenLabel } from '@/domain/x402'
 import { popup } from '@/components/popup/Popup'
 import { logger } from '@/lib/logger'
 import {
-  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportResult,
+  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportResult, isKnownPayee, rememberPayee,
   type OwnerCard, type OwnerDeps,
 } from '@/services/paymentRelay'
 import { PAYMENTS_CHANNEL } from '@/services/paymentNotifier'
@@ -65,21 +65,25 @@ function deps(id: string): OwnerDeps {
     seen: relayStore.seen,
     markSeen: relayStore.markSeen,
     pay: (card, merchant, amountStroops, asset) => x402.authorizeFromEscrow({ agentIndex: card.agentIndex, deviceHashHex: card.deviceHash, merchant, amountStroops, token: asset }),
-    confirm: (card, signed) => confirmWithOwner(id, card, signed),
+    confirm: (card, signed, ctx) => confirmWithOwner(id, card, signed, ctx.newPayee),
+    isKnownPayee,
+    rememberPayee,
     report: reportResult,
   }
 }
 
 /** In the app: the sign sheet. In the background: a notification, then ask when the app opens. */
-async function confirmWithOwner(id: string, card: OwnerCard, signed: SignedPaymentRequest): Promise<boolean | null> {
+async function confirmWithOwner(id: string, card: OwnerCard, signed: SignedPaymentRequest, newPayee: boolean): Promise<boolean | null> {
   const r = signed.request
+  const unit = tokenLabel(r.asset)
+  const named = r.label ? `“${r.label}”` : 'Someone'
   if (AppState.currentState !== 'active') {
     if (!notified.has(id)) {
       notified.add(id)
       await Notifications.scheduleNotificationAsync({
         content: {
-          title: `Approve ${xlmText(r.amount)} XLM?`,
-          body: `${r.label ?? 'A shop'} wants to charge ${card.label}. Open Noir within a minute to approve.`,
+          title: `Approve ${xlmText(r.amount)} ${unit}?`,
+          body: `${named} wants to charge ${card.label}${newPayee ? ' (a payee you haven’t paid before)' : ''}. Open Noir within a minute to approve.`,
           data: { relayRequest: id },
         },
         trigger: Platform.OS === 'android' ? { channelId: PAYMENTS_CHANNEL } : null,
@@ -88,14 +92,17 @@ async function confirmWithOwner(id: string, card: OwnerCard, signed: SignedPayme
     return null
   }
   return popup.sign({
-    title: `Pay ${xlmText(r.amount)} XLM?`,
-    message: 'Someone tapped your card at a shop. Approve only if it was you.',
+    title: `Pay ${xlmText(r.amount)} ${unit}?`,
+    message: newPayee
+      ? 'Your card was tapped by someone you haven’t paid before. The name below is what they typed and isn’t checked. Approve only if you just tapped your card here.'
+      : 'Your card was tapped. Approve only if it was you.',
     icon: 'card-outline',
     details: [
-      { label: 'Shop', value: r.label ?? 'Not named' },
+      { label: 'Name they gave', value: r.label ?? 'None' },
       { label: 'Pays to', value: `${r.merchant.slice(0, 6)}…${r.merchant.slice(-6)}` },
+      { label: 'Payee', value: newPayee ? 'New: first payment' : 'Paid before' },
       { label: 'Card', value: card.label },
-      { label: 'Amount', value: `${xlmText(r.amount)} XLM`, emphasis: true },
+      { label: 'Amount', value: `${xlmText(r.amount)} ${unit}`, emphasis: true },
     ],
     confirmLabel: 'Approve',
     cancelLabel: 'Decline',

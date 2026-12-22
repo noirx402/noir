@@ -19,13 +19,13 @@ describe('Browse: address bar input', () => {
 })
 
 describe('Link card: default agent policy', () => {
-  it('caps each payment at 100,000 XLM and never expires', async () => {
-    const { buildAgentPolicy, DEFAULT_AGENT_CAP_XLM } = await import('@/domain/x402')
-    expect(DEFAULT_AGENT_CAP_XLM).toBe(100_000)
-    expect(buildAgentPolicy({ maxAmountXlm: DEFAULT_AGENT_CAP_XLM, expiryDays: 0 })).toEqual({
-      maxAmountStroops: 1_000_000_000_000n,
+  it('caps a new card at 100 per payment and 500 a day (USDC), never expiring', async () => {
+    const { buildAgentPolicy, DEFAULT_CARD_PER_PAYMENT, DEFAULT_CARD_DAILY } = await import('@/domain/x402')
+    expect([DEFAULT_CARD_PER_PAYMENT, DEFAULT_CARD_DAILY]).toEqual([100, 500])
+    expect(buildAgentPolicy({ maxAmountXlm: DEFAULT_CARD_PER_PAYMENT, dailyXlm: DEFAULT_CARD_DAILY, expiryDays: 0 })).toEqual({
+      maxAmountStroops: 1_000_000_000n,
       expiresAt: 0n,
-      dailyCapStroops: 0n,
+      dailyCapStroops: 5_000_000_000n,
     })
   })
 })

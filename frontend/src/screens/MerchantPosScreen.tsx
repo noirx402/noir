@@ -9,7 +9,8 @@ import { Buffer } from 'buffer'
 import { useAppStore } from '@/store/useAppStore'
 import { NFCTag } from '@/types'
 import { nfcService } from '@/services/nfc'
-import { x402, tokenLabel } from '@/domain/x402'
+import { x402, tokenLabel, assetOfToken } from '@/domain/x402'
+import { stellarService } from '@/services/stellar-service'
 import { NumericKeypad } from '@/components/NumericKeypad'
 import { Button } from '@/components/Button'
 import { ErrorMessage } from '@/components/ErrorMessage'
@@ -147,6 +148,17 @@ export function MerchantPosScreen() {
         // refuses any other.
         const cardToken = await x402.cardToken(scannedHash, keys.stellarPublic)
         chargedUnit = tokenLabel(cardToken)
+        // The card pays straight into this wallet, so it must be able to hold
+        // the token: a USDC card needs a USDC trustline here, or the payment
+        // reverts. Add it now (0.5 XLM reserve) rather than fail the tap.
+        const asset = assetOfToken(cardToken)
+        if (asset && asset !== 'native') {
+          const bal = await stellarService.getBalance(keys.stellarPublic)
+          if (!bal.tokens?.some((t) => t.code === asset.code && t.issuer === asset.issuer)) {
+            const added = await stellarService.changeTrust({ sourceSecret: keys.stellarSecret, code: asset.code, issuer: asset.issuer })
+            if ('error' in added) throw new Error(`This card pays in ${asset.code}. Add ${asset.code} to your wallet to receive it (${added.error}).`)
+          }
+        }
         const { id } = await requestPayment({
           merchantSecret: keys.stellarSecret,
           deviceHash: scannedHash,

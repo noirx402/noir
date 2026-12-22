@@ -112,7 +112,7 @@ describe('owner phone: handling a relayed tap', () => {
     const proof = { picc: 'ef963ff7828658a599f3041510671e88', cmac: '94eed9ee65337086' }
     let stored = sun
     const askOwner = vi.fn(async () => true)
-    const ok = deps({ getSun: async () => stored, setSun: async (_h, c) => { stored = c }, confirm: askOwner })
+    const ok = deps({ getSun: async () => stored, setSun: async (_h, c) => { stored = c }, confirm: askOwner, isKnownPayee: async () => true })
     expect((await handleOwnerRequest('id', request(3, { sun: proof }), card, ok.d)).outcome).toBe('paid')
     expect(stored.lastCounter).toBe(61)
     // A fresh proof under the auto-approve amount pays without asking.
@@ -124,6 +124,30 @@ describe('owner phone: handling a relayed tap', () => {
     expect((await handleOwnerRequest('id', request(3), card, missing.d)).outcome).toBe('declined')
     const forged = deps({ getSun: async () => sun })
     expect((await handleOwnerRequest('id', request(3, { sun: { ...proof, cmac: '0000000000000000' } }), card, forged.d)).outcome).toBe('declined')
+  })
+})
+
+describe('anyone can ask a card for money: auto-approve needs a payee you approved before', () => {
+  it('a fresh NTAG 424 tap from a new payee still asks, then that payee is remembered', async () => {
+    const sun: CardSunConfig = { metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16), uid: '04DE5F1EACC040', lastCounter: 60 }
+    const proof = { picc: 'ef963ff7828658a599f3041510671e88', cmac: '94eed9ee65337086' }
+    const known = new Set<string>()
+    const askOwner = vi.fn(async () => true)
+    const { d } = deps({
+      getSun: async () => sun, setSun: async () => {}, confirm: askOwner,
+      isKnownPayee: async (a) => known.has(a), rememberPayee: async (a) => { known.add(a) },
+    })
+    expect((await handleOwnerRequest('id', request(3, { sun: proof }), card, d)).outcome).toBe('paid')
+    expect(askOwner).toHaveBeenCalledTimes(1)
+    expect((askOwner.mock.calls[0] as unknown[])[2]).toEqual({ newPayee: true })
+    expect(known.has(merchant.publicKey())).toBe(true)
+  })
+
+  it('a declined payee is not remembered', async () => {
+    const known = new Set<string>()
+    const { d } = deps({ confirm: async () => false, isKnownPayee: async (a) => known.has(a), rememberPayee: async (a) => { known.add(a) } })
+    expect((await handleOwnerRequest('id', request(3), card, d)).outcome).toBe('declined')
+    expect(known.size).toBe(0)
   })
 })
 

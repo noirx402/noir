@@ -21,10 +21,12 @@ import { nfcUnavailableCopy } from '@/lib/nfcAvailability'
 import { useNfc } from '@/hooks/useNfc'
 import { useAppStore } from '@/store/useAppStore'
 import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, Gradient } from '@/constants/theme'
+import { Segmented } from '@/components/ui/Segmented'
+import { AgentIntro, agentIntroSeen } from '@/components/flow/AgentIntro'
 import { Sheet } from '@/components/popup/Popup'
 import { Button } from '@/components/Button'
 import { NoirLogo } from '@/components/brand/NoirLogo'
-import { x402, buildAgentPolicy, DEFAULT_AGENT_CAP_XLM, DeviceOwnedByOtherWalletError, type DeviceOwnership } from '@/domain/x402'
+import { x402, defaultCardPolicy, buildAgentPolicy, CARD_LIMITS, type CardTokenChoice, DeviceOwnedByOtherWalletError, type DeviceOwnership } from '@/domain/x402'
 import { walletService } from '@/services/wallet'
 import { stellarService } from '@/services/stellar-service'
 import { AppConfig } from '@/constants/config'
@@ -36,6 +38,12 @@ import { ErrorState, NetworkTag } from '@/components/ui/ErrorState'
 import { KeyValueRow, TextAction } from '@/components/ui/List'
 import { tagSummary, type TagModel } from '@/lib/nfcHardware'
 import { TapGlyph } from '@/components/brand/BrandGlyph'
+
+/** Limit choices on the link sheet, per token; the defaults are among them. */
+const LIMIT_PRESETS: Record<CardTokenChoice, { perPayment: number[]; daily: number[] }> = {
+  USDC: { perPayment: [25, 50, 100, 250], daily: [100, 250, 500, 1_000] },
+  XLM: { perPayment: [100, 250, 500, 1_000], daily: [500, 1_000, 2_500, 5_000] },
+}
 
 type Step =
   | 'intro'
@@ -120,6 +128,16 @@ export function DeviceProvisioningScreen() {
   const { isSupported, unavailableReason, isEnabled, lastTag, error, scanTag, goToNfcSettings, clearTag } = useNfc()
   const { user, addDevice, network } = useAppStore()
   const [step, setStep] = useState<Step>('intro')
+  // What the card holds and pays with. USDC by default: it is what QR and
+  // shop payments are priced in. XLM stays available.
+  const [cardToken, setCardToken] = useState<CardTokenChoice>('USDC')
+  // The limits the owner signs; they start at the token's defaults.
+  const [perPayment, setPerPayment] = useState<number>(CARD_LIMITS.USDC.perPayment)
+  const [daily, setDaily] = useState<number>(CARD_LIMITS.USDC.daily)
+  const chooseToken = (t: CardTokenChoice) => { setCardToken(t); setPerPayment(CARD_LIMITS[t].perPayment); setDaily(CARD_LIMITS[t].daily) }
+  // The card-agent explainer: shown before the first link, reopenable.
+  const [showIntro, setShowIntro] = useState(false)
+  useEffect(() => { agentIntroSeen().then((seen) => { if (!seen) setShowIntro(true) }).catch(() => {}) }, [])
   const [label, setLabel] = useState('')
   const [customName, setCustomName] = useState('')
   const [agentCreated, setAgentCreated] = useState(false)
@@ -285,7 +303,7 @@ export function DeviceProvisioningScreen() {
           walletSecret: keys.stellarSecret,
           deviceHashHex: hashHex,
           agentPublicKey: _agentPubKey,
-          policy: buildAgentPolicy({ maxAmountXlm: DEFAULT_AGENT_CAP_XLM, expiryDays: 0 }),
+          policy: { ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 }), token: defaultCardPolicy(cardToken).token },
         })
       } catch (e: any) {
         if (e instanceof DeviceOwnedByOtherWalletError) {
@@ -372,6 +390,8 @@ export function DeviceProvisioningScreen() {
     content = <ErrorState icon="phone-portrait-outline" tone="neutral" title={copy.title} message={copy.message} primary={{ label: 'Back to wallet', onPress: close }} />
   } else if (step === 'intro' && !isEnabled) {
     content = <ErrorState icon="radio-outline" tone="neutral" title="NFC is off" message="Turn on NFC in your phone’s settings to link a card." primary={{ label: 'Open NFC settings', icon: 'settings-outline', onPress: goToNfcSettings }} secondary={{ label: 'Not now', onPress: close }} />
+  } else if (step === 'intro' && showIntro) {
+    content = <AgentIntro onDone={() => setShowIntro(false)} />
   } else if (step === 'intro') {
     content = (
       <>
@@ -391,7 +411,10 @@ export function DeviceProvisioningScreen() {
         {label === OTHER && (
           <TextInput ref={inputRef} style={styles.customInput} placeholder="Card name" placeholderTextColor={Colors.mutedWhite} value={customName} onChangeText={setCustomName} maxLength={32} accessibilityLabel="Card name" />
         )}
-        <View style={styles.footer}><Button label="Scan card" icon="radio" onPress={handleScan} fullWidth /></View>
+        <View style={styles.footer}>
+          <Button label="Scan card" icon="radio" onPress={handleScan} fullWidth />
+          <TextAction label="How card agents work" icon="information-circle-outline" color={Colors.mutedWhite} onPress={() => setShowIntro(true)} />
+        </View>
       </>
     )
   } else if (step === 'scanning' || step === 'checking') {
@@ -510,6 +533,25 @@ export function DeviceProvisioningScreen() {
       <Sheet visible={step === 'confirm'} onClose={reset} title={`Link ${displayLabel}`} subtitle="Sign once to link it. It works until you revoke it.">
         <View style={styles.sheetPanel}>
           <KeyValueRow label="Card" value={displayLabel} />
+          <Text style={styles.sheetLabel}>Card pays with</Text>
+          <Segmented
+            value={cardToken}
+            options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
+            onChange={chooseToken}
+          />
+          <Text style={styles.sheetLabel}>Most per payment ({cardToken})</Text>
+          <Segmented
+            value={String(perPayment)}
+            options={LIMIT_PRESETS[cardToken].perPayment.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
+            onChange={(v) => { const n = Number(v); setPerPayment(n); if (n > daily) setDaily(n) }}
+          />
+          <Text style={styles.sheetLabel}>Most per day ({cardToken})</Text>
+          <Segmented
+            value={String(daily)}
+            options={LIMIT_PRESETS[cardToken].daily.map((v) => ({ value: String(v), label: v.toLocaleString() }))}
+            onChange={(v) => { const n = Number(v); setDaily(n); if (perPayment > n) setPerPayment(n) }}
+          />
+          <Text style={styles.sheetHint}>Enforced on Stellar. You can change them anytime on the card’s page.</Text>
           <KeyValueRow label="Network fee" value={`~0.001 XLM · ${onMainnet ? 'Mainnet' : 'Testnet'}`} last />
         </View>
         {balanceXlm === '0' && <Text style={styles.sheetWarn}>Your wallet has no XLM yet — add some before linking.</Text>}
@@ -540,6 +582,8 @@ function StepRow({ done, active, label }: { done: boolean; active: boolean; labe
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
+  sheetHint: { color: Colors.mutedWhite, fontSize: FontSize.xs, marginTop: 6, marginBottom: 4 },
+  sheetLabel: { color: Colors.mutedWhite, fontSize: FontSize.sm, marginTop: 8, marginBottom: 6 },
   flex: { flex: 1 },
   header: { height: 56, paddingHorizontal: Spacing.md, justifyContent: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, gap: 10 },

@@ -113,6 +113,12 @@ export function tokenLabel(token: string): string {
   return a === 'native' ? 'XLM' : a ? a.code : `${token.slice(0, 4)}…${token.slice(-4)}`
 }
 
+/** True when a call failed because the contract has no such function (an older deployment). */
+export function isMissingFunction(e: unknown): boolean {
+  const msg = String((e as any)?.message ?? e ?? '')
+  return /non-existent contract function|function not found|MissingValue.*(function|pay)|Error\(WasmVm, MissingValue\)/i.test(msg)
+}
+
 function contractIdOf(contract: keyof NoirContracts): string {
   const id = {
     deviceRegistry: AppConfig.stellar.deviceRegistryContract,
@@ -159,11 +165,28 @@ export const DAY_SECS = 86_400
  * is guaranteed to fail with InvalidPolicy.
  */
 /**
- * Default agent policy applied when a card is linked: a per-payment cap of
- * 100,000 XLM and no expiry — the agent works until the card is revoked.
- * Not shown in the link flow (it's on by default).
+ * Default limits for a newly linked card, in its token, with no expiry. A
+ * lost or copied card can then take at most one day's limit, even from a
+ * large tap balance. The owner can change both on the card's page.
+ *
+ * USDC: 100 per payment, 500 a day (dollars). XLM: 250 per payment, 1,000 a
+ * day, about the same everyday range at recent XLM prices; XLM moves, so
+ * this is a sensible starting point, not a peg.
  */
-export const DEFAULT_AGENT_CAP_XLM = 100_000
+export const CARD_LIMITS = {
+  USDC: { perPayment: 100, daily: 500 },
+  XLM: { perPayment: 250, daily: 1_000 },
+} as const
+export type CardTokenChoice = keyof typeof CARD_LIMITS
+export const DEFAULT_CARD_PER_PAYMENT = CARD_LIMITS.USDC.perPayment
+export const DEFAULT_CARD_DAILY = CARD_LIMITS.USDC.daily
+
+/** The starting policy for a card that holds `choice`: its token contract and default limits. */
+export function defaultCardPolicy(choice: CardTokenChoice): AgentPolicyInput {
+  const l = CARD_LIMITS[choice]
+  const token = choice === 'XLM' ? tokenContractOf('native') : tokenContractOf(defaultCardAsset())
+  return { ...buildAgentPolicy({ maxAmountXlm: l.perPayment, dailyXlm: l.daily, expiryDays: 0 }), token }
+}
 
 export function buildAgentPolicy(opts: {
   maxAmountXlm?: number
@@ -1291,8 +1314,13 @@ export const x402 = {
   async setAgentPolicy(params: { walletSecret: string; deviceHashHex: string; agentPublicKey: string; policy: AgentPolicyInput }): Promise<string> {
     const pub = Keypair.fromSecret(params.walletSecret).publicKey()
     const current = await this.getAgentPolicy(params.deviceHashHex, pub)
-    // A policy edit keeps the card's token: the escrow can only hold one.
-    const token = params.policy.token ?? (await this.getEscrowToken(params.deviceHashHex, pub)) ?? current?.asset ?? tokenContractOf(defaultCardAsset())
+    // A policy edit keeps the card's token unless one is given: the escrow
+    // holds one token, so switching is only allowed while it is empty.
+    const token = params.policy.token ?? await this.cardToken(params.deviceHashHex, pub)
+    if (params.policy.token && params.policy.token !== await this.cardToken(params.deviceHashHex, pub)
+      && (await this.getEscrowBalance(params.deviceHashHex, pub)) > 0n) {
+      throw new Error('Withdraw the tap balance before switching this card to another token.')
+    }
     if (current) {
       await stellarService.invokeContractAndWait({
         ...sdkCall(pub, { kind: 'revokeAgent', deviceHash: params.deviceHashHex }),
@@ -1354,13 +1382,24 @@ export const x402 = {
     const nonce = nextAuthorizeNonce(last ? BigInt(last) : null)
     // Saved before submitting: a crash after this never reuses the nonce.
     await SecureStore.setItemAsync(nonceKey, nonce.toString())
-    return stellarService.invokeContract({
-      ...sdkCall(agentPub, {
-        kind: 'authorize', deviceHash: params.deviceHashHex, merchant: params.merchant,
-        asset: params.token ?? await this.cardToken(params.deviceHashHex, agentPub), amount: params.amountStroops, nonce,
-      }),
+    const asset = params.token ?? await this.cardToken(params.deviceHashHex, agentPub)
+    const call = (kind: 'pay' | 'authorize') => stellarService.invokeContract({
+      ...sdkCall(agentPub, kind === 'pay'
+        ? { kind, deviceHash: params.deviceHashHex, recipient: params.merchant, asset, amount: params.amountStroops, nonce }
+        : { kind, deviceHash: params.deviceHashHex, merchant: params.merchant, asset, amount: params.amountStroops, nonce }),
       signerSecret: secret,
     })
+    // payment_escrow.pay sends the money straight to the payee (no claim).
+    // An escrow deployed before it existed has only `authorize`; that is
+    // caught at simulation, before anything is signed or sent, so falling
+    // back can never pay twice.
+    try {
+      return await call('pay')
+    } catch (e: any) {
+      if (!isMissingFunction(e)) throw e
+      logger.debug('escrow has no pay(); using authorize + claim')
+      return call('authorize')
+    }
   },
 
   /**
@@ -1401,12 +1440,19 @@ export const x402 = {
     }
   },
 
-  /** The token a card spends: what its escrow holds, else its policy's, else the default (USDC). */
+  /**
+   * The token a card spends. A funded escrow decides (it holds one token).
+   * An empty one may switch, so then the policy's token wins, else the
+   * escrow's last token, else the default (USDC).
+   */
   async cardToken(deviceHashHex: string, source: string): Promise<string> {
-    const escrow = await this.getEscrowToken(deviceHashHex, source)
-    if (escrow) return escrow
-    const policy = await this.getAgentPolicy(deviceHashHex, source).catch(() => null)
-    return policy?.asset ?? tokenContractOf(defaultCardAsset())
+    const [escrow, balance, policy] = await Promise.all([
+      this.getEscrowToken(deviceHashHex, source),
+      this.getEscrowBalance(deviceHashHex, source).catch(() => 0n),
+      this.getAgentPolicy(deviceHashHex, source).catch(() => null),
+    ])
+    if (escrow && balance > 0n) return escrow
+    return policy?.asset ?? escrow ?? tokenContractOf(defaultCardAsset())
   },
 
   /** The native XLM token contract the policies are bound to on this network. */

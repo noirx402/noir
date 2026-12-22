@@ -9,7 +9,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { useAppStore } from '@/store/useAppStore'
 import { Keypair } from '@stellar/stellar-sdk/axios'
-import { x402, buildAgentPolicy, tokenLabel } from '@/domain/x402'
+import { x402, buildAgentPolicy, tokenLabel, defaultCardPolicy, CARD_LIMITS, type CardTokenChoice } from '@/domain/x402'
 import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/services/paymentRelay'
 import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
@@ -285,7 +285,12 @@ export function AgentDetailScreen() {
   }, [device, limitsBusy])
 
   const [dailyChoice, setDailyChoice] = useState<string>('keep')
+  const [perChoice, setPerChoice] = useState<string>('keep')
   const [autoChoice, setAutoChoice] = useState<string>('keep')
+  // Switching what the card pays with needs an empty tap balance (the
+  // escrow holds one token); the new token starts on its default limits.
+  const [tokenChoice, setTokenChoice] = useState<'keep' | CardTokenChoice>('keep')
+  const switching = tokenChoice !== 'keep' && tokenChoice !== unit
 
   /** New limits (or unfreeze): revoke the current policy and register the new one. */
   const handleSaveLimits = useCallback(async () => {
@@ -293,15 +298,23 @@ export function AgentDetailScreen() {
     const agentPub = agent?.publicKey ?? device.agentPublicKey
     if (!agentPub) return
     const daily = dailyChoice === 'keep' ? Number((policy?.dailyCapStroops ?? 0n) / 100_000n) / 100 : Number(dailyChoice)
-    const perPayment = policy ? Number(policy.maxAmountStroops / 100_000n) / 100 : 100_000
-    const next = buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 })
+    const choice: CardTokenChoice = switching ? (tokenChoice as CardTokenChoice) : unit === 'XLM' ? 'XLM' : 'USDC'
+    const perPayment = perChoice !== 'keep' ? Number(perChoice)
+      : policy && !switching ? Number(policy.maxAmountStroops / 100_000n) / 100 : CARD_LIMITS[choice].perPayment
+    const dailyFinal = switching && dailyChoice === 'keep' ? CARD_LIMITS[choice].daily : daily
+    const next = {
+      ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: dailyFinal, expiryDays: 0 }),
+      ...(switching ? { token: defaultCardPolicy(choice).token } : {}),
+    }
+    const shownUnit = switching ? choice : unit
     const ok = await popup.sign({
       title: frozen ? `Unfreeze ${device.label}?` : 'Save new limits?',
       message: 'Signs on Stellar. Taps are refused for the few seconds the limits are being replaced.',
       icon: 'shield-checkmark-outline',
       details: [
-        { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(next.maxAmountStroops)} ${unit}` },
-        { label: 'Daily limit', value: next.dailyCapStroops ? `${xlmOf(next.dailyCapStroops)} ${unit}` : 'None', emphasis: true },
+        ...(switching ? [{ label: 'Pays with', value: `${unit} → ${choice}` }] : []),
+        { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(next.maxAmountStroops)} ${shownUnit}` },
+        { label: 'Daily limit', value: next.dailyCapStroops ? `${xlmOf(next.dailyCapStroops)} ${shownUnit}` : 'None', emphasis: true },
       ],
       confirmLabel: frozen ? 'Unfreeze' : 'Save limits',
     })
@@ -313,7 +326,7 @@ export function AgentDetailScreen() {
       if (!keys?.stellarSecret) throw new Error('No wallet configured')
       await x402.setAgentPolicy({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, agentPublicKey: agentPub, policy: next })
       if (autoChoice !== 'keep') await setAutoApprove(device.deviceUidHash, BigInt(autoChoice) * STROOPS)
-      setDailyChoice('keep'); setAutoChoice('keep')
+      setDailyChoice('keep'); setAutoChoice('keep'); setTokenChoice('keep'); setPerChoice('keep')
       await loadAgent()
       setToast({ visible: true, type: 'success', title: frozen ? 'Card unfrozen' : 'Limits saved' })
     } catch (e: any) {
@@ -321,7 +334,7 @@ export function AgentDetailScreen() {
     } finally {
       setLimitsBusy(null)
     }
-  }, [device, agent, policy, dailyChoice, autoChoice, limitsBusy, frozen])
+  }, [device, agent, policy, dailyChoice, perChoice, autoChoice, tokenChoice, switching, unit, limitsBusy, frozen])
 
   const [withdrawing, setWithdrawing] = useState(false)
   const runWithdraw = useCallback(async (amountStroops: bigint) => {
@@ -484,6 +497,22 @@ export function AgentDetailScreen() {
         )}
         {(authorized || frozen) && (
           <View style={styles.limits}>
+            {escrowBalance === 0n && (
+              <>
+                <Text style={styles.limitsLabel}>Pays with</Text>
+                <Segmented
+                  value={tokenChoice === 'keep' ? (unit === 'XLM' ? 'XLM' : 'USDC') : tokenChoice}
+                  onChange={(v) => setTokenChoice(v as CardTokenChoice)}
+                  options={[{ value: 'USDC', label: 'USDC' }, { value: 'XLM', label: 'XLM' }]}
+                />
+              </>
+            )}
+            <Text style={styles.limitsLabel}>Most per payment</Text>
+            <Segmented
+              value={perChoice}
+              onChange={setPerChoice}
+              options={[{ value: 'keep', label: 'Keep' }, ...(unit === 'XLM' ? [100, 250, 500, 1_000] : [25, 50, 100, 250]).map((v) => ({ value: String(v), label: v.toLocaleString() }))]}
+            />
             <Text style={styles.limitsLabel}>Daily limit</Text>
             <Segmented
               value={dailyChoice}
@@ -501,13 +530,13 @@ export function AgentDetailScreen() {
               </>
             )}
             <Text style={styles.limitsNote}>
-              Taps on another phone reach this one for approval. Under the auto-approve amount they pay at once; above it you confirm here. The daily limit is enforced on Stellar.
+              Taps on another phone reach this one for approval. Under the auto-approve amount, a fresh NTAG 424 tap to someone you’ve paid before pays at once; anything else you confirm here. The daily limit is enforced on Stellar.{escrowBalance === 0n ? ' The tap balance is empty, so you can switch the token.' : ''}
             </Text>
             <Button
               label={frozen ? 'Unfreeze with these limits' : 'Save limits'}
               size="small"
               onPress={handleSaveLimits}
-              disabled={!!limitsBusy || (!frozen && dailyChoice === 'keep' && autoChoice === 'keep')}
+              disabled={!!limitsBusy || (!frozen && !switching && perChoice === 'keep' && dailyChoice === 'keep' && autoChoice === 'keep')}
               loading={limitsBusy === 'save'}
             />
           </View>

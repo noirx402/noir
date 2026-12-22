@@ -70,19 +70,25 @@ async function openSession(mnemonic: string): Promise<Keypair> {
  * The recovery phrase for this password, or an error. Every password check
  * goes through here so wrong guesses are counted and throttled in one place.
  */
+let vaultQueue: Promise<unknown> = Promise.resolve()
+
 async function openVault(password: string): Promise<string> {
-  const { vault, pwAttempts } = await local.get()
-  if (!vault) throw new Error('Set up Noir first.')
-  const wait = waitMessage(pwAttempts, Date.now())
-  if (wait) throw new Error(wait)
-  const mnemonic = await open(vault, password)
-  if (!mnemonic) {
-    const next = afterFailure(pwAttempts, Date.now())
-    await local.set({ pwAttempts: next })
-    throw new Error(waitMessage(next, Date.now()) ?? 'Wrong password.')
-  }
-  if (pwAttempts?.failures) await local.set({ pwAttempts: NO_ATTEMPTS })
-  return mnemonic
+  // One check at a time, and the attempt is counted before the key
+  // derivation: guesses fired in parallel can't all read the same count.
+  const run = vaultQueue.then(async () => {
+    const { vault, pwAttempts } = await local.get()
+    if (!vault) throw new Error('Set up Noir first.')
+    const wait = waitMessage(pwAttempts, Date.now())
+    if (wait) throw new Error(wait)
+    const counted = afterFailure(pwAttempts, Date.now())
+    await local.set({ pwAttempts: counted })
+    const mnemonic = await open(vault, password)
+    if (!mnemonic) throw new Error(waitMessage(counted, Date.now()) ?? 'Wrong password.')
+    await local.set({ pwAttempts: NO_ATTEMPTS })
+    return mnemonic
+  })
+  vaultQueue = run.catch(() => {})
+  return run
 }
 
 async function unlock(password: string): Promise<void> {
@@ -164,12 +170,20 @@ async function askUser(kind: ApprovalKind, origin: string, payload?: string): Pr
     if (p.windowId !== undefined) chrome.windows.update(p.windowId, { focused: true }).catch(() => {})
     throw new Fail(ERR.internal('Noir is already waiting for your answer to another request from this site.'))
   }
-  const approval: PendingApproval = {
-    id: crypto.randomUUID(), kind, origin, payload,
-    networkPassphrase: (await networkInfo()).passphrase, createdAt: Date.now(),
+  // Reserve the site's slot before the first await, so two requests sent in
+  // the same tick can't both get through the check above.
+  const approval: PendingApproval = { id: crypto.randomUUID(), kind, origin, payload, networkPassphrase: '', createdAt: Date.now() }
+  let resolveFn: (ok: boolean) => void = () => {}
+  const answer = new Promise<boolean>((r) => { resolveFn = r })
+  pending.set(approval.id, { approval, resolve: resolveFn })
+  try {
+    approval.networkPassphrase = (await networkInfo()).passphrase
+  } catch (e) {
+    pending.delete(approval.id)
+    throw e
   }
   return new Promise<boolean>((resolve) => {
-    pending.set(approval.id, { approval, resolve })
+    answer.then(resolve)
     chrome.windows.create(
       { url: chrome.runtime.getURL(`approve.html?id=${approval.id}`), type: 'popup', width: 380, height: 640, focused: true },
       (w) => { const p = pending.get(approval.id); if (p && w?.id !== undefined) p.windowId = w.id },
@@ -220,6 +234,8 @@ async function keyAfterApproval(): Promise<Keypair> {
   return kp
 }
 
+let lastOnboardingTab = 0
+
 async function handleDapp(origin: string, req: DappRequest): Promise<unknown> {
   const s = await local.get()
   const net = await networkInfo()
@@ -233,7 +249,11 @@ async function handleDapp(origin: string, req: DappRequest): Promise<unknown> {
     case 'getAddress':
     case 'requestAccess': {
       if (!s.vault || !s.address) {
-        chrome.tabs.create({ url: chrome.runtime.getURL('popup.html#onboarding') })
+        // One setup tab, reused: a page calling this in a loop can't open hundreds.
+        const url = chrome.runtime.getURL('popup.html#onboarding')
+        const open = await chrome.tabs.query({ url: chrome.runtime.getURL('popup.html') + '*' }).catch(() => [])
+        if (open[0]?.id !== undefined) chrome.tabs.update(open[0].id, { active: true }).catch(() => {})
+        else if (Date.now() - lastOnboardingTab > 10_000) { lastOnboardingTab = Date.now(); chrome.tabs.create({ url }) }
         throw new Fail(ERR.internal('Set up Noir first, then try again.'))
       }
       if (!(await connected(origin))) {

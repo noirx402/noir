@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  Account, Address, Asset, Contract, hash, Keypair, Networks, nativeToScVal, Operation, TransactionBuilder, xdr,
+  Account, Address, Asset, Claimant, Contract, hash, Keypair, Networks, nativeToScVal, Operation, TransactionBuilder, xdr,
 } from '@stellar/stellar-sdk'
 import { deriveAgent, deriveKeypair, seedOf } from '../src/shared/hd'
 import {
@@ -95,9 +95,47 @@ describe('signing', () => {
     const other = describeTransaction(tx().toXDR(), Networks.TESTNET, Keypair.random().publicKey())
     expect(other.warnings[0]).toMatch(/not your wallet/)
     const a = describeAuthEntry(preimage(Networks.TESTNET))
-    expect(a.rows.find((r) => r.label === 'Function')?.value).toBe('authorize')
-    expect(a.rows.find((r) => r.label === 'Contract')?.value).toBe(contract)
+    expect(a.rows.find((r) => r.label === 'Call · Function')?.value).toBe('authorize')
+    expect(a.rows.find((r) => r.label === 'Call')?.value).toBe(contract)
     void Contract
+  })
+
+  it('shows every nested call and flags a transfer of my funds', () => {
+    const me = kp.publicKey()
+    const call = (fn: string, args: xdr.ScVal[], subs: xdr.SorobanAuthorizedInvocation[] = []) => new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(new xdr.InvokeContractArgs({
+        contractAddress: new Address(contract).toScAddress(), functionName: fn, args,
+      })),
+      subInvocations: subs,
+    })
+    const thief = Keypair.random().publicKey()
+    const nested = call('swap', [], [call('transfer', [new Address(me).toScVal(), new Address(thief).toScVal(), nativeToScVal(999n, { type: 'i128' })])])
+    const entry = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(new xdr.HashIdPreimageSorobanAuthorization({
+      networkId: hash(Buffer.from(Networks.TESTNET)), nonce: xdr.Int64.fromString('1'), signatureExpirationLedger: 10, invocation: nested,
+    })).toXDR('base64')
+    const d = describeAuthEntry(entry, me)
+    expect(d.rows.find((r) => r.label === 'Call › 1 · Function')?.value).toBe('transfer')
+    expect(d.rows.some((r) => r.value.includes(thief))).toBe(true)
+    expect(d.warnings.join(' ')).toMatch(/transfer .* from your wallet/)
+  })
+
+  it('spells out signer changes and warns on operations it cannot show', () => {
+    const me = kp.publicKey()
+    const attacker = Keypair.random().publicKey()
+    const build = (op: xdr.Operation) => new TransactionBuilder(new Account(me, '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(op).setTimeout(60).build().toXDR()
+    const d = describeTransaction(build(Operation.setOptions({ signer: { ed25519PublicKey: attacker, weight: 255 } })), Networks.TESTNET, me)
+    expect(d.rows.some((r) => r.value.includes(`Add signer ${attacker} (weight 255)`))).toBe(true)
+    expect(d.warnings.join(' ')).toMatch(/adds .* as a signer/)
+    const m = describeTransaction(build(Operation.setOptions({ masterWeight: 0 })), Networks.TESTNET, me)
+    expect(m.warnings.join(' ')).toMatch(/disables your own key/)
+    const cb = describeTransaction(build(Operation.createClaimableBalance({
+      asset: Asset.native(), amount: '100', claimants: [new Claimant(attacker, Claimant.predicateUnconditional())],
+    })), Networks.TESTNET, me)
+    expect(cb.rows.some((r) => r.value.startsWith('100 XLM claimable by'))).toBe(true)
+    expect(cb.warnings.join(' ')).toMatch(/another account can claim/)
+    const unknown = describeTransaction(build(Operation.bumpSequence({ bumpTo: '99' })), Networks.TESTNET, me)
+    expect(unknown.warnings.join(' ')).toMatch(/can't show what the operation "bumpSequence" does/)
   })
 })
 
@@ -155,6 +193,8 @@ describe('payment requests', () => {
   })
   it('accept a bare or legacy address, refuse other assets', () => {
     expect(parsePaymentRequest(G)).toEqual({ destination: G })
+    // An exchange deposit with an ID memo must not lose its memo silently.
+    expect(parsePaymentRequest(`web+stellar:pay?destination=${G}&amount=5&memo=12345&memo_type=MEMO_ID`)).toBeNull()
     expect(parsePaymentRequest(`${G}?asset=XLM`)).toEqual({ destination: G })
     expect(parsePaymentRequest(`web+stellar:pay?destination=${G}&asset_code=USDC`)).toBeNull()
     expect(parsePaymentRequest('hello')).toBeNull()

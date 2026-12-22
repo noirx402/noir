@@ -523,7 +523,12 @@ export function parsePaymentRequest(raw: string): PaymentRequest | null {
     const amount = q.get('amount')
     if (amount && /^\d+(\.\d{1,7})?$/.test(amount) && Number(amount) > 0) out.amount = amount
     const memo = q.get('memo')
-    if (memo && (q.get('memo_type') ?? 'MEMO_TEXT').toUpperCase() === 'MEMO_TEXT' && memoOk(memo)) out.memo = memo
+    if (memo) {
+      // A memo we can't carry would land a deposit without its reference
+      // (exchanges credit by memo), so refuse the link instead of dropping it.
+      if ((q.get('memo_type') ?? 'MEMO_TEXT').toUpperCase() !== 'MEMO_TEXT' || !memoOk(memo)) return null
+      out.memo = memo
+    }
     return out
   }
   const destination = text.split('?')[0]

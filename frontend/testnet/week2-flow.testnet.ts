@@ -80,7 +80,8 @@ describe('Week 2 flow on Testnet (app code → deployed contracts)', () => {
   it('registers the tag and a constrained agent', async () => {
     expect(await x402.getDeviceOwnership(deviceHash, owner.pub)).toEqual({ status: 'free' })
 
-    const policy = buildAgentPolicy({ maxAmountXlm: 10, expiryDays: 30 })
+    // An XLM card (new cards default to USDC; this flow is the XLM path).
+    const policy = { ...buildAgentPolicy({ maxAmountXlm: 10, expiryDays: 30 }), token: x402.xlmToken() }
     await x402.registerDeviceAndAgentOnChain({ walletSecret: owner.secret, deviceHashHex: deviceHash, agentPublicKey: agentPub, policy })
 
     expect(await x402.getDeviceOwnership(deviceHash, owner.pub)).toMatchObject({ status: 'mine', owner: owner.pub })

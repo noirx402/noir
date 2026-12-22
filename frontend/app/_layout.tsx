@@ -45,6 +45,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { StyleSheet, AppState, Linking, Alert, AppStateStatus } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import * as SplashScreen from 'expo-splash-screen'
+import { useFonts } from 'expo-font'
 import * as Notifications from 'expo-notifications'
 import { nfcService } from '@/services/nfc'
 import { useAppStore } from '@/store/useAppStore'
@@ -65,6 +66,15 @@ SplashScreen.preventAutoHideAsync()
 export default function RootLayout() {
   const router = useRouter()
   const [ready, setReady] = useState(false)
+  // Brand face for titles and balances (Type.* in constants/designTokens). If
+  // it isn't loaded, Android silently draws those styles in the system font.
+  const [fontsLoaded, fontError] = useFonts({
+    'Jost-Regular': require('../assets/fonts/Jost-Regular.ttf'),
+    'Jost-Medium': require('../assets/fonts/Jost-Medium.ttf'),
+    'Jost-SemiBold': require('../assets/fonts/Jost-SemiBold.ttf'),
+  })
+  // A failed load still lets the app render rather than hang on the splash.
+  const fontsReady = fontsLoaded || !!fontError
   const setNfcSupported = useAppStore((s) => s.setNfcSupported)
   const setNfcUnavailableReason = useAppStore((s) => s.setNfcUnavailableReason)
   const security = useAppStore((s) => s.security)
@@ -171,11 +181,11 @@ export default function RootLayout() {
     init()
   }, [])
 
-  // Hide the native splash as soon as the store is ready — fonts load in the
-  // background behind the custom animated splash (index.tsx).
+  // Hide the native splash once the store and the brand fonts are ready, so
+  // titles never flash in the system font first.
   useEffect(() => {
-    if (ready) SplashScreen.hideAsync()
-  }, [ready])
+    if (ready && fontsReady) SplashScreen.hideAsync()
+  }, [ready, fontsReady])
 
   // Received-payment alerts while the app is in the background but still running.
   useEffect(() => startBackgroundPolling(), [])
@@ -202,10 +212,11 @@ export default function RootLayout() {
   // in this run, every screen but setup and the lock goes to /lock first.
   const guardPath = usePathname()
   useEffect(() => {
-    if (!ready) return
+    // The Stack mounts only when both are ready; navigating earlier throws.
+    if (!ready || !fontsReady) return
     const { isOnboarded } = useAppStore.getState()
     if (isOnboarded && !isUnlocked() && !isOpenRoute(guardPath)) router.replace('/lock')
-  }, [ready, guardPath, router])
+  }, [ready, fontsReady, guardPath, router])
 
   // Auto-lock: decided on RETURN to the foreground, never by a timer firing
   // while the app is in use. Leaving the app records a timestamp; coming back
@@ -243,7 +254,7 @@ export default function RootLayout() {
     return () => subscription.remove()
   }, [security.backgroundLockTimeoutSec, router])
 
-  if (!ready) return null
+  if (!ready || !fontsReady) return null
 
   return (
     <GestureHandlerRootView style={styles.root}>

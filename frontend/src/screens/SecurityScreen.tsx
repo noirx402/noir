@@ -7,17 +7,14 @@ import { Ionicons } from '@expo/vector-icons'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { Colors, Spacing, Layout } from '@/constants/theme'
 import { Button } from '@/components/Button'
-import { Toast } from '@/components/Toast'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { useAppStore } from '@/store/useAppStore'
-import type { ToastType } from '@/types'
-import { walletService } from '@/services/wallet'
-import { x402 } from '@/domain/x402'
 import { apiService } from '@/services/api'
 import { usePreventScreenCapture } from 'expo-screen-capture'
 import { useToast } from '@/components/ToastProvider'
 import { hasPassword } from '@/services/appPassword'
-import { wipeAllAccounts } from '@/services/accounts'
+import { ERASE_MESSAGE, eraseWallet } from '@/services/eraseWallet'
+import { resetTo } from '@/lib/resetTo'
 import { hasDeviceBiometrics, hasDeviceSecurity } from '@/services/biometrics'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { ListSection, ListRow, ListControl } from '@/components/ui/List'
@@ -27,7 +24,6 @@ const TIMEOUT_OPTIONS = [30, 60, 120, 300]
 
 export function SecurityScreen() {
   const router = useRouter()
-  // The recovery phrase and private key can be revealed on this screen.
   usePreventScreenCapture('security-settings')
 
   // The app-wide host, so a message survives the navigation away from here.
@@ -37,7 +33,6 @@ export function SecurityScreen() {
     security,
     setBackgroundLockTimeoutSec,
     setDeviceUnlockEnabled,
-    reset,
   } = useAppStore()
   const [passwordSet, setPasswordSet] = useState(true)
   const [device, setDevice] = useState<{ secured: boolean; biometric: boolean }>({ secured: false, biometric: false })
@@ -53,37 +48,8 @@ export function SecurityScreen() {
     })
     return () => { cancelled = true }
   }, []))
-  const [toast, setToast] = useState<{ visible: boolean; type: ToastType; title: string; message?: string }>({
-    visible: false,
-    type: 'info',
-    title: '',
-  })
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleting, setDeleting] = useState(false)
-
-  const showToast = (title: string, message?: string, type: ToastType = 'info') => {
-    setToast({ visible: true, type, title, message })
-  }
-
-  const handleShowRecoveryPhrase = async () => {
-    const keys = await walletService.loadKeys()
-    if (!keys?.mnemonic) {
-      showToast('No recovery phrase', 'This phone holds no recovery phrase for this wallet.', 'error')
-      return
-    }
-    // Secrets are never dumped into a toast — the export screen gates the
-    // reveal behind the wallet password (or phone unlock) and offers masked copy instead.
-    router.push('/settings/export-keys')
-  }
-
-  const handleShowPrivateKey = async () => {
-    const keys = await walletService.loadKeys()
-    if (!keys?.stellarSecret) {
-      showToast('No secret key', 'This phone holds no secret key for this wallet.', 'error')
-      return
-    }
-    router.push('/settings/export-keys')
-  }
 
   const lock = security.backgroundLockTimeoutSec
   return (
@@ -128,28 +94,19 @@ export function SecurityScreen() {
         </ListSection>
 
         <ListSection header="Keys">
-          <ListRow icon="key" iconColor={Colors.gold} title="Recovery phrase" chevron onPress={handleShowRecoveryPhrase} />
-          <ListRow icon="download-outline" iconColor={Colors.gold} title="Export keys" subtitle="Phrase, wallet and card keys" chevron onPress={() => router.push('/settings/export-keys')} />
+          <ListRow icon="key" iconColor={Colors.gold} title="Recovery phrase & keys" subtitle="Phrase, wallet and card keys" chevron onPress={() => router.push('/settings/export-keys')} />
         </ListSection>
 
         <ListSection>
-          <ListRow title="Delete wallet" titleColor={Colors.danger} onPress={() => setShowDeleteConfirm(true)} />
+          <ListRow title="Delete all accounts" titleColor={Colors.danger} onPress={() => setShowDeleteConfirm(true)} />
         </ListSection>
       </ScrollView>
 
-      <Toast
-        visible={toast.visible}
-        type={toast.type}
-        title={toast.title}
-        message={toast.message}
-        onDismiss={() => setToast((prev) => ({ ...prev, visible: false }))}
-      />
-
       <ConfirmDialog
         visible={showDeleteConfirm}
-        title="Delete this wallet?"
-        message="This permanently removes your wallet from this phone. This can’t be undone, so make sure your recovery phrase is written down."
-        confirmLabel={deleting ? 'Deleting…' : 'Delete'}
+        title="Delete all accounts?"
+        message={ERASE_MESSAGE}
+        confirmLabel={deleting ? 'Deleting…' : 'Delete all accounts'}
         variant="danger"
         icon="trash-outline"
         onConfirm={async () => {
@@ -171,10 +128,8 @@ export function SecurityScreen() {
               'The server could not be reached, so your account record may still exist. Check your connection and try again.',
             )
           }
-          await wipeAllAccounts()
-          await x402.clearAllAgents()
-          reset()
-          router.replace('/onboarding')
+          await eraseWallet()
+          resetTo(router, '/onboarding')
         }}
         onCancel={() => {
           setShowDeleteConfirm(false)

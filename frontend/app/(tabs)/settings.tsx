@@ -13,8 +13,9 @@ import { useAppStore } from '@/store/useAppStore'
 import { useToast } from '@/components/ToastProvider'
 import { Colors, Spacing, Fonts, Type, Layout } from '@/constants/theme'
 import { walletService } from '@/services/wallet'
-import { ensureActiveListed, wipeAllAccounts } from '@/services/accounts'
-import { x402 } from '@/domain/x402'
+import { ensureActiveListed } from '@/services/accounts'
+import { ERASE_MESSAGE, eraseWallet } from '@/services/eraseWallet'
+import { resetTo } from '@/lib/resetTo'
 
 function lockLabel(sec: number): string {
   if (sec <= 0) return 'Immediately'
@@ -24,7 +25,7 @@ function lockLabel(sec: number): string {
 export default function SettingsScreen() {
   const router = useRouter()
   const toast = useToast()
-  const { user, nfcSupported, nfcUnavailableReason, security, reset } = useAppStore()
+  const { user, nfcSupported, nfcUnavailableReason, security } = useAppStore()
   const [busy, setBusy] = useState(false)
   // The active account, read as WalletSwitcher does, so this row matches Home.
   const [account, setAccount] = useState<{ label: string; publicKey: string } | null>(null)
@@ -50,17 +51,15 @@ export default function SettingsScreen() {
   const handleReset = () => {
     popup.confirm({
       title: 'Reset this phone?',
-      message: 'This removes every account from this phone. Make sure each recovery phrase is written down. They’re the only way back in.',
+      message: ERASE_MESSAGE,
       icon: 'log-out-outline',
       tone: 'danger',
       confirmLabel: 'Reset this phone',
     }).then(async (ok) => {
       if (!ok) return
       setBusy(true)
-      await wipeAllAccounts()
-      await x402.clearAllAgents()
-      reset()
-      router.replace('/onboarding')
+      await eraseWallet()
+      resetTo(router, '/onboarding')
     })
   }
 
@@ -85,7 +84,7 @@ export default function SettingsScreen() {
         </ListSection>
 
         <ListSection header="Security">
-          <ListRow icon="finger-print" iconColor={Colors.gold} title="Unlock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
+          <ListRow icon="lock-closed" iconColor={Colors.gold} title="Unlock & auto-lock" value={lockLabel(security.backgroundLockTimeoutSec)} chevron onPress={() => router.push('/settings/security')} />
           <ListRow icon="key" iconColor={Colors.gold} title="Recovery phrase & keys" chevron onPress={() => router.push('/settings/export-keys')} />
         </ListSection>
 

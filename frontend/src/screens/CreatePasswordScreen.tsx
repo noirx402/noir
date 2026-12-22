@@ -4,6 +4,7 @@ import { unlockCopy } from '@/lib/unlockCopy'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { Button } from '@/components/Button'
 import { NewPasswordFields, isNewPasswordReady } from '@/components/NewPasswordFields'
@@ -36,6 +37,7 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
   const canSave = isNewPasswordReady(pw, confirm) && (!isChange || current.length > 0) && !saving
 
   const inFlight = useRef(false)
+  const keyboardUp = useKeyboardHeight() > 0
   const save = async () => {
     if (!canSave || inFlight.current) return
     inFlight.current = true
@@ -82,11 +84,14 @@ export function CreatePasswordScreen({ onDone, onBack }: { onDone: () => void; o
       />
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView style={styles.flex} contentContainerStyle={[styles.body, !!onBack && styles.bodyPushed]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Text style={styles.lead}>
-            {isChange
-              ? 'Enter your current password, then choose a new one.'
-              : `You’ll use it to unlock Noir. You can also turn on ${unlockCopy.setupHint} in Security settings.`}
-          </Text>
+          {/* Gone while typing, so the fields and the hint fit above the keyboard. */}
+          {!keyboardUp && (
+            <Text style={styles.lead}>
+              {isChange
+                ? 'Enter your current password, then choose a new one.'
+                : `You’ll use it to unlock Noir. You can also turn on ${unlockCopy.setupHint} in Security settings.`}
+            </Text>
+          )}
 
           {isChange && (
             <View style={[styles.field, !!current && styles.fieldActive]}>

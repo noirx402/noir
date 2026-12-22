@@ -6,10 +6,12 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import * as Haptics from 'expo-haptics'
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight'
 import { Avatar } from '@/components/Avatar'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { useAppStore } from '@/store/useAppStore'
-import { setPassword } from '@/services/appPassword'
+import { hasPassword, setPassword } from '@/services/appPassword'
+import { resetTo } from '@/lib/resetTo'
 import { renameAccount } from '@/services/accounts'
 import { NewPasswordFields, isNewPasswordReady } from '@/components/NewPasswordFields'
 import { Colors, Spacing, Layout, Type } from '@/constants/theme'
@@ -35,6 +37,7 @@ export function ProfileSetupScreen() {
   const [error, setError] = useState<string | null>(null)
 
   const inFlight = useRef(false)
+  const keyboardUp = useKeyboardHeight() > 0
 
   const trimmed = name.trim()
   const canFinish = isNewPasswordReady(pw, confirm) && !saving
@@ -63,16 +66,19 @@ export function ProfileSetupScreen() {
     await afterOverlayPaints()
     await new Promise((resolve) => setTimeout(resolve, 200))
     try {
+      // First-time setup only. A wallet that has a password changes it in
+      // Security settings, where the current one is asked for.
+      if (await hasPassword()) throw new Error('This wallet already has a password. Change it in Security settings.')
       await setPassword(pw)
+      // Just created or imported, with the password set in this flow.
+      markUnlocked()
       if (user) {
         setUser({ ...user, displayName: trimmed })
         // Awaited, so Home reads the new name on its first load.
         if (user.stellarPublicKey) await renameAccount(user.stellarPublicKey, trimmed).catch(() => {})
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
-      // Just created or imported, with the password set in this flow.
-      markUnlocked()
-      router.replace('/(tabs)')
+      resetTo(router, '/(tabs)')
     } catch (e: any) {
       setError(e?.message ?? 'Could not save your password. Try again.')
       setSaving(false)
@@ -124,9 +130,12 @@ export function ProfileSetupScreen() {
             </>
           ) : (
             <>
-              <Text style={styles.lead}>
-                You’ll use it to unlock Noir. You can also turn on {unlockCopy.setupHint} in Security settings.
-              </Text>
+              {/* Gone while typing, so both fields and the hint fit above the keyboard. */}
+              {!keyboardUp && (
+                <Text style={styles.lead}>
+                  You’ll use it to unlock Noir. You can also turn on {unlockCopy.setupHint} in Security settings.
+                </Text>
+              )}
 
               <NewPasswordFields
                 pw={pw}

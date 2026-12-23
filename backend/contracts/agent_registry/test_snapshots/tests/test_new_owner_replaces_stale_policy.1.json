@@ -43,7 +43,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                 },
                 {
-                  "bytes": "371e0f02ff641672b2f8867906b5fd4379310bb267f37da5b10e2d43172b88db"
+                  "bytes": "c4e8e1c647ceeded617fddc6955f7729830bf1f96a2f90166262c60f54d35707"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
@@ -56,6 +56,12 @@
                 },
                 {
                   "u64": "0"
+                },
+                {
+                  "u64": "0"
+                },
+                {
+                  "i128": "0"
                 }
               ]
             }
@@ -78,7 +84,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                 },
                 {
-                  "bytes": "371e0f02ff641672b2f8867906b5fd4379310bb267f37da5b10e2d43172b88db"
+                  "bytes": "c4e8e1c647ceeded617fddc6955f7729830bf1f96a2f90166262c60f54d35707"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
@@ -91,6 +97,12 @@
                 },
                 {
                   "u64": "0"
+                },
+                {
+                  "u64": "0"
+                },
+                {
+                  "i128": "0"
                 }
               ]
             }
@@ -119,7 +131,7 @@
               "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
-                "bytes": "371e0f02ff641672b2f8867906b5fd4379310bb267f37da5b10e2d43172b88db"
+                "bytes": "c4e8e1c647ceeded617fddc6955f7729830bf1f96a2f90166262c60f54d35707"
               },
               "durability": "persistent",
               "val": {
@@ -164,34 +176,10 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Admin"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 4095
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
-              "key": {
-                "vec": [
-                  {
                     "symbol": "AgentMap"
                   },
                   {
-                    "bytes": "371e0f02ff641672b2f8867906b5fd4379310bb267f37da5b10e2d43172b88db"
+                    "bytes": "c4e8e1c647ceeded617fddc6955f7729830bf1f96a2f90166262c60f54d35707"
                   }
                 ]
               },
@@ -237,38 +225,30 @@
                     "val": {
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                     }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 4095
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
-              "key": {
-                "vec": [
+                  },
                   {
-                    "symbol": "DeviceRegistry"
+                    "key": {
+                      "symbol": "period_cap"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "period_secs"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
-              },
-              "durability": "persistent",
-              "val": {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
               }
             }
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       },
       {
         "entry": {
@@ -284,14 +264,39 @@
                   "executable": {
                     "wasm": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                   },
-                  "storage": null
+                  "storage": [
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Admin"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "DeviceRegistry"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       },
       {
         "entry": {
@@ -365,7 +370,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       }
     ]
   },

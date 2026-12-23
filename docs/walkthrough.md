@@ -70,7 +70,7 @@ The items marked ⏳ are listed in [Still to do](README.md#still-to-do). Steps 6
 
 **App:** the same signing flow sets the card's policy: per-payment limit, asset (XLM) and *Works until* date. Card detail shows *Authorized on-chain*. If the background step failed, *Authorize on Stellar* retries it.
 
-**Chain:** `agent_registry.register_agent(wallet, device_hash, agent, max_amount, asset, expires_at)`. Policy read back with `get_policy`.
+**Chain:** `agent_registry.register_agent(wallet, device_hash, agent, max_amount, asset, expires_at, period_secs, period_cap)`. Policy read back with `get_policy`.
 
 **Evidence:** [`2946d65cf8a7…`](https://stellar.expert/explorer/testnet/tx/2946d65cf8a7cfb407f4dc9bd5d811294a6ffeb17566315218749ea896ec8411). Policy read back as `max 10 XLM/payment, expires 2026-11-08T04:47:11Z` (run step 4).
 
@@ -96,7 +96,7 @@ The items marked ⏳ are listed in [Still to do](README.md#still-to-do). Steps 6
 
 ## 7. Merchant settlement → `claim` ⏳
 
-**Target flow:** the merchant calls `payment_escrow.claim(token, merchant)`, which transfers all pending payments in one transfer. `pending_balance(merchant)` shows what is claimable.
+**Target flow:** the merchant calls `payment_escrow.claim(token, merchant)`, which pays up to 25 pending payments in that token in one transfer (call again while `pending_count(merchant, token)` is above zero). `pending_balance(merchant, token)` shows what is claimable.
 
 **Status:** ⏳ to do. Covered by `test_claim_payments` / `test_claim_nothing_fails`; implemented in the SDK (`NoirAgentClient.claim`) and the REST gateway (`kind: "claim"`). No live `claim` transaction yet.
 

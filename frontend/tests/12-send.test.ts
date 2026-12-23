@@ -111,7 +111,7 @@ describe('error humanising', () => {
   it('translates the codes that were reaching the UI raw', () => {
     expect(humanizeStellarError('tx_insufficient_balance')).toMatch(/not enough xlm/i)
     expect(humanizeStellarError('op_no_destination')).toMatch(/does not exist yet/i)
-    expect(humanizeStellarError('op_underfunded')).toMatch(/not enough xlm/i)
+    expect(humanizeStellarError('op_underfunded')).toMatch(/balance is too low/i)
   })
 
   it('finds a code embedded in a longer Horizon message', () => {
@@ -131,7 +131,7 @@ describe('error humanising', () => {
   })
 
   it('unwraps an Error object', () => {
-    expect(humanizeStellarError(new Error('op_underfunded'))).toMatch(/not enough xlm/i)
+    expect(humanizeStellarError(new Error('op_underfunded'))).toMatch(/balance is too low/i)
   })
 
   it('falls back to the original text rather than hiding it', () => {

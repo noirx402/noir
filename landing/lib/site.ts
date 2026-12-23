@@ -15,7 +15,11 @@ export const DESCRIPTION =
 export const REPO = 'https://github.com/noirx402/noir'
 export const REPO_TREE = `${REPO}/tree/main`
 export const REPO_BLOB = `${REPO}/blob/main`
-/** Latest GitHub release ("Beta Testing"). On a new release, update the tag, asset name and label together. */
+/**
+ * Latest GitHub release ("Beta Testing"). On a new release, update the tag, asset name and label together.
+ * .github/workflows/redeploy-release.yml reads RELEASE_TAG and the APK file name from the lines below and
+ * uploads each new APK there, so keep RELEASE_TAG a plain quoted string and APK_URL on one line.
+ */
 export const RELEASE_TAG = 'Beta-Testing'
 export const RELEASE_LABEL = 'Beta 1.0.0'
 export const RELEASE_URL = `${REPO}/releases/tag/${RELEASE_TAG}`
@@ -31,17 +35,17 @@ export const BETA_POST_ON_X = 'https://x.com/Noirx402/status/2109813001289380199
 export const CONTRACTS = [
   {
     name: 'device_registry',
-    id: 'CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5',
+    id: 'CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH',
     role: 'Binds the SHA-256 hash of an NFC tag to the wallet that owns it.',
   },
   {
     name: 'agent_registry',
-    id: 'CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV',
+    id: 'CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ',
     role: 'Stores each device’s agent policy: which key may spend, which asset, how much per payment, until when.',
   },
   {
     name: 'payment_escrow',
-    id: 'CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS',
+    id: 'CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S',
     role: 'Holds each device’s pre-funded balance; authorizes taps within policy and lets merchants claim in batch.',
   },
 ] as const

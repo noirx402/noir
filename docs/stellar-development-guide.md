@@ -270,13 +270,13 @@ stellar contract invoke --id <DEVICE_ID> --network testnet -- initialize --admin
 
 ## 8. Deployed contract IDs
 
-**Testnet** (redeployed 2026-10-24, Week 4 security fixes):
+**Testnet** (redeployed 2026-12-22, escrow security-review fixes; [evidence](../deploy-evidence/deploy-testnet-20261222T070907Z.md)):
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
-| device_registry | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` | `f2c758eb…580d55` |
-| agent_registry | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` | `06402417…1c84ab` |
-| payment_escrow | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` | `e430f8ab…73a0a2` |
+| device_registry | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` | `a82859b5…f4fbe3` |
+| agent_registry | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` | `e846ef80…8f7a75` |
+| payment_escrow | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` | `1c05ec21…7a573a` |
 
 The on-chain WASM hash must match the local release build — recompute with
 `sha256sum` to verify the deployed code is exactly what's in this repo. On-chain

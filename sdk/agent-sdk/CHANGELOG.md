@@ -1,6 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Targets the contracts redeployed to Testnet with the daily limit (see `networks.ts` for the IDs).
+**Breaking:** `register_agent` takes two more arguments, so 0.3.0 cannot register agents on the
+new contracts and 0.4.0 cannot on the old ones.
+
+**Daily limit (issue D).**
+- `registerAgent` takes optional `periodSecs` and `periodCap`: the most the agent can pay in each
+  fixed window (for example 86 400 s). `payment_escrow.authorize` enforces it and refuses with
+  `PeriodCapExceeded` (error 12).
+- `NoirAgentPolicy` gains `periodSecs` and `periodCap`. `parsePolicy(raw)` reads either shape.
+- `getPeriodRemaining(deviceHash, agent)` returns `{ remaining, resetsAt }`, both `null` with no cap.
+- `checkPayment` refuses `over_period_cap` before anything is signed.
+
+**Payment requests (issues C, E, F, G).**
+- `createPaymentRequest`, `signPaymentRequest`, `verifyPaymentRequest`: a payment request signed by
+  the merchant's Stellar key, bound to one network, card, merchant, asset and amount, with a random
+  nonce and a 60-second lifetime. Tampering, wrong network, expiry and replay are all refused.
+- `decidePaymentRequest(request, policy, opts)`: `auto` under the owner's auto-approve amount,
+  `confirm` above it, `refuse` for anything the contract would refuse.
+- `relayAuthHeaders` / `relayAuthBytes` / `verifyStellarSignature`: how the owner's phone proves to
+  the relay that it may read a card's requests (a signature, never a key).
+- `nextAuthorizeNonce()` for `payment_escrow.authorize`.
+
+**NTAG 424 DNA tap proofs.**
+- `parseSunUrl(url)` and `verifySun(sun, keys, opts)` check a Secure Unique NFC message (AN12196):
+  the card's AES keys stay on the owner's phone, and a copied or replayed tap is refused.
+- New dependency: `@noble/ciphers`.
+
+## 0.3.1 (unreleased changes folded into 0.4.0)
 
 Completes `device_registry` coverage (every public function except the admin-only `initialize`).
 

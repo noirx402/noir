@@ -13,10 +13,11 @@
  * - Secrets are never logged, never sent over the network, and never written
  *   to a file. Copy-to-clipboard is the only egress, at the user's request.
  */
-import { useCallback, useEffect, useState } from 'react'
-import { View, Text, StyleSheet, ScrollView, Platform, TextInput } from 'react-native'
+import { usePreventScreenCapture } from 'expo-screen-capture'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { View, Text, StyleSheet, ScrollView, Platform, TextInput, KeyboardAvoidingView } from 'react-native'
 import { popup } from '@/components/popup/Popup'
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import * as Clipboard from 'expo-clipboard'
@@ -28,12 +29,14 @@ import { authenticateWithDevice } from '@/services/biometrics'
 import { verifyPassword } from '@/services/appPassword'
 import { getUnlockOptions } from '@/services/appLock'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Fonts, Layout, Type } from '@/constants/theme'
 import type { ToastType } from '@/types'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { SectionLabel, TextAction } from '@/components/ui/List'
+import { ListSection, ListRow, TextAction } from '@/components/ui/List'
 import { Button } from '@/components/Button'
+import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
+import { afterOverlayPaints } from '@/components/flow/ProcessingOverlay'
+import { EmptyState } from '@/components/EmptyState'
 
 interface SecretItem {
   id: string
@@ -45,8 +48,9 @@ interface SecretItem {
 }
 
 export function ExportKeysScreen() {
+  // Shows the recovery phrase and secret keys: no screenshots, recordings or app-switcher preview.
+  usePreventScreenCapture('export-keys')
   const router = useRouter()
-  const insets = useSafeAreaInsets()
 
   const [unlocked, setUnlocked] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -55,11 +59,14 @@ export function ExportKeysScreen() {
   const deviceUnlockEnabled = useAppStore((st) => st.security.deviceUnlockEnabled)
   const [needsPassword, setNeedsPassword] = useState(true)
   const [deviceAvailable, setDeviceAvailable] = useState(false)
+  // A fingerprint is drawn only when the phone will ask for one.
+  const [deviceIcon, setDeviceIcon] = useState<'finger-print-outline' | 'phone-portrait-outline'>('phone-portrait-outline')
   useEffect(() => {
     let cancelled = false
     getUnlockOptions(deviceUnlockEnabled).then((o) => {
       if (cancelled) return
       setDeviceAvailable(o.device)
+      setDeviceIcon(o.deviceBiometric ? 'finger-print-outline' : 'phone-portrait-outline')
       setNeedsPassword(!o.device)
     })
     return () => { cancelled = true }
@@ -86,7 +93,7 @@ export function ExportKeysScreen() {
   const loadSecrets = useCallback(async () => {
     const keys = await walletService.loadKeys()
     if (!keys) {
-      showToast('No Wallet', 'No wallet is stored on this device.', 'error')
+      showToast('No wallet found', 'There is no wallet stored on this phone.', 'error')
       return
     }
 
@@ -94,8 +101,8 @@ export function ExportKeysScreen() {
     if (keys.mnemonic) {
       next.push({
         id: 'mnemonic',
-        label: 'Recovery Phrase',
-        description: '12 words. Restores this wallet and every agent derived from it.',
+        label: 'Recovery phrase',
+        description: 'Restores this wallet and the card agents made from it.',
         value: keys.mnemonic,
         kind: 'phrase',
       })
@@ -103,10 +110,10 @@ export function ExportKeysScreen() {
     if (keys.stellarSecret) {
       next.push({
         id: 'stellarSecret',
-        label: 'Main Wallet Secret',
+        label: 'Main wallet secret key',
         description: keys.stellarPublic
-          ? `Secret key for ${keys.stellarPublic.slice(0, 8)}…${keys.stellarPublic.slice(-6)}`
-          : 'Stellar secret key for your main wallet',
+          ? `For ${keys.stellarPublic.slice(0, 8)}…${keys.stellarPublic.slice(-6)}`
+          : 'Signs payments from your main wallet.',
         value: keys.stellarSecret,
         kind: 'key',
       })
@@ -120,8 +127,8 @@ export function ExportKeysScreen() {
         if (!secret) continue
         next.push({
           id: `agent-${agent.index}`,
-          label: `Agent ${agent.index} — ${agent.label}`,
-          description: `Agent secret for ${agent.publicKey.slice(0, 8)}…${agent.publicKey.slice(-6)}`,
+          label: `${agent.label} (agent ${agent.index})`,
+          description: `Card agent secret key for ${agent.publicKey.slice(0, 8)}…${agent.publicKey.slice(-6)}`,
           value: secret,
           kind: 'key',
         })
@@ -145,7 +152,7 @@ export function ExportKeysScreen() {
           setNeedsPassword(true)
           return
         }
-        showToast('Not Authenticated', result.message, 'error')
+        showToast('Not unlocked', result.message, 'error')
         return
       }
       await loadSecrets()
@@ -154,11 +161,15 @@ export function ExportKeysScreen() {
     }
   }, [loadSecrets])
 
+  const verifying = useRef(false)
   const handlePassword = useCallback(async () => {
-    if (!pw) return
+    if (!pw || verifying.current) return
+    verifying.current = true
     setChecking(true)
     setPwError('')
     try {
+      // The hash blocks the JS thread for seconds: let "Checking…" paint first.
+      await afterOverlayPaints()
       const result = await verifyPassword(pw)
       setPw('')
       if (!result.ok) {
@@ -170,13 +181,14 @@ export function ExportKeysScreen() {
       setNeedsPassword(false)
       await loadSecrets()
     } finally {
+      verifying.current = false
       setChecking(false)
     }
   }, [pw, loadSecrets])
 
   const handleCopy = useCallback(async (item: SecretItem) => {
     await Clipboard.setStringAsync(item.value)
-    showToast('Copied', `${item.label} copied to clipboard. Paste it somewhere safe, then clear your clipboard.`, 'success')
+    showToast('Copied', `${item.label} is on the clipboard. Paste it somewhere safe, then clear the clipboard.`, 'success')
   }, [])
 
   const confirmReveal = useCallback((item: SecretItem) => {
@@ -187,7 +199,7 @@ export function ExportKeysScreen() {
     const doReveal = () => setRevealed((prev) => ({ ...prev, [item.id]: true }))
     if (Platform.OS === 'web') { doReveal(); return }
     popup.confirm({
-      title: `Reveal ${item.label}?`,
+      title: `Reveal ${item.kind === 'phrase' ? 'recovery phrase' : 'secret key'}?`,
       message: 'Make sure nobody can see your screen. Anyone with this value can spend your funds.',
       icon: 'eye-outline',
       tone: 'danger',
@@ -207,28 +219,28 @@ export function ExportKeysScreen() {
         title="Export keys"
         onBackPress={() => router.back()}
         rightAction={unlocked ? (
-          <PressableScale onPress={relock} hitSlop={10} accessibilityRole="button" accessibilityLabel="Hide keys">
-            <Ionicons name="lock-closed-outline" size={20} color={Colors.gold} />
+          <PressableScale style={styles.headerBtn} onPress={relock} accessibilityRole="button" accessibilityLabel="Hide keys">
+            <Ionicons name="lock-closed-outline" size={22} color={Colors.goldText} />
           </PressableScale>
         ) : undefined}
       />
 
       {!unlocked && (
-        <View style={styles.gateWrap}>
-          <View style={styles.gate}>
-            <Ionicons name={needsPassword ? 'key-outline' : 'finger-print-outline'} size={48} color={Colors.gold} />
-            <Text style={styles.gateTitle}>{needsPassword ? 'Enter your password' : 'Confirm it’s you'}</Text>
+        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <ScrollView style={styles.flex} contentContainerStyle={styles.gate} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <Ionicons name={needsPassword ? 'key-outline' : deviceIcon} size={48} color={Colors.gold} />
+            <Text style={styles.gateTitle} accessibilityRole="header">{needsPassword ? 'Enter your password' : 'Confirm it’s you'}</Text>
             <Text style={styles.gateBody}>
-              {needsPassword ? 'Confirm with your wallet password to show your keys.' : 'Your recovery phrase and keys are shown after you unlock.'}
+              {needsPassword ? 'Use your wallet password to see your keys.' : 'Your recovery phrase and keys are shown after you unlock.'}
             </Text>
             {needsPassword && (
               <>
-                <TextInput
+                <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
                   style={styles.pwInput}
                   value={pw}
                   onChangeText={(v) => { setPwError(''); setPw(v) }}
                   placeholder="Password"
-                  placeholderTextColor={Colors.mutedWhite}
+                  placeholderTextColor={Colors.labelTertiary}
                   secureTextEntry
                   autoFocus
                   autoCapitalize="none"
@@ -236,18 +248,24 @@ export function ExportKeysScreen() {
                   onSubmitEditing={handlePassword}
                   accessibilityLabel="Password"
                 />
-                {!!pwError && <Text style={styles.pwError}>{pwError}</Text>}
+                {checking && (
+                  <View style={styles.checking} accessibilityLiveRegion="polite">
+                    <VerifyingPulse size={18} color={Colors.gold} />
+                    <Text style={styles.checkingText}>Checking your password…</Text>
+                  </View>
+                )}
+                {!!pwError && <Text style={styles.pwError} accessibilityLiveRegion="polite">{pwError}</Text>}
               </>
             )}
-          </View>
-          <View style={styles.warn}>
-            <Ionicons name="warning-outline" size={18} color={Colors.danger} />
-            <Text style={styles.warnText}>Anyone with these keys can take your funds. Never share them, type them into a website, or screenshot them.</Text>
-          </View>
+            <View style={styles.warn}>
+              <Ionicons name="warning-outline" size={18} color={Colors.warning} />
+              <Text style={styles.warnText}>Anyone with these keys can take your funds. Never share them, type them into a website, or screenshot them.</Text>
+            </View>
+          </ScrollView>
           <View style={styles.footer}>
             <Button
               label={checking ? 'Checking…' : 'Unlock'}
-              icon={needsPassword ? 'lock-open-outline' : 'finger-print-outline'}
+              icon={needsPassword ? 'lock-open-outline' : deviceIcon}
               onPress={needsPassword ? handlePassword : handleUnlock}
               disabled={checking || (needsPassword && !pw)}
               fullWidth
@@ -260,48 +278,43 @@ export function ExportKeysScreen() {
               />
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       )}
 
       {unlocked && (
-        <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
-          {items.length === 0 && <Text style={styles.emptyText}>No exportable keys found on this device.</Text>}
-          {items.map((item) => {
+        <ScrollView style={styles.flex} contentContainerStyle={styles.keys}>
+          {items.length === 0 && <EmptyState icon="key-outline" title="No keys here" description="This phone holds no keys that can be exported." />}
+          {items.map((item, i) => {
             const isRevealed = !!revealed[item.id]
             return (
-              <View key={item.id}>
-                <SectionLabel title={item.label} />
-                <Text style={styles.desc}>{item.description}</Text>
+              <ListSection key={item.id} header={item.label} footer={item.description} first={i === 0}>
                 <PressableScale
-                  style={styles.secretBox}
+                  style={styles.secret}
                   onPress={isRevealed ? () => handleCopy(item) : () => confirmReveal(item)}
                   accessibilityRole="button"
                   accessibilityLabel={isRevealed ? `Copy ${item.label}` : `Reveal ${item.label}`}
                 >
                   {item.kind === 'phrase' ? (
                     <View style={styles.phraseGrid}>
-                      {item.value.trim().split(/\s+/).map((word, i) => (
-                        <View key={i} style={styles.phraseCell}>
-                          <Text style={styles.phraseIndex}>{i + 1}</Text>
-                          <Text style={[styles.phraseWord, !isRevealed && styles.masked]} numberOfLines={1}>{isRevealed ? word : '••••'}</Text>
+                      {item.value.trim().split(/\s+/).map((word, n) => (
+                        <View key={n} style={styles.phraseCell}>
+                          <Text style={styles.phraseIndex}>{n + 1}</Text>
+                          <Text style={[styles.phraseWord, !isRevealed && styles.masked]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{isRevealed ? word : '••••'}</Text>
                         </View>
                       ))}
                     </View>
                   ) : (
-                    splitKey(item.value).map((line, i) => (
-                      <Text key={i} style={[styles.keyLine, !isRevealed && styles.masked]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                    splitKey(item.value).map((line, n) => (
+                      <Text key={n} style={[styles.keyLine, !isRevealed && styles.masked]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
                         {isRevealed ? line : '•'.repeat(line.length)}
                       </Text>
                     ))
                   )}
-                  {!isRevealed && <Text style={styles.tapHint}>Tap to reveal</Text>}
-                  {isRevealed && <Text style={styles.tapHint}>Tap to copy</Text>}
+                  <View style={styles.secretLine} />
                 </PressableScale>
-                <View style={styles.rowActions}>
-                  <TextAction label={isRevealed ? 'Hide' : 'Reveal'} onPress={() => confirmReveal(item)} center={false} />
-                  <TextAction label="Copy" onPress={() => handleCopy(item)} center={false} />
-                </View>
-              </View>
+                <ListRow title={isRevealed ? 'Hide' : 'Reveal'} titleColor={Colors.goldText} onPress={() => confirmReveal(item)} accessibilityLabel={`${isRevealed ? 'Hide' : 'Reveal'} ${item.label}`} />
+                <ListRow title="Copy" titleColor={Colors.goldText} onPress={() => handleCopy(item)} accessibilityLabel={`Copy ${item.label}`} />
+              </ListSection>
             )
           })}
         </ScrollView>
@@ -320,27 +333,26 @@ function splitKey(value: string): string[] {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  scroll: { flex: 1 },
-  scrollContent: { paddingHorizontal: 20 },
-  gateWrap: { flex: 1 },
-  gate: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 20 },
-  gateTitle: { fontFamily: Fonts.display, fontSize: 22, color: Colors.cream, marginTop: 8 },
-  gateBody: { fontSize: FontSize.md - 1, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 22, maxWidth: 300 },
-  pwInput: { alignSelf: 'stretch', height: 52, paddingHorizontal: Spacing.md, borderRadius: 14, backgroundColor: Colors.midGrey, color: Colors.white, fontSize: FontSize.md, marginTop: Spacing.sm },
-  pwError: { fontSize: FontSize.sm, color: Colors.danger },
-  warn: { flexDirection: 'row', gap: 10, marginHorizontal: 20, padding: 14, borderRadius: 12, backgroundColor: Colors.midGrey },
-  warnText: { flex: 1, fontSize: FontSize.sm - 1, color: Colors.silver, lineHeight: 19 },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.md, paddingBottom: Spacing.lg, gap: Spacing.md },
-  emptyText: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', paddingVertical: Spacing.xl },
-  desc: { fontSize: FontSize.xs, color: Colors.mutedWhite, marginBottom: Spacing.sm },
-  secretBox: { borderRadius: 12, backgroundColor: Colors.midGrey, padding: 14, minHeight: 76, justifyContent: 'center' },
-  phraseGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 },
+  flex: { flex: 1 },
+  headerBtn: { width: Layout.navBarHeight, height: Layout.navBarHeight, alignItems: 'center', justifyContent: 'center' },
+  gate: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.md },
+  gateTitle: { ...Type.title2, marginTop: Spacing.sm, textAlign: 'center' },
+  gateBody: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', maxWidth: 320 },
+  pwInput: { alignSelf: 'stretch', minHeight: 54, paddingHorizontal: Spacing.md, borderRadius: Layout.groupRadius, backgroundColor: Colors.groupedBg, color: Colors.white, fontSize: Type.body.fontSize, marginTop: Spacing.md },
+  pwError: { ...Type.footnote, color: Colors.danger, textAlign: 'center' },
+  checking: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  checkingText: { ...Type.footnote, color: Colors.goldText },
+  warn: { flexDirection: 'row', gap: Spacing.sm, alignSelf: 'stretch', marginTop: Spacing.md, paddingHorizontal: Layout.gutter },
+  warnText: { ...Type.footnote, flex: 1 },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md, gap: Spacing.xs },
+  keys: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.xl },
+  secret: { padding: Spacing.md, minHeight: 76, justifyContent: 'center' },
+  secretLine: { position: 'absolute', left: Layout.gutter, right: 0, bottom: 0, height: Layout.hairline, backgroundColor: Colors.separator },
+  phraseGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: Spacing.md },
   // Two columns so 8-letter words never wrap or clip.
-  phraseCell: { width: '50%', flexDirection: 'row', alignItems: 'baseline', gap: 8, paddingRight: Spacing.sm },
-  phraseIndex: { fontSize: FontSize.xs, color: Colors.mutedWhite, minWidth: 20, textAlign: 'right' },
-  phraseWord: { flexShrink: 1, fontFamily: Fonts.mono, fontSize: FontSize.sm + 1, color: Colors.white },
-  keyLine: { fontFamily: Fonts.mono, fontSize: FontSize.sm, color: Colors.white, lineHeight: 22, textAlign: 'center' },
-  masked: { color: Colors.mutedWhite, letterSpacing: 1 },
-  tapHint: { fontSize: FontSize.xs, color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.sm },
-  rowActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: Spacing.lg },
+  phraseCell: { width: '50%', flexDirection: 'row', alignItems: 'baseline', gap: Spacing.sm, paddingRight: Spacing.sm },
+  phraseIndex: { ...Type.footnote, ...Type.num, minWidth: 20, textAlign: 'right' },
+  phraseWord: { ...Type.headline, flex: 1 },
+  keyLine: { fontFamily: Fonts.mono, fontSize: Type.subhead.fontSize, lineHeight: 24, color: Colors.white, textAlign: 'center' },
+  masked: { color: Colors.labelSecondary, letterSpacing: 1 },
 })

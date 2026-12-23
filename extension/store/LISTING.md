@@ -22,7 +22,7 @@ Noir brings your Stellar wallet to the browser.
 • Connect to Stellar dApps — sites ask once; you can disconnect any of them from the wallet.
 • Approve every signature in plain words — payments, contract calls and their arguments, Soroban authorizations and messages, with warnings when something looks risky.
 • Network-safe — requests for a different network are refused, and authorizations are checked against your network before signing.
-• Your Noir cards — link NFC cards, fund and withdraw their escrow, set each card's per-tap limit, and unlink a card with its escrow returned.
+• Your Noir cards — link NFC cards, add USDC or XLM to their tap balance and withdraw it, set each card's per-payment and daily limits, and unlink a card with its balance returned.
 • Tap to pay — charge a Noir card or pay a merchant from one, scan payment QR codes, and keep receipts.
 • Works with the Stellar Wallets Kit and any app that supports SEP-43 wallets (window.noir.stellar).
 

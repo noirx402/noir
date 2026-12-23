@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { View, StyleSheet, Animated } from 'react-native'
+import { useReducedMotion } from 'react-native-reanimated'
 import { DesignTokens } from '@/constants/designTokens'
-import { Colors, Spacing, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, BorderRadius, Layout } from '@/constants/theme'
 
 interface SkeletonLoaderProps {
   lines?: number
@@ -10,9 +11,11 @@ interface SkeletonLoaderProps {
 }
 
 export function SkeletonLoader({ lines = 3, variant = 'list', testID }: SkeletonLoaderProps) {
-  const opacity = useRef(new Animated.Value(0.3)).current
+  const opacity = useRef(new Animated.Value(0.45)).current
+  const reduced = useReducedMotion()
 
   useEffect(() => {
+    if (reduced) return
     const anim = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, {
@@ -29,7 +32,7 @@ export function SkeletonLoader({ lines = 3, variant = 'list', testID }: Skeleton
     )
     anim.start()
     return () => anim.stop()
-  }, [])
+  }, [reduced, opacity])
 
   if (variant === 'balance') {
     return (
@@ -113,11 +116,8 @@ const styles = StyleSheet.create({
   // Balance Card Skeleton
   balanceCard: {
     backgroundColor: Colors.cardBg,
-    borderRadius: BorderRadius.lg,
+    borderRadius: Layout.groupRadius,
     padding: Spacing.lg,
-    borderWidth: 1,
-    borderColor: Colors.borderGrey,
-    ...DesignTokens.shadows.card,
   },
   balanceTotalSection: {
     alignItems: 'center',
@@ -138,8 +138,8 @@ const styles = StyleSheet.create({
     height: 14,
   },
   balanceDivider: {
-    height: 1,
-    backgroundColor: Colors.borderGrey,
+    height: Layout.hairline,
+    backgroundColor: Colors.separator,
     marginVertical: Spacing.lg,
   },
   balanceAssetRow: {
@@ -172,25 +172,19 @@ const styles = StyleSheet.create({
     height: 14,
   },
 
-  // Transaction Item Skeleton
+  // Transaction row skeleton: same metrics as the row it stands in for.
   transactionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.md,
-    backgroundColor: Colors.cardBg,
-    borderRadius: BorderRadius.md,
-    marginBottom: Spacing.sm,
-    borderWidth: 1,
-    borderColor: Colors.borderGrey,
-    minHeight: DesignTokens.touchTarget.large,
+    paddingVertical: Spacing.sm,
+    minHeight: Layout.rowHeightTall,
   },
   transactionIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: BorderRadius.md,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: Colors.lightGrey,
-    marginRight: Spacing.md,
+    marginRight: 12,
   },
   transactionInfo: {
     flex: 1,
@@ -220,10 +214,8 @@ const styles = StyleSheet.create({
   // Card Skeleton
   card: {
     backgroundColor: Colors.cardBg,
-    borderRadius: BorderRadius.md,
+    borderRadius: Layout.groupRadius,
     padding: Spacing.md,
-    borderWidth: 1,
-    borderColor: Colors.borderGrey,
   },
   cardHeader: {
     flexDirection: 'row',

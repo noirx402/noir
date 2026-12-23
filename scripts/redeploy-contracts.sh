@@ -221,7 +221,8 @@ if [ "$UPDATE_ENV" = "1" ]; then
     info "Updating $ENV_FILE…"
     set_kv() { # $1=key $2=value
       if grep -q "^$1=" "$ENV_FILE"; then
-        sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
+        # -i.bak works with both GNU and BSD (macOS) sed.
+        sed -i.bak "s|^$1=.*|$1=$2|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
       else
         printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"
       fi

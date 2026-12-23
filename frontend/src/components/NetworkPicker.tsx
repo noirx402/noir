@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react'
-import { View, Text, StyleSheet, Modal, Pressable } from 'react-native'
+import { View, Text, StyleSheet, Modal, Pressable, useWindowDimensions } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { useAppStore } from '@/store/useAppStore'
 import { confirmNetworkSwitch } from '@/lib/networkSwitch'
-import { Colors, Spacing, FontSize, Fonts, Gradient } from '@/constants/theme'
+import { Colors, Spacing, Gradient, Type, FontScaleCap } from '@/constants/theme'
 
 type Net = 'testnet' | 'mainnet'
+
+const MENU_WIDTH = 250
 
 const NETWORKS: { key: Net; label: string; sub: string; color: string }[] = [
   { key: 'testnet', label: 'Testnet', sub: 'Test XLM · not real money', color: Colors.testnet },
@@ -20,12 +22,25 @@ const NETWORKS: { key: Net; label: string; sub: string; color: string }[] = [
  * Choosing the other network still goes through confirmNetworkSwitch.
  * Network colours live only here — never on buttons (DESIGN.md → Color).
  */
-export function NetworkPicker({ align = 'left' }: { align?: 'left' | 'right' }) {
+export function NetworkPicker({ align = 'left', compact }: {
+  align?: 'left' | 'right'
+  /** Dot + name without the chevron, for the crowded Home bar. */
+  compact?: boolean
+}) {
   const network = useAppStore((s) => s.network) as Net
   const setNetwork = useAppStore((s) => s.setNetwork)
   const chip = useRef<View>(null)
   const [anchor, setAnchor] = useState<{ x: number; y: number; w: number } | null>(null)
   const active = NETWORKS.find((n) => n.key === network) ?? NETWORKS[0]
+  const { width: windowWidth } = useWindowDimensions()
+  // The menu never runs off a narrow screen: at most the window minus gutters,
+  // anchored to the chip's left (or right) edge and clamped inside the window.
+  const menuWidth = Math.min(MENU_WIDTH, windowWidth - Spacing.md * 2)
+  const menuPos = anchor
+    ? align === 'left'
+      ? { left: Math.max(Spacing.md, Math.min(anchor.x, windowWidth - menuWidth - Spacing.md)) }
+      : { right: Math.max(Spacing.md, windowWidth - (anchor.x + anchor.w)) }
+    : null
 
   const open = () => {
     Haptics.selectionAsync().catch(() => {})
@@ -41,15 +56,15 @@ export function NetworkPicker({ align = 'left' }: { align?: 'left' | 'right' }) 
     <>
       <View ref={chip} collapsable={false} style={styles.chipWrap}>
       <PressableScale
-        style={styles.chip}
+        style={[styles.chip, compact && styles.chipCompact]}
         onPress={open}
         accessibilityRole="button"
         accessibilityLabel={`Network: ${active.label}. Change network`}
         accessibilityState={{ expanded: !!anchor }}
       >
         <View style={[styles.dot, { backgroundColor: active.color }]} />
-        <Text style={styles.chipText}>{active.label}</Text>
-        <Ionicons name={anchor ? 'chevron-up' : 'chevron-down'} size={13} color={Colors.mutedWhite} />
+        <Text style={styles.chipText} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.display}>{active.label}</Text>
+        {!compact && <Ionicons name={anchor ? 'chevron-up' : 'chevron-down'} size={13} color={Colors.mutedWhite} />}
       </PressableScale>
       </View>
 
@@ -57,7 +72,7 @@ export function NetworkPicker({ align = 'left' }: { align?: 'left' | 'right' }) 
         <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Close network menu" />
         {anchor && (
           <View
-            style={[styles.menu, { top: anchor.y }, align === 'left' ? { left: anchor.x } : { right: Spacing.md }]}
+            style={[styles.menu, { top: anchor.y, width: menuWidth }, menuPos]}
             accessibilityRole="menu"
           >
             {NETWORKS.map((n, i) => {
@@ -87,23 +102,27 @@ export function NetworkPicker({ align = 'left' }: { align?: 'left' | 'right' }) 
 }
 
 const styles = StyleSheet.create({
-  chipWrap: { alignSelf: 'flex-start' },
+  // flex-start so the chip hugs its text in a column parent; the 5dp vertical
+  // padding brings the 34dp chip's touch area to 44dp.
+  chipWrap: { alignSelf: 'flex-start', paddingVertical: 5 },
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
-    height: 34, paddingHorizontal: 10, borderRadius: 999, backgroundColor: Colors.midGrey,
+    minHeight: 34, paddingHorizontal: 12, borderRadius: 999, backgroundColor: Colors.fillTertiary,
   },
+  chipCompact: { paddingHorizontal: 10 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  chipText: { fontSize: FontSize.sm - 1, color: Colors.white, fontWeight: '500' },
-  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
+  chipText: { ...Type.footnote, color: Colors.white, fontWeight: '500' },
+  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: Colors.overlayLight },
   menu: {
-    position: 'absolute', width: 250, borderRadius: 16, overflow: 'hidden',
-    backgroundColor: Gradient.elevated, borderWidth: 1, borderColor: Colors.borderGrey,
-    shadowColor: Colors.black, shadowOffset: { width: 0, height: 16 }, shadowOpacity: 0.55, shadowRadius: 30, elevation: 16,
+    // iOS context menu: elevated surface, 13dp corners, soft shadow, no border.
+    position: 'absolute', borderRadius: 13, overflow: 'hidden',
+    backgroundColor: Gradient.elevated,
+    shadowColor: Colors.black, shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.4, shadowRadius: 24, elevation: 12,
   },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Spacing.md, paddingVertical: 14 },
-  itemDivider: { borderTopWidth: 1, borderTopColor: Gradient.panel },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Spacing.md, paddingVertical: 12, minHeight: 52 },
+  itemDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.separator },
   dotLg: { width: 10, height: 10, borderRadius: 5 },
   itemText: { flex: 1 },
-  itemLabel: { fontFamily: Fonts.displayMd, fontSize: FontSize.md - 1, color: Colors.white },
-  itemSub: { fontSize: FontSize.xs, color: Colors.mutedWhite, marginTop: 2 },
+  itemLabel: { ...Type.body },
+  itemSub: { ...Type.footnote, marginTop: 1 },
 })

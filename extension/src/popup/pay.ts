@@ -2,9 +2,9 @@
  * The Pay tab, the app's "Tap to pay" (frontend/src/screens/MerchantPosScreen.tsx)
  * on payment_escrow:
  *
- *  - Charge: tap one of your cards; its agent authorizes the amount from the
- *    card's escrow to you, and you claim it straight away.
- *  - Pay by card: tap your card to pay a merchant from its escrow; the
+ *  - Charge: tap one of your cards; its agent pays the amount from the
+ *    card's tap balance straight to you.
+ *  - Pay by card: tap your card to pay a merchant from its tap balance; the
  *    merchant claims it in their Noir wallet.
  *  - Send to card: tap someone's card and send XLM to its owner.
  *  - QR: a SEP-7 request that watches your account and shows the payment.
@@ -12,7 +12,8 @@
  * Plus the claim box for card payments waiting for this wallet.
  */
 import { NETWORKS } from '../shared/networks'
-import { isAddress, matchIncoming, paymentUri, parsePaymentRequest, parseXlm, spendable, type PaymentRecord } from '../shared/noir'
+import { isAddress, matchIncoming, paymentUri, parsePaymentRequest, parseAmount, spendable, type PaymentRecord, type TapTo } from '../shared/noir'
+import { DEFAULT_UNIT, UNITS, amountText, money, type Unit } from '../shared/tokens'
 import { busy, h, send } from '../shared/ui'
 import { nameOf, noir } from './cards'
 import {
@@ -26,13 +27,13 @@ export type PayMode = 'charge' | 'pay' | 'send' | 'qr'
 const TESTNET = NETWORKS.TESTNET
 
 const MODES: { label: string; value: PayMode; hint: string }[] = [
-  { label: 'Charge', value: 'charge', hint: 'Tap one of your cards: its agent pays you from the card’s escrow.' },
-  { label: 'Pay by card', value: 'pay', hint: 'Tap your card to pay a merchant from its escrow, within its policy.' },
-  { label: 'Send to card', value: 'send', hint: 'Tap someone’s Noir card to send XLM to its owner.' },
-  { label: 'QR', value: 'qr', hint: 'Show a payment request any Stellar wallet can scan.' },
+  { label: 'Charge', value: 'charge', hint: 'Tap one of your cards: it pays you from its tap balance.' },
+  { label: 'Pay by card', value: 'pay', hint: 'Tap your card to pay a merchant from its tap balance, within its limits.' },
+  { label: 'Send to card', value: 'send', hint: 'Tap someone’s Noir card to send XLM to its owner’s wallet.' },
+  { label: 'QR', value: 'qr', hint: 'Show an XLM payment request any Stellar wallet can scan.' },
 ]
 
-export async function pay(mode: PayMode = 'charge', prefill: { amount?: string; merchant?: string } = {}) {
+export async function pay(mode: PayMode = 'charge', prefill: { amount?: string; merchant?: string; unit?: Unit } = {}) {
   if (ctx.s.network !== 'TESTNET') {
     screen({
       tab: 'pay',
@@ -45,38 +46,57 @@ export async function pay(mode: PayMode = 'charge', prefill: { amount?: string; 
     return
   }
   const m = MODES.find((x) => x.value === mode)!
-  const amount = input({ class: 'amount-in', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount in XLM', value: prefill.amount ?? '' })
+  // Card taps are charged in one token, chosen here; sending and QR requests are XLM.
+  const byCard = mode === 'charge' || mode === 'pay'
+  let unit: Unit = byCard ? prefill.unit ?? DEFAULT_UNIT : 'XLM'
+  const keep = () => ({ amount: amount.value, unit: byCard ? unit : prefill.unit })
+  const unitEl = h('span', { class: 'unit' })
+  const unitBox = h('div', {})
+  const setUnit = (u: Unit) => {
+    unit = u
+    unitEl.textContent = u
+    amount.setAttribute('aria-label', `Amount in ${u}`)
+    if (byCard) unitBox.replaceChildren(chips(UNITS.map((x) => ({ label: x, value: x })), u, setUnit).el)
+  }
+  const amount = input({ class: 'amount-in', inputmode: 'decimal', placeholder: '0.00', value: prefill.amount ?? '' })
   const merchant = input({ placeholder: 'G… address or payment link', 'aria-label': 'Merchant address', value: prefill.merchant ?? '' })
   const err = h('p', { class: 'err', role: 'alert' })
   merchant.addEventListener('input', () => {
-    const req = merchant.value.trim().toLowerCase().startsWith('web+stellar:') ? parsePaymentRequest(merchant.value) : null
-    if (!req) return
+    if (!merchant.value.trim().toLowerCase().startsWith('web+stellar:')) return
+    const req = parsePaymentRequest(merchant.value)
+    if (!req) { err.textContent = 'That payment link isn’t for USDC or XLM on Stellar Testnet.'; return }
+    err.textContent = ''
     merchant.value = req.destination
-    if (req.amount) amount.value = req.amount
+    // The amount only means something in the token the link asks for.
+    if (req.amount) { amount.value = req.amount; setUnit(req.unit ?? 'XLM') } else if (req.unit) setUnit(req.unit)
   })
-  const scanBtn = btn('Scan QR', 'sm', () => scanQr('pay', (r) => void pay('pay', { merchant: r.destination, amount: r.amount ?? amount.value }), () => void pay('pay', { amount: amount.value, merchant: merchant.value })))
-  const modes = chips(MODES.map(({ label, value }) => ({ label, value })), mode, (v) => void pay(v, { amount: amount.value }))
+  const scanBtn = btn('Scan QR', 'sm', () => scanQr('pay',
+    (r) => void pay('pay', { merchant: r.destination, amount: r.amount ?? amount.value, unit: r.unit ?? (r.amount ? 'XLM' : unit) }),
+    () => void pay('pay', { ...keep(), merchant: merchant.value })))
+  const modes = chips(MODES.map(({ label, value }) => ({ label, value })), mode, (v) => void pay(v, keep()))
 
   const go = btn(mode === 'qr' ? 'Show QR' : 'Tap card', 'gold block', () => busy(go, err, async () => {
-    if (mode === 'qr') return showRequest(amount.value.trim() ? parseXlm(amount.value) : 0)
-    const n = parseXlm(amount.value)
-    if (mode === 'charge') return charge(n)
+    if (mode === 'qr') return showRequest(amount.value.trim() ? parseAmount(amount.value) : 0)
+    const n = parseAmount(amount.value)
+    if (mode === 'charge') return charge(n, unit)
     if (mode === 'send') return sendToCard(n)
     const to = merchant.value.trim()
     if (!isAddress(to)) throw new Error('Enter the merchant’s Stellar address (G…), or scan their QR.')
     if (to === ctx.s.address) throw new Error('That is this wallet’s own address. Use Charge to pay yourself from a card.')
-    payByCard(to, n)
+    payByCard(to, n, unit)
   }))
   amount.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click() })
 
   const claims = h('div', {})
+  setUnit(unit)
   screen({
     tab: 'pay',
     body: [
       h('h1', {}, 'Tap to pay'),
       modes.el,
       h('p', { class: 'small muted' }, m.hint),
-      field(mode === 'qr' ? 'Amount (optional)' : 'Amount', h('div', { class: 'row', style: 'align-items:center' }, amount, h('span', { class: 'muted' }, 'XLM'))),
+      field(mode === 'qr' ? 'Amount (optional)' : 'Amount', h('div', { class: 'amount-row' }, amount, unitEl)),
+      byCard ? field('Pays in', unitBox, 'The card must hold this token. A card that pays in another one is refused and nothing is charged.') : null,
       mode === 'pay' ? field('Merchant', h('div', { class: 'row', style: 'align-items:center' }, merchant, scanBtn)) : null,
       err, go, claims,
     ],
@@ -85,24 +105,29 @@ export async function pay(mode: PayMode = 'charge', prefill: { amount?: string; 
   void claimBox(claims)
 }
 
-/** Card payments waiting for this wallet in payment_escrow, with a Claim button. */
+/** Card payments waiting for this wallet in payment_escrow, one Claim button per token. */
 export async function claimBox(el: HTMLElement, onDone: () => void = () => void pay()) {
-  let waiting = 0
-  try { waiting = await noir().pendingClaims(ctx.s.address!) } catch { return }
-  if (waiting <= 0) { el.replaceChildren(); return }
+  let waiting: { unit: Unit; amount: number }[] = []
+  try { waiting = await noir().pendingClaims(ctx.s.address!) } catch {
+    el.replaceChildren(h('p', { class: 'small muted' }, 'Couldn’t check for card payments to claim.'))
+    return
+  }
+  if (!waiting.length) { el.replaceChildren(); return }
   el.replaceChildren(h('div', { class: 'card' },
     h('p', { class: 'kicker' }, 'Card payments to claim'),
-    h('div', { class: 'balance' }, waiting.toLocaleString(undefined, { maximumFractionDigits: 7 }), h('small', {}, 'XLM')),
-    h('p', { class: 'small muted' }, 'Paid to you by tapping a Noir card. It sits in Noir’s escrow until you claim it.'),
-    btn('Claim', 'gold block', () => run({
-      label: `Claiming ${xlm(waiting)}`, steps: ['Signing payment_escrow.claim', 'Waiting for Stellar to confirm'],
-      msg: { type: 'claim' }, explorer: TESTNET.explorer, done: onDone,
-      receipt: (r) => ({ title: 'Card payments claimed', amount: Number(r.xlm ?? waiting), direction: 'in', status: 'confirmed', note: 'From payment_escrow', txs: r.hash ? [['Claim', r.hash]] : [] }),
-    }))))
+    ...waiting.flatMap(({ unit, amount }) => [
+      h('div', { class: 'balance' }, amountText(amount), h('small', {}, unit)),
+      btn(`Claim ${unit}`, 'gold block', () => run({
+        label: `Claiming ${money(amount, unit)}`, steps: ['Signing payment_escrow.claim', 'Waiting for Stellar to confirm'],
+        msg: { type: 'claim', unit }, explorer: TESTNET.explorer, done: onDone,
+        receipt: (r) => ({ title: 'Card payments claimed', amount: Number(r.amount ?? amount), unit, direction: 'in', status: 'confirmed', note: 'From payment_escrow', txs: r.hash ? [['Claim', r.hash]] : [] }),
+      })),
+    ]),
+    h('p', { class: 'small muted' }, `Paid to you by tapping a Noir card. It stays in Noir’s escrow until you claim it.${waiting.some((w) => w.unit === 'USDC') ? ' If your wallet doesn’t hold USDC yet, claiming adds it and sets aside 0.5 XLM.' : ''}`)))
 }
 
-/** Checks a tapped card is yours and can pay `n`; throws the reason it can't. */
-async function myCard(deviceHash: string, n: number) {
+/** Checks a tapped card is yours and can pay `n` of `unit`; throws the reason it can't. */
+async function myCard(deviceHash: string, n: number, unit: Unit, to: TapTo) {
   const own = await noir().ownership(deviceHash, ctx.s.address!)
   if (own.status === 'free') throw new Error('This card isn’t linked to any Noir wallet.')
   if (own.status === 'other') {
@@ -110,51 +135,51 @@ async function myCard(deviceHash: string, n: number) {
   }
   if (!own.active) throw new Error('This card was revoked and can’t pay.')
   const agent = (await noir().policy(deviceHash))?.agent ?? own.agent
-  const refused = await noir().tapCheck(deviceHash, agent, n)
-  if (refused) throw new Error(refused)
   const keys = await send<Record<string, number>>({ type: 'agentKeys' })
   if (!(agent in keys)) throw new Error('This card’s agent key isn’t from this recovery phrase, so it can’t pay from here.')
+  const refused = await noir().tapCheck(deviceHash, agent, n, unit, to)
+  if (refused) throw new Error(refused)
 }
 
-function charge(n: number) {
-  const again = () => void pay('charge', { amount: String(n) })
+function charge(n: number, unit: Unit) {
+  const again = () => void pay('charge', { amount: String(n), unit })
   readCard({
-    kicker: 'Charge', title: `Charge ${xlm(n)}`, hint: 'Hold the card to your reader.', onCancel: again,
+    kicker: 'Charge', title: `Charge ${money(n, unit)}`, hint: `Hold the card to your reader. It is charged in ${unit}.`, onCancel: again,
     accept: async (_uid, deviceHash) => {
-      await myCard(deviceHash, n)
+      await myCard(deviceHash, n, unit, { kind: 'pay', address: ctx.s.address! })
       await run({
-        label: `Charging ${xlm(n)}`,
-        steps: ['The card’s agent signs payment_escrow.authorize', 'Claiming it into your wallet', 'Waiting for Stellar to confirm'],
-        msg: { type: 'charge', deviceHash, amount: n }, explorer: TESTNET.explorer, done: () => void pay('charge'),
+        label: `Charging ${money(n, unit)}`,
+        steps: ['The card’s agent signs payment_escrow.pay', 'Waiting for Stellar to confirm'],
+        msg: { type: 'charge', deviceHash, amount: n, unit }, explorer: TESTNET.explorer, done: () => void pay('charge', { unit }),
         receipt: (r) => ({
-          title: 'Tap payment received', amount: n, direction: 'in', status: 'confirmed',
-          counterpartyLabel: 'Card', counterparty: nameOf(deviceHash), note: 'Paid from the card’s escrow',
-          txs: [['Authorize', String(r.authorizeHash)], ['Claim', String(r.claimHash)]],
+          title: 'Tap payment received', amount: n, unit, direction: 'in', status: 'confirmed',
+          counterpartyLabel: 'Card', counterparty: nameOf(deviceHash), note: 'Paid from the card’s tap balance',
+          txs: r.hash ? [['Payment', r.hash]] : [],
         }),
       })
     },
   })
 }
 
-function payByCard(merchant: string, n: number) {
-  const again = () => void pay('pay', { amount: String(n), merchant })
+function payByCard(merchant: string, n: number, unit: Unit) {
+  const again = () => void pay('pay', { amount: String(n), merchant, unit })
   readCard({
-    kicker: 'Pay by card', title: `Pay ${xlm(n)}`, hint: 'Hold your card to the reader to pay.', onCancel: again,
+    kicker: 'Pay by card', title: `Pay ${money(n, unit)}`, hint: `Hold your card to the reader to pay in ${unit}.`, onCancel: again,
     top: [kv([['To', merchant, true]])],
     accept: async (_uid, deviceHash) => {
-      await myCard(deviceHash, n)
+      await myCard(deviceHash, n, unit, { kind: 'authorize', address: merchant })
       confirmStep({
-        title: `Pay ${xlm(n)} with ${nameOf(deviceHash)}?`,
+        title: `Pay ${money(n, unit)} with ${nameOf(deviceHash)}?`,
         body: [
-          kv([['To', merchant, true], ['From', `${nameOf(deviceHash)} escrow`], ['Network', 'Stellar Testnet']]),
+          kv([['To', merchant, true], ['Amount', money(n, unit)], ['From', `${nameOf(deviceHash)} tap balance`], ['Network', 'Stellar Testnet']]),
           'The card’s agent reserves this amount for the merchant in Noir’s escrow. It can’t be taken back; the merchant claims it.',
         ],
         confirm: 'Pay', onCancel: again,
         onConfirm: () => run({
-          label: `Paying ${xlm(n)}`, steps: ['The card’s agent signs payment_escrow.authorize', 'Waiting for Stellar to confirm'],
-          msg: { type: 'payWithCard', deviceHash, merchant, amount: n }, explorer: TESTNET.explorer, done: () => void pay('pay'),
+          label: `Paying ${money(n, unit)}`, steps: ['The card’s agent signs payment_escrow.authorize', 'Waiting for Stellar to confirm'],
+          msg: { type: 'payWithCard', deviceHash, merchant, amount: n, unit }, explorer: TESTNET.explorer, done: () => void pay('pay', { unit }),
           receipt: (r) => ({
-            title: 'Paid by card', amount: n, direction: 'out', status: 'pending', counterpartyLabel: 'To', counterparty: merchant,
+            title: 'Paid by card', amount: n, unit, direction: 'out', status: 'pending', counterpartyLabel: 'To', counterparty: merchant,
             note: `Paid with ${nameOf(deviceHash)}`, txs: r.hash ? [['Authorize', r.hash]] : [],
           }),
         }),
@@ -175,12 +200,13 @@ function sendToCard(n: number) {
       const label = to.mine ? `${nameOf(deviceHash)}’s agent (your card)` : 'Card owner'
       confirmStep({
         title: `Send ${xlm(n)}?`,
-        body: [kv([['To', label], ['Address', to.address, true], ['Network', 'Stellar Testnet']]), 'Stellar payments are final.'],
+        body: [kv([['To', label], ['Address', to.address, true], ['Network', 'Stellar Testnet']]),
+          to.mine ? 'This XLM only pays the card’s network fees. To give the card money to spend, add to its tap balance in Cards.' : '', 'Stellar payments are final.'].filter(Boolean),
         confirm: 'Sign & send', onCancel: again,
         onConfirm: () => run({
           label: `Sending ${xlm(n)}`, msg: { type: 'send', destination: to.address, amount: n }, explorer: TESTNET.explorer, done: () => void pay('send'),
           receipt: (r) => ({
-            title: 'Sent XLM', amount: n, direction: 'out', status: 'confirmed', counterpartyLabel: 'To', counterparty: to.address,
+            title: 'Sent XLM', amount: n, unit: 'XLM', direction: 'out', status: 'confirmed', counterpartyLabel: 'To', counterparty: to.address,
             note: `Paid by tapping ${to.mine ? nameOf(deviceHash) : 'their card'}`, txs: r.hash ? [['Payment', r.hash]] : [],
           }),
         }),
@@ -231,7 +257,7 @@ async function showRequest(n: number) {
           stopped = true
           await refresh()
           receipt({
-            title: 'QR payment received', amount: hit.amount, direction: 'in', status: 'confirmed',
+            title: 'QR payment received', amount: hit.amount, unit: 'XLM', direction: 'in', status: 'confirmed',
             counterpartyLabel: 'From', counterparty: hit.from, note: 'Paid by QR', txs: [['Payment', hit.hash]],
           }, net.explorer, () => void pay('qr'))
           return

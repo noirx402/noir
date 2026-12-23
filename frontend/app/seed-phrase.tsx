@@ -2,8 +2,7 @@ import { useRouter } from 'expo-router'
 import { SeedPhraseScreen } from '@/screens/SeedPhraseScreen'
 import { useAppStore } from '@/store/useAppStore'
 import { WalletKeys } from '@/services/wallet'
-import { stellarService } from '@/services/stellar-service'
-import { logger } from '@/lib/logger'
+import { fundNewAccount } from '@/lib/testnetFunding'
 
 export default function SeedPhraseRoute() {
   const router = useRouter()
@@ -21,10 +20,7 @@ export default function SeedPhraseRoute() {
     
     // Fund in the background: the next screens don't need the network, and a
     // slow or missing connection must never hold the user on this button.
-    // If it fails, the Wallet tab offers "Get free test XLM" (Testnet only).
-    stellarService.fundAccount(keys.stellarPublic)
-      .then((funded) => { if (!funded) logger.warn('Account funding failed — Wallet tab will offer it again') })
-      .catch((e) => logger.warn('Account funding error:', e?.message))
+    void fundNewAccount(keys.stellarPublic)
 
     router.replace('/seed-verify')
   }

@@ -2,7 +2,7 @@
  * Creates an API key: prints the key once and appends only its hash to the
  * keys file. Usage: npm run keygen -- <name> [--scopes read,write,webhooks] [--rate 120] [--file keys.json]
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { generateKey, SCOPES, type ApiKeyRecord, type Scope } from './keys.js'
 
 const args = process.argv.slice(2)
@@ -20,7 +20,12 @@ const rate = flag('rate') ? Number(flag('rate')) : undefined
 const file = flag('file') ?? process.env.NOIR_API_KEYS_FILE ?? './keys.json'
 
 const { key, record } = generateKey(name, scopes, rate)
-const existing: ApiKeyRecord[] = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
+let existing: ApiKeyRecord[] = []
+try {
+  existing = JSON.parse(readFileSync(file, 'utf8'))
+} catch (e) {
+  if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+}
 writeFileSync(file, JSON.stringify([...existing, record], null, 2) + '\n', { mode: 0o600 })
 
 console.log(`Created key "${name}" (id ${record.id}, scopes ${scopes.join(',')}) in ${file}.`)

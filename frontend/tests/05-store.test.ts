@@ -103,10 +103,17 @@ describe('useAppStore', () => {
     expect(useAppStore.getState().devices).toHaveLength(0)
   })
 
-  it('setBalanceStale toggles stale flag', async () => {
+  it('a network switch clears the whole balance, tokens included', async () => {
     const { useAppStore } = await import('@/store/useAppStore')
-    useAppStore.getState().setBalanceStale(true)
-    expect(useAppStore.getState().balanceStale).toBe(true)
+    const s = useAppStore.getState()
+    const other = s.network === 'testnet' ? 'mainnet' : 'testnet'
+    s.setBalance({ xlm: 50, subentryCount: 2, tokens: [{ code: 'USDC', issuer: 'GISSUER', balance: '10.0000000' } as any] })
+    s.setNetwork(other as any)
+    const b = useAppStore.getState().balance
+    expect(b.xlm).toBe(0)
+    expect(b.tokens).toBeUndefined()
+    expect(b.subentryCount).toBeUndefined()
+    useAppStore.getState().setNetwork(s.network)
   })
 
   it('setTransactions replaces transaction list', async () => {

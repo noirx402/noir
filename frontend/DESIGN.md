@@ -1,126 +1,164 @@
 # Noir Wallet — Design System
 
-The single source of truth for how every screen looks and behaves.
-**Onboarding (`WelcomeScreen`, `IntroScreen`) is the reference
-implementation**: when in doubt, make a screen look like those. Token values
-live in `src/constants/designTokens.ts` (re-exported by `src/constants/theme.ts`);
-this file says *how* to use them. Never hardcode a hex, font size, or radius
-in a screen.
-
-Visual mockups of the core screens live in the "Noir Wallet Screens" design
-canvas (private claude.ai artifact, link in the PR description).
+The single source of truth for how every screen looks and behaves. Noir
+follows **Apple's Human Interface Guidelines in dark mode**, with one accent:
+Noir gold. Token values live in `src/constants/designTokens.ts` (re-exported
+by `src/constants/theme.ts` as `Colors`, `Type`, `Layout`, `Spacing`, …);
+this file says *how* to use them. Never hardcode a hex, font size, radius or
+row height in a screen.
 
 ---
 
 ## 1. Brand in one line
 
-A calm Stellar wallet in the MetaMask / Phantom / Freighter tradition: warm
-near-black surfaces, one metal accent (gold) reserved for the brand and the
-primary action, Jost for names and numbers, and the Noir cat only at brand
-moments. Flat, quiet, list-based — no decoration for decoration's sake.
+A calm Stellar wallet with Apple's layout discipline (grouped lists, clear
+hierarchy, generous spacing) in **Noir's own colours and type**: warm
+near-black, neutral greys, gold where the eye should go, Jost for titles and
+balances. Never swap in iOS system colours.
 
 ## 2. Logo
 
 - The cat appears **only at brand moments**: app icon, splash, Welcome, intro,
-  lock ("Welcome back"), loading (`VerifyingPulse`), empty states and the 404.
-- Always **flat on the background** — no ring, hexagon, frame or glow.
-- The **NOIR wordmark** (+ "TAP INTO TRUST") only on splash and Welcome
+  lock ("Welcome back"), loading (`VerifyingPulse`), empty brand states, 404.
+- Always **flat on the background** — no ring, frame or glow.
+- The **NOIR wordmark** (Jost, `Fonts.brand`) only on splash and Welcome
   (`brand/BrandMark`).
-- Working screens show the **account**, not the logo (Wallet home header).
-- Receipts carry a small "Noir Wallet" mark because they leave the app.
+- Coins use their **real logos** via `TokenIcon` (issuer's stellar.toml logo;
+  XLM = Stellar's mark white on black). Never draw a monogram or tinted glyph
+  for a coin.
 
-## 3. Color
+## 3. Color (Noir palette)
 
-| Role | Token (`Colors.*`) | Hex | Use |
+| Role | Token | Value | Use |
 |---|---|---|---|
-| App background | `surfaceBg` | `#0A0A0A` | Every screen |
-| Filled control | `midGrey` | `#1E1E1E` | Inputs, chips, action discs, secret boxes |
-| Raised surface | `Gradient.elevated` | `#191919` | Popups, sheets, menus |
-| Divider | `Gradient.panel` | `#242424` | Hairlines between list rows |
-| Primary text | `white` | `#FFFFFF` | Values, amounts, row titles |
-| Heading text | `cream` | `#EDE4D0` | Titles, names |
-| Body / secondary | `silver` / `mutedWhite` | `#CECCD0` / `#A9A9A9` | Paragraphs / captions, labels |
-| Brand accent | `gold` | `#C6A15B` | Primary button, active tab, links, brand icons |
-| On gold | `onGold` | `#151107` | Text on a gold fill |
+| Background | `Colors.surfaceBg` | `#0A0A0A` | Every screen |
+| Grouped surface | `Colors.groupedBg` (= `cardBg`) | `#141414` | List sections, cards. Inputs and chips use `midGrey` `#1E1E1E` |
+| Elevated | `Colors.elevatedBg` (= `Gradient.elevated`) | `#1E1E1E` | Menus, sections inside a sheet, tiles inside a section |
+| Fills | `Colors.fill` / `fillSecondary` / `fillTertiary` / `fillQuaternary` | white at 16 / 12 / 8 / 5% | Controls that must read on any surface: chips, segmented track, inputs inside sheets, switch off-track |
+| Separator | `Colors.separator` | `#3A3A3A` | **Hairline** (`Layout.hairline`), inset to the text start |
+| Label | `Colors.white` | `#FFFFFF` | Titles, row titles, values |
+| Secondary label | `Colors.labelSecondary` (= `mutedWhite`) | `#A9A9A9` | Subtitles, captions, trailing values, inactive tab |
+| Tertiary label | `Colors.labelTertiary` | `#808080` | Chevrons, placeholders, page dots |
+| Tint | `Colors.gold` | `#C6A15B` | Primary button fill, active tab, selected state, switch on |
+| Tint text | `Colors.goldText` | `#D4A964` | Links, back chevron, plain/tinted button labels |
+| Tint fill | `Colors.goldTint` | gold @ 16% | Tinted buttons, quick-action discs, selected chips, avatars |
+| On gold | `Colors.onGold` | `#151107` | Text/glyphs on a gold fill |
+| Status | `success` / `warning` / `danger` / `info` | `#3ED598` / `#F0B429` / `#FF5A5F` / `#4A90E2` | Status only, never decoration |
 | Network | `testnet` / `mainnet` | `#7C93B5` / `#3ED598` | **Only** in the network chip & menu |
-| Status | `success` / `warning` / `danger` | | Status text, never decoration |
 
-Gold is never a network colour and never decoration. ~70/20/10: neutral
-surfaces, white/cream text, gold only where the eye should go.
+`cream` and `silver` are legacy brand tints — don't use them for UI text.
+Roughly 70/20/10: black + grouped surfaces, white/secondary text, gold.
 
-## 4. Typography
+## 4. Typography — `Type` (Jost titles, system-font body)
 
-Jost for names and numbers (titles, amounts, buttons, the wordmark); system
-font for reading. Sentence case everywhere (no Title Case, no shouted
-uppercase labels). Numbers use tabular figures.
+Spread a style, then override colour if needed: `{ ...Type.headline, color: Colors.goldText }`.
+Styles carry a default colour (white; `subhead`/`footnote`/`caption*` secondary).
 
-| Style | Font | Size | Colour |
+| Style | Size/line | Weight | Use |
 |---|---|---|---|
-| Tab-root title (`PageTitle`) | Jost SemiBold | 28 | cream |
-| Screen title (`ScreenHeader`) | Jost SemiBold | 17, centred | cream |
-| Hero amount | Jost SemiBold | 40–52 + asset in Jost Medium muted | white |
-| Section label (`SectionLabel`) | system 500 | 13 | mutedWhite |
-| Row title / value | system 500 | 15 | white |
-| Caption | system | 12–13 | mutedWhite |
-| Button | Jost SemiBold | 16, sentence case | onGold / white |
-| Mono | `Fonts.mono` | 12–14 | addresses, keys, hashes |
+| `largeTitle` | 32/40 | Jost SemiBold | Tab-root titles (`PageTitle`), onboarding titles |
+| `title1` | 28/36 | Jost SemiBold | Lock / hero titles |
+| `title2` | 22/29 | Jost SemiBold | Error / empty / processing titles |
+| `title3` | 20/27 | Jost SemiBold | Dialog titles, account name |
+| `headline` | 17/22 | semibold | Nav-bar title, buttons, emphasised rows |
+| `body` | 17/22 | regular | Row titles, values, paragraphs |
+| `callout` | 16/21 | regular | Secondary paragraphs |
+| `subhead` | 15/20 | regular | Descriptions, small buttons, segmented labels |
+| `footnote` | 13/18 | regular | Section headers/footers, row subtitles |
+| `caption1` / `caption2` | 12/16, 11/13 | regular | Quick-action and tab labels |
+| `display` | 48/58 | Jost Medium | Hero balance; amount entry uses 56/68, card faces 36/44. Keep line height at 1.2× the size or Jost's commas clip |
+| `amount` | 17/22 | medium, tabular | Amounts in rows |
 
-Never put `fontWeight` on a Jost style — the weight is in the font file.
+**Amounts.** Lists and the Home balance use `formatListAmount` (`ui/format`):
+always 2 decimals, cut rather than rounded up, `<0.01` when a balance is too
+small to show. The token's own screen uses `formatFullAmount` (up to 7).
+A balance still loading is `…`; one that couldn't be read is `—`, never `0.00`.
 
-## 5. Layout
+Sentence case everywhere. All numbers use tabular figures (`Type.num`).
+Geometry-bound text takes `maxFontSizeMultiplier={FontScaleCap.*}`; everything
+else scales freely (check at font scale 1.3).
 
-- 20px side gutters; list rows ≥ 60px; key/value rows 52px.
-- **Flat lists, not cards**: rows separated by hairlines (`ui/List`). A
-  container must earn its boundary (QR card, secret box, sheet).
-- **One primary action per screen**, a gold pill pinned at the bottom;
-  secondary actions are quiet text (`TextAction`).
-- Headers: back chevron / ✕ left, centred title (`ScreenHeader`); tab roots
-  use a large left `PageTitle`.
+## 5. Layout — `Layout`
+
+- 16dp side margins (`Layout.gutter`), 8-pt grid (`Spacing`).
+- **Inset-grouped lists**: sections are rounded 12dp `groupedBg` blocks, 24dp
+  apart, header/footer in footnote secondary, inset 16dp.
+- Rows: 52dp (44 min, 60 with a subtitle); leading 30dp rounded-square icon
+  tile (8dp radius); trailing value + 16dp chevron in tertiary label.
+- Tab roots: large title (`PageTitle`). Pushed screens: `ScreenHeader` —
+  compact 17pt semibold centred title, gold back chevron.
+- One primary action per screen, pinned at the bottom.
+- Everything fits **360dp** wide and looks right at 390–430dp.
 
 ## 6. Components (use these, don't restyle locally)
 
 | Need | Component |
 |---|---|
-| Buttons | `Button` — solid pill; `primary` gold, `secondary` filled grey, `ghost` quiet text, `danger` red. No gradients, no glow. |
-| Lists | `ui/List`: `PageTitle`, `SectionLabel`, `ListRow`, `KeyValueRow`, `TextAction` |
-| Errors / blocked states | `ui/ErrorState` (+ `NetworkTag`) |
-| Network | `NetworkPicker` — chip + dropdown, always confirms the switch |
-| Popups | `popup/Popup`: `Dialog`, `Sheet`, `SignSheet`, `popup.confirm()`, `popup.sign()`, `popup.notice()` — never `Alert.alert` |
-| Amounts | `AmountText`, `AssetChip` (SendScreen), `flow/AmountEntry`, flat `NumericKeypad` |
-| Loading | `brand/VerifyingPulse` (breathing cat) — never a bare spinner |
+| Buttons | `Button` — 50dp, radius 14. `primary` gold fill + dark label · `secondary`/`tinted` gold 16% + gold label · `gray` neutral fill · `ghost`/`plain` text · `danger` red · `success`. `size="small"` = 36dp. Spring press. |
+| Lists | `ui/List`: `ListSection` (header/footer/`raised`/`first`), `ListRow` (icon tile — `iconColor` tint, gold by default — subtitle, `value`/`valueSub`, chevron, switch via `right`), `KeyValueRow` (wraps; `mono`, `copy`, `emphasis`), `ListControl` (label + control), `IconTile`, `PageTitle`, `SectionLabel`, `TextAction`. Legacy aliases: `Group`, `GroupedSection`, `GroupRow`, `GroupValueRow`, `GroupedRow`, `GroupControl`. |
+| Card face | `ui/CardFace` — Wallet-style card (ISO ratio, fits 360dp) |
+| Coins | `TokenIcon` (`tokenLogo()`); `brand/CurrencyToken` delegates to it |
+| Mode pickers | `ui/Segmented` — 44dp segmented control (fill track, `Colors.thumb`) |
+| Headers | `ScreenHeader` (`variant="large"` = large title under the nav row) |
+| Errors / blocked | `ui/ErrorState` (+ `NetworkTag`) |
+| Empty lists | `EmptyState` (glyph · title · one line · tinted action) |
+| Network | `NetworkPicker` — fill chip + context menu, always confirms (`compact` = no chevron, for Home) |
+| Accounts | `WalletSwitcher` — in Profile and as the Home account sheet. Edit shows the remove buttons; the phrase is named only when there is more than one |
+| Popups | `popup/Popup`: `Dialog`, `Sheet`, `SignSheet`, `popup.confirm/sign/notice()` — never `Alert.alert` |
+| Amounts | `flow/AmountEntry` (56pt amount, fill chips, keypad, button), `NumericKeypad` (60dp keys; 56 below 780dp tall, 52 below 700dp) |
+| Progress | `flow/ProcessingOverlay` (steps in a grouped block), `brand/VerifyingPulse` — never a bare spinner |
 | Brand moment | `brand/BrandMark`, `brand/BrandBackdrop` |
 
-Icons: Ionicons outline, drawn **inline** — never inside a tinted circle or
-square (avatars and the round action discs on Wallet/Agent are buttons).
+Icons: Ionicons. Tab bar: outline glyphs, filled when selected. In grouped
+rows, icons sit in a rounded-square tile; quick actions are circles.
 
-### Popups
+### Popups & sheets
 
-Plain elevated card, hairline border. Dialog = question as the title, one
-line of context, optional detail rows, one button + quiet "Cancel". Sheets
-close by swipe-down or backdrop tap (no ✕, no Cancel).
-
-**Signing is always a bottom sheet** (`SignSheet` / `popup.sign()`), never a
-centred dialog: anything that signs a Stellar transaction (send, withdraw,
-revoke, link) rises from the bottom with what is being signed and a
-fingerprint "Sign…" button + quiet "Cancel" at thumb reach. Dialogs are for
-decisions that sign nothing (remove from this phone, reveal, switch network).
+Dialog: `cardBg`, 14dp corners, title3 question, subhead context, one button +
+plain "Cancel". Sheets: grabber 36×5, 14dp top corners, close by swiping the grabber
+or title down, or by the backdrop. A popup opened from inside a sheet is a
+`Dialog` rendered in that sheet, not `popup.*` (iOS shows one modal per host).
+**Signing is always a bottom sheet** (`SignSheet` / `popup.sign()`).
 
 ## 7. Patterns
 
-- **Money screens**: asset chip → big amount → Available / Max → quick chips →
-  keypad → one button.
-- **Review**: "You're sending X" → `KeyValueRow`s → note → Confirm.
-- **Errors** (`ErrorState`): icon · title · one sentence on what happened and
-  what to do · one primary · quiet secondary · "Technical details".
-  Network-aware: an unfunded wallet gets free test XLM on Testnet, but on
-  Mainnet the screen shows the address to fund (Friendbot is Testnet-only).
-- **Status** is coloured text, not a boxed pill.
+- **Wallet home**: account (left, takes the free width, opens the Accounts
+  sheet) · compact network chip · scan/bell → "Total balance" + 48pt amount + freshness + address pill →
+  five tinted circular quick actions (Send solid gold) → segmented
+  Assets/Activity/Cards → one grouped section.
+- **Settings**: large title, Apple-ID-style account row, sections with
+  gold-tinted icon tiles, destructive action alone in the last section.
+- **Money screens**: asset chip (with `TokenIcon`) → big amount → Available/Max
+  → chips → keypad → one button. **Review**: grouped `KeyValueRow`s → Confirm.
+- **Send** (who → amount → review): the first screen picks *who* — address
+  field with Paste, two tiles (Scan QR, Tap a card), Recent, Your accounts,
+  card top-ups. The amount screen shows a "To …" pill (tap to change). A
+  payment request with an amount skips straight to Review.
+- **Receive**: one screen — name + network dot, QR, address, Copy/Share, then
+  rows "Request an amount" and "Take a card payment". No tabs.
+- **Charge** (`/tap`): token chip, amount, keypad, "Charge 12.50 USDC"; while
+  waiting for the card the whole screen is the wait (amount, radar, countdown,
+  Cancel). Sending by card is in Send, requesting by QR is in Receive.
+- **Scan**: corner viewfinder, "Scan to pay", round Paste / Photos / Light.
+- Figma reference: "Noir — Send, Receive, Tap & QR redesign" (2026-12-23).
+- **History rows**: what happened (`txTitle`) · who with + when · signed amount.
+- **Errors** (`ErrorState`): glyph · title · one sentence · one primary · plain
+  secondary · "Technical details".
+- **Status** is coloured text (or a coloured dot), not a boxed pill.
+
+### Do / Don't
+
+- Do use `ListSection` for anything list-shaped; don't draw boxes, borders or 1px dividers.
+- Do keep gold for the primary button, selection and links; not for decoration, headings or borders.
+- Do use `Type.*`; Jost comes only through `largeTitle`, `title*` and `display`, with no `fontWeight` on top.
+- Do use translucent fills for controls inside sheets; `midGrey` on a sheet disappears.
+- Don't add shadows/glows to cards; elevation comes from surface colour.
 
 ## 8. Motion
 
-150–300ms, purposeful only (press feedback, sheet slide, dialog fade). No
-entrance animations on content. The loading cat breathes. Honour
-`useReducedMotion()`.
+150–300ms, purposeful only. Buttons and quick actions spring to 0.94–0.97 on
+press (`PressableScale pressedScale`); rows dim. Sheets slide, dialogs fade.
+No entrance animations on content. Honour `useReducedMotion()` (no scale).
 
 ## 9. Touch-only payment rules
 
@@ -142,7 +180,7 @@ entrance animations on content. The loading cat breathes. Honour
 - When a device is detected, the glow should "pulse" or expand.
 
 #### 9.2.2 Typography for Amounts
-- Use `Fonts.display` for transaction amounts (no `fontWeight` — see §4).
+- Use `Type.display` (Jost, tabular) for transaction amounts — see §4.
 - Primary Currency: **PHP (₱)**. Secondary (dimmed): **XLM**.
 
 #### 9.2.3 Animations
@@ -172,8 +210,9 @@ entrance animations on content. The loading cat breathes. Honour
 
 ## 10. Status
 
-Implemented 2026-10-07 across all screens, matching the "Noir Wallet Screens"
-design canvas (claude.ai artifact). Card PIN removed — any NFC card or sticker
-works and the phone's screen lock is the only PIN. History moved from a tab to
-"See all activity"; the fourth tab is Browse (in-app browser, browsing only —
-websites get no wallet bridge).
+2026-12-22: moved to the Apple HIG dark system (iOS colour semantics, system
+type scale, inset-grouped lists, 50dp buttons, segmented controls, real coin
+logos). The card screens' `CardUi` and the money flows' `popup/hig` +
+`popup/Grouped` stand-ins were merged into `ui/List`, `ui/CardFace` and the
+tokens. Card PIN removed — the phone's screen lock is the only PIN. History is
+"See all activity"; the fourth tab is Browse (no wallet bridge).

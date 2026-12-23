@@ -20,7 +20,7 @@ import { stellarService } from '@/services/stellar-service'
 
 await stellarService.fundAccount(publicKey)          // Friendbot
 await stellarService.accountExists(publicKey)         // Check existence
-await stellarService.getBalance(publicKey)            // XLM + tokens
+await stellarService.getBalanceStrict(publicKey)      // XLM + tokens; throws unless 404
 await stellarService.invokeContract({ contractId, method, args, signerSecret })
 await stellarService.readContract({ contractId, method, args, source })
 await stellarService.registerDevice({ contractId, deviceHashHex, walletSecret })
@@ -51,6 +51,8 @@ TransactionBase.prototype.toXDR = function () {
   return Buffer.from(raw).toString('base64')
 }
 ```
+
+**4. Ledger-header decoding**: `rpc.Server.getLatestLedger()` decodes the full ledger header XDR, so an SDK older than the network's XDR fails with `XDR Read Error: unknown StellarValueType member for value 3` (Testnet, Nov 2026 — fixed in SDK 16.4.x). Don't call it just to get a ledger number: `invokeContract` reads `simulation.latestLedger` instead. Keep the SDK on the latest 16.x LTS.
 
 **3. HTTP client**: Always import the full SDK from `@stellar/stellar-sdk/axios` (uses real `axios` / XMLHttpRequest instead of feaxios/fetch):
 

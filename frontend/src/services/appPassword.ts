@@ -104,8 +104,14 @@ export async function getLockout(): Promise<LockoutState> {
   return { failures: stored.failures, lockedUntil: stored.lockedUntil ?? 0 }
 }
 
+let known: boolean | null = null
+
+/** The last answer of hasPassword(), without waiting. Null until it has been read. */
+export const passwordKnown = (): boolean | null => known
+
 export async function hasPassword(): Promise<boolean> {
-  return isRecord(await getItem<unknown>(PASSWORD_KEY))
+  known = isRecord(await getItem<unknown>(PASSWORD_KEY))
+  return known
 }
 
 export async function setPassword(pw: string): Promise<void> {
@@ -115,11 +121,13 @@ export async function setPassword(pw: string): Promise<void> {
   const salt = randomBytes(SALT_BYTES)
   const record: PasswordRecord = { v: 1, salt: bytesToHex(salt), hash: await derive(pw, salt) }
   await setItem(PASSWORD_KEY, record)
+  known = true
   await removeItem(ATTEMPTS_KEY)
 }
 
 export async function clearPassword(): Promise<void> {
   await removeItem(PASSWORD_KEY)
+  known = false
   await removeItem(ATTEMPTS_KEY)
 }
 

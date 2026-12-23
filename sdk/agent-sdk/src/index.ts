@@ -1,6 +1,6 @@
-export { NoirAgentClient, refusalReason, cursorLedger, toCall, parseDeviceInfo } from './client.js'
+export { NoirAgentClient, refusalReason, cursorLedger, toCall, parseDeviceInfo, parsePolicy } from './client.js'
 export type {
-  NoirAgentPolicy, NoirDeviceInfo, PaymentCheck, PaymentRefusal, NoirAgentClientOptions, WatchOptions, NoirOperation, NoirOperationKind,
+  NoirAgentPolicy, NoirPeriodRemaining, NoirDeviceInfo, PaymentCheck, PaymentRefusal, NoirAgentClientOptions, WatchOptions, NoirOperation, NoirOperationKind,
 } from './client.js'
 export { TESTNET } from './networks.js'
 export type { NoirContracts, NoirNetworkConfig } from './networks.js'
@@ -16,3 +16,10 @@ export { toHex, fromHex } from './bytes.js'
 export { walletSigner, noirExtension, noirExtensionSigner } from './wallets.js'
 export type { Sep43Wallet } from './wallets.js'
 export { toStroops, fromStroops } from './amounts.js'
+export {
+  createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, paymentRequestBytes,
+  nextAuthorizeNonce, REQUEST_TTL_SEC, CLOCK_SKEW_SEC, relayAuthBytes, relayAuthHeaders, requestAuthSubject, verifyStellarSignature,
+} from './paymentRequest.js'
+export type { NoirPaymentRequest, SignedPaymentRequest, RequestRejection, RequestCheck, PaymentDecision, RelayAction } from './paymentRequest.js'
+export { verifySun, parseSunUrl } from './sun.js'
+export type { SunKeys, SunResult } from './sun.js'

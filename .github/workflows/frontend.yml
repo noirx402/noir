@@ -5,11 +5,17 @@ on:
     branches: [main, instaward, instaward-staging, instaward-development]
     paths:
       - 'frontend/**'
+      - 'sdk/agent-sdk/**'
       - '.github/workflows/frontend.yml'
   # No path filter on pull requests: `test` is a required status check on the
   # protected branches, and a path-filtered required check never reports on a
   # PR outside frontend/ (e.g. landing-only), which blocks the merge forever.
   pull_request:
+
+# Least privilege: these jobs only read the repo (cache/artifacts use their own
+# scopes). Jobs that need more must ask for it themselves.
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -30,6 +36,11 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
+
+      # The app uses SDK 0.4.0, which is not on npm yet: test against the
+      # SDK in this repo. Remove once 0.4.0 is published and package.json bumped.
+      - name: Use the repo's agent SDK
+        run: ./scripts/use-local-sdk.sh
 
       - name: Typecheck
         run: npx tsc --noEmit

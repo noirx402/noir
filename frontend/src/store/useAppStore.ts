@@ -1,17 +1,17 @@
+import type { NfcUnavailableReason } from '@/lib/nfcAvailability'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
 import { stellarService } from '@/services/stellar-service'
+import { unlistedTransactions } from '@/lib/txFormat'
 import { stellarNetwork, AppConfig, setActiveContractNetwork } from '@/constants/config'
 import {
   User,
   Device,
   Transaction,
   Balance,
-  MerchantSettings,
   StellarNetwork,
   SecuritySettings,
-  QueuedPayment,
 } from '@/types'
 
 // Bump this when contracts are redeployed to invalidate stale local state.
@@ -37,18 +37,17 @@ interface AppState {
   user: User | null
   devices: Device[]
   transactions: Transaction[]
-  pendingPayments: QueuedPayment[]
   pendingTxHashes: string[]
   balance: Balance
-  merchantSettings: MerchantSettings | null
   isOnboarded: boolean
   isWalletCreated: boolean
   isScanning: boolean
   nfcSupported: boolean
+  /** Why NFC is unusable, when nfcSupported is false (lib/nfcAvailability.ts). Not persisted. */
+  nfcUnavailableReason: NfcUnavailableReason | null
 
   network: StellarNetwork
   security: SecuritySettings
-  balanceStale: boolean
   storeVersion: string
 
   setUser: (user: User | null) => void
@@ -62,18 +61,14 @@ interface AppState {
   removeTransaction: (id: string) => void
   setBalance: (balance: Balance) => void
   updateBalance: (updates: Partial<Balance>) => void
-  setBalanceStale: (val: boolean) => void
-  setMerchantSettings: (settings: MerchantSettings | null) => void
   setIsOnboarded: (val: boolean) => void
   setIsWalletCreated: (val: boolean) => void
   setIsScanning: (val: boolean) => void
   setNfcSupported: (val: boolean) => void
+  setNfcUnavailableReason: (reason: NfcUnavailableReason | null) => void
   setNetwork: (network: StellarNetwork) => void
   setBackgroundLockTimeoutSec: (sec: number) => void
   setDeviceUnlockEnabled: (enabled: boolean) => void
-  addPendingPayment: (payment: QueuedPayment) => void
-  removePendingPayment: (id: string) => void
-  clearPendingPayments: () => void
   addPendingTxHash: (hash: string) => void
   removePendingTxHash: (hash: string) => void
   clearDeviceData: () => void
@@ -84,20 +79,18 @@ const initialState = {
   user: null,
   devices: [] as Device[],
   transactions: [] as Transaction[],
-  pendingPayments: [] as QueuedPayment[],
   pendingTxHashes: [] as string[],
   balance: { xlm: 0 } as Balance,
-  merchantSettings: null as MerchantSettings | null,
   isOnboarded: false,
   isWalletCreated: false,
   isScanning: false,
   nfcSupported: false,
+  nfcUnavailableReason: null,
   network: stellarNetwork as StellarNetwork,
   security: {
     backgroundLockTimeoutSec: 60,
     deviceUnlockEnabled: true,
   } as SecuritySettings,
-  balanceStale: false,
   storeVersion: STORE_VERSION_HASH,
 }
 
@@ -134,12 +127,11 @@ export const useAppStore = create<AppState>()(
       setBalance: (balance) => set({ balance }),
       updateBalance: (updates) =>
         set((s) => ({ balance: { ...s.balance, ...updates } })),
-      setBalanceStale: (balanceStale) => set({ balanceStale }),
-      setMerchantSettings: (merchantSettings) => set({ merchantSettings }),
       setIsOnboarded: (isOnboarded) => set({ isOnboarded }),
       setIsWalletCreated: (isWalletCreated) => set({ isWalletCreated }),
       setIsScanning: (isScanning) => set({ isScanning }),
       setNfcSupported: (nfcSupported) => set({ nfcSupported }),
+      setNfcUnavailableReason: (nfcUnavailableReason) => set({ nfcUnavailableReason }),
       setNetwork: (network) => {
         // Keep the on-chain service in lock-step with the UI toggle, otherwise
         // the app queries one network while the explorer link points at another.
@@ -149,22 +141,17 @@ export const useAppStore = create<AppState>()(
         setActiveContractNetwork(network)
         // Balance and history belong to the old network — clear them so the
         // UI refetches instead of showing testnet data under a mainnet badge.
-        set((s) => (s.network === network ? { network } : { network, balance: { ...s.balance, xlm: 0 }, transactions: [] }))
+        set((s) => (s.network === network ? { network } : { network, balance: { xlm: 0 }, transactions: [] }))
       },
       setBackgroundLockTimeoutSec: (sec) =>
         set((s) => ({ security: { ...s.security, backgroundLockTimeoutSec: sec } })),
       setDeviceUnlockEnabled: (enabled) =>
         set((s) => ({ security: { ...s.security, deviceUnlockEnabled: enabled } })),
-      addPendingPayment: (payment) =>
-        set((s) => ({ pendingPayments: [...s.pendingPayments, payment] })),
-      removePendingPayment: (id) =>
-        set((s) => ({ pendingPayments: s.pendingPayments.filter((p) => p.id !== id) })),
-      clearPendingPayments: () => set({ pendingPayments: [] }),
       addPendingTxHash: (hash) =>
         set((s) => ({ pendingTxHashes: s.pendingTxHashes.includes(hash) ? s.pendingTxHashes : [...s.pendingTxHashes, hash] })),
       removePendingTxHash: (hash) =>
         set((s) => ({ pendingTxHashes: s.pendingTxHashes.filter((h) => h !== hash) })),
-      clearDeviceData: () => set({ devices: [], transactions: [], pendingPayments: [], pendingTxHashes: [] }),
+      clearDeviceData: () => set({ devices: [], transactions: [], pendingTxHashes: [] }),
       reset: () => set(initialState),
     }),
     {
@@ -177,11 +164,10 @@ export const useAppStore = create<AppState>()(
       partialize: (state) => ({
         user: state.user,
         devices: state.devices,
-        pendingPayments: state.pendingPayments,
         pendingTxHashes: state.pendingTxHashes,
-        // In-flight payments survive an app restart so Activity still shows
-        // them; everything else is re-read from Horizon.
-        transactions: state.transactions.filter((t) => t.status === 'pending'),
+        // In-flight and failed payments survive an app restart so Activity
+        // still shows them; everything else is re-read from Horizon.
+        transactions: unlistedTransactions(state.transactions),
         isOnboarded: state.isOnboarded,
         isWalletCreated: state.isWalletCreated,
         network: state.network,
@@ -199,7 +185,6 @@ export const useAppStore = create<AppState>()(
           useAppStore.setState({
             devices: [],
             transactions: [],
-            pendingPayments: [],
             pendingTxHashes: [],
             storeVersion: STORE_VERSION_HASH,
           })

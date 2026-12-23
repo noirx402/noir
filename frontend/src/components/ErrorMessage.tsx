@@ -1,8 +1,8 @@
 import { View, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { PressableScale } from '@/components/brand/PressableScale'
-import { colorWithOpacity } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { TextAction } from '@/components/ui/List'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 
 interface ErrorMessageProps {
   title?: string
@@ -12,17 +12,21 @@ interface ErrorMessageProps {
   variant?: 'inline' | 'card' | 'fullscreen'
 }
 
+/**
+ * An error inside a screen that still works: `inline` (one line under a field)
+ * or `card` (a grouped block with a retry). `fullscreen` is `ui/ErrorState`.
+ */
 export function ErrorMessage({
   title = 'Something went wrong',
   message,
   onRetry,
-  retryLabel = 'Try Again',
+  retryLabel = 'Try again',
   variant = 'card',
 }: ErrorMessageProps) {
   if (variant === 'inline') {
     return (
-      <View style={styles.inline}>
-        <Ionicons name="alert-circle" size={16} color={Colors.danger} />
+      <View style={styles.inline} accessibilityRole="alert" accessibilityLiveRegion="polite">
+        <Ionicons name="alert-circle" size={16} color={Colors.danger} style={styles.inlineIcon} />
         <Text style={styles.inlineText}>{message}</Text>
       </View>
     )
@@ -30,140 +34,41 @@ export function ErrorMessage({
 
   if (variant === 'fullscreen') {
     return (
-      <View style={styles.fullscreen}>
-        <View style={styles.iconCircle}>
-          <Ionicons name="cloud-offline-outline" size={40} color={Colors.danger} />
-        </View>
-        <Text style={styles.fullTitle}>{title}</Text>
-        <Text style={styles.fullMessage}>{message}</Text>
-        {onRetry && (
-          <PressableScale style={styles.retryBtn} onPress={onRetry}
-            accessibilityLabel="Refresh"
-          >
-            <Ionicons name="refresh" size={18} color={Colors.black} />
-            <Text style={styles.retryLabel}>{retryLabel}</Text>
-          </PressableScale>
-        )}
-      </View>
+      <ErrorState
+        icon="cloud-offline-outline"
+        title={title}
+        message={message}
+        primary={onRetry ? { label: retryLabel, icon: 'refresh', onPress: onRetry } : undefined}
+      />
     )
   }
 
   return (
     <View style={styles.card}>
-      <View style={styles.cardRow}>
-        <View style={styles.cardIcon}>
-          <Ionicons name="alert-circle" size={22} color={Colors.danger} />
-        </View>
+      <View style={styles.cardRow} accessible accessibilityRole="alert" accessibilityLiveRegion="polite">
+        <Ionicons name="alert-circle" size={20} color={Colors.danger} />
         <View style={styles.cardText}>
           <Text style={styles.cardTitle}>{title}</Text>
           <Text style={styles.cardMessage}>{message}</Text>
         </View>
       </View>
       {onRetry && (
-        <PressableScale style={styles.cardRetry} onPress={onRetry}>
-          <Text style={styles.cardRetryText}>{retryLabel}</Text>
-          <Ionicons name="refresh" size={14} color={Colors.gold} />
-        </PressableScale>
+        <View style={styles.cardRetry}>
+          <TextAction label={retryLabel} icon="refresh" onPress={onRetry} />
+        </View>
       )}
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  inline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-    paddingVertical: Spacing.xs,
-  },
-  inlineText: {
-    fontSize: FontSize.xs,
-    color: Colors.danger,
-    flex: 1,
-  },
-  fullscreen: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: Spacing.xl,
-  },
-  iconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: colorWithOpacity(Colors.danger, 0.1),
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.md,
-  },
-  fullTitle: {
-    fontSize: FontSize.xl,
-    fontWeight: FontWeight.bold,
-    color: Colors.white,
-    marginBottom: Spacing.sm,
-  },
-  fullMessage: {
-    fontSize: FontSize.sm,
-    color: Colors.mutedWhite,
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: Spacing.lg,
-  },
-  retryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.gold,
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.lg,
-    borderRadius: BorderRadius.md,
-    gap: Spacing.sm,
-  },
-  retryLabel: {
-    fontSize: FontSize.md,
-    fontWeight: FontWeight.bold,
-    color: Colors.black,
-  },
-  card: {
-    backgroundColor: Colors.cardBg,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    borderColor: colorWithOpacity(Colors.danger, 0.2),
-    padding: Spacing.md,
-  },
-  cardRow: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-  },
-  cardIcon: {
-    marginTop: 2,
-  },
-  cardText: {
-    flex: 1,
-  },
-  cardTitle: {
-    fontSize: FontSize.sm,
-    fontWeight: FontWeight.semibold,
-    color: Colors.white,
-  },
-  cardMessage: {
-    fontSize: FontSize.xs,
-    color: Colors.mutedWhite,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  cardRetry: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.xs,
-    marginTop: Spacing.sm,
-    paddingTop: Spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: Colors.borderGrey,
-  },
-  cardRetryText: {
-    fontSize: FontSize.sm,
-    color: Colors.gold,
-    fontWeight: FontWeight.semibold,
-  },
+  inline: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingVertical: Spacing.xs },
+  inlineIcon: { marginTop: 1 },
+  inlineText: { ...Type.footnote, color: Colors.danger, flex: 1 },
+  card: { backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, overflow: 'hidden' },
+  cardRow: { flexDirection: 'row', gap: 12, padding: Spacing.md },
+  cardText: { flex: 1 },
+  cardTitle: { ...Type.subhead, fontWeight: '600', color: Colors.white },
+  cardMessage: { ...Type.footnote, marginTop: 2 },
+  cardRetry: { borderTopWidth: Layout.hairline, borderTopColor: Colors.separator },
 })

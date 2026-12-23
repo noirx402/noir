@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
-  Account, Address, Asset, Contract, hash, Keypair, Networks, nativeToScVal, Operation, TransactionBuilder, xdr,
+  Account, Address, Asset, Claimant, Contract, hash, Keypair, Networks, nativeToScVal, Operation, TransactionBuilder, xdr,
 } from '@stellar/stellar-sdk'
 import { deriveAgent, deriveKeypair, seedOf } from '../src/shared/hd'
 import {
-  buildPolicy, deviceHashOf, matchIncoming, normalizeUid, parsePaymentRequest, uidFromReader, parseXlm, paymentUri, spendable, toActivity, toAmount,
+  buildPolicy, deviceHashOf, matchIncoming, normalizeUid, parsePaymentRequest, uidFromReader, parseAmount, paymentUri, spendable, toActivity, toAmount,
 } from '../src/shared/noir'
 import { open, seal } from '../src/shared/vault'
 import { messageHash, signAuthEntry, signMessage, signTransaction, SigningError } from '../src/shared/signing'
@@ -44,7 +44,7 @@ describe('vault', () => {
 
 describe('signing', () => {
   const kp = Keypair.random()
-  const contract = 'CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS'
+  const contract = 'CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S'
 
   const tx = () => new TransactionBuilder(new Account(kp.publicKey(), '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
     .addOperation(Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: '12.5' }))
@@ -95,9 +95,47 @@ describe('signing', () => {
     const other = describeTransaction(tx().toXDR(), Networks.TESTNET, Keypair.random().publicKey())
     expect(other.warnings[0]).toMatch(/not your wallet/)
     const a = describeAuthEntry(preimage(Networks.TESTNET))
-    expect(a.rows.find((r) => r.label === 'Function')?.value).toBe('authorize')
-    expect(a.rows.find((r) => r.label === 'Contract')?.value).toBe(contract)
+    expect(a.rows.find((r) => r.label === 'Call · Function')?.value).toBe('authorize')
+    expect(a.rows.find((r) => r.label === 'Call')?.value).toBe(contract)
     void Contract
+  })
+
+  it('shows every nested call and flags a transfer of my funds', () => {
+    const me = kp.publicKey()
+    const call = (fn: string, args: xdr.ScVal[], subs: xdr.SorobanAuthorizedInvocation[] = []) => new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(new xdr.InvokeContractArgs({
+        contractAddress: new Address(contract).toScAddress(), functionName: fn, args,
+      })),
+      subInvocations: subs,
+    })
+    const thief = Keypair.random().publicKey()
+    const nested = call('swap', [], [call('transfer', [new Address(me).toScVal(), new Address(thief).toScVal(), nativeToScVal(999n, { type: 'i128' })])])
+    const entry = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(new xdr.HashIdPreimageSorobanAuthorization({
+      networkId: hash(Buffer.from(Networks.TESTNET)), nonce: xdr.Int64.fromString('1'), signatureExpirationLedger: 10, invocation: nested,
+    })).toXDR('base64')
+    const d = describeAuthEntry(entry, me)
+    expect(d.rows.find((r) => r.label === 'Call › 1 · Function')?.value).toBe('transfer')
+    expect(d.rows.some((r) => r.value.includes(thief))).toBe(true)
+    expect(d.warnings.join(' ')).toMatch(/transfer .* from your wallet/)
+  })
+
+  it('spells out signer changes and warns on operations it cannot show', () => {
+    const me = kp.publicKey()
+    const attacker = Keypair.random().publicKey()
+    const build = (op: xdr.Operation) => new TransactionBuilder(new Account(me, '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(op).setTimeout(60).build().toXDR()
+    const d = describeTransaction(build(Operation.setOptions({ signer: { ed25519PublicKey: attacker, weight: 255 } })), Networks.TESTNET, me)
+    expect(d.rows.some((r) => r.value.includes(`Add signer ${attacker} (weight 255)`))).toBe(true)
+    expect(d.warnings.join(' ')).toMatch(/adds .* as a signer/)
+    const m = describeTransaction(build(Operation.setOptions({ masterWeight: 0 })), Networks.TESTNET, me)
+    expect(m.warnings.join(' ')).toMatch(/disables your own key/)
+    const cb = describeTransaction(build(Operation.createClaimableBalance({
+      asset: Asset.native(), amount: '100', claimants: [new Claimant(attacker, Claimant.predicateUnconditional())],
+    })), Networks.TESTNET, me)
+    expect(cb.rows.some((r) => r.value.startsWith('100 XLM claimable by'))).toBe(true)
+    expect(cb.warnings.join(' ')).toMatch(/another account can claim/)
+    const unknown = describeTransaction(build(Operation.bumpSequence({ bumpTo: '99' })), Networks.TESTNET, me)
+    expect(unknown.warnings.join(' ')).toMatch(/can't show what the operation "bumpSequence" does/)
   })
 })
 
@@ -125,16 +163,20 @@ describe('card UIDs', () => {
 
 describe('policies', () => {
   it('turn UI choices into contract values', () => {
-    expect(buildPolicy(10, 0)).toEqual({ maxAmount: 100_000_000n, expiresAt: null })
-    expect(buildPolicy(0, 7, 0).expiresAt?.getTime()).toBe(7 * 86_400_000)
+    expect(buildPolicy(10, 0)).toEqual({ maxAmount: 100_000_000n, expiresAt: null, periodSecs: 0, periodCap: 0n })
+    expect(buildPolicy(0, 7, 0, 0).expiresAt?.getTime()).toBe(7 * 86_400_000)
     expect(() => buildPolicy(-1, 0)).toThrow()
+    // Daily limit: a 24-hour window, never below the per-tap limit.
+    expect(buildPolicy(10, 0, 50)).toMatchObject({ periodSecs: 86_400, periodCap: 500_000_000n })
+    expect(() => buildPolicy(100, 0, 50)).toThrow(/daily/)
+    expect(() => buildPolicy(10, 0, -1)).toThrow()
   })
 })
 
 describe('amounts', () => {
   it('parse, format and respect the reserve', () => {
-    expect(parseXlm('12.5')).toBe(12.5)
-    for (const bad of ['0', '-1', '1.12345678', 'abc', '']) expect(() => parseXlm(bad)).toThrow()
+    expect(parseAmount('12.5')).toBe(12.5)
+    for (const bad of ['0', '-1', '1.12345678', 'abc', '']) expect(() => parseAmount(bad)).toThrow()
     expect(toAmount(12.5)).toBe('12.5')
     expect(toAmount(3)).toBe('3')
     expect(spendable(10, 0)).toBeCloseTo(8.99999)
@@ -151,6 +193,8 @@ describe('payment requests', () => {
   })
   it('accept a bare or legacy address, refuse other assets', () => {
     expect(parsePaymentRequest(G)).toEqual({ destination: G })
+    // An exchange deposit with an ID memo must not lose its memo silently.
+    expect(parsePaymentRequest(`web+stellar:pay?destination=${G}&amount=5&memo=12345&memo_type=MEMO_ID`)).toBeNull()
     expect(parsePaymentRequest(`${G}?asset=XLM`)).toEqual({ destination: G })
     expect(parsePaymentRequest(`web+stellar:pay?destination=${G}&asset_code=USDC`)).toBeNull()
     expect(parsePaymentRequest('hello')).toBeNull()
@@ -213,5 +257,44 @@ describe('QR payment request matching', () => {
     expect(matchIncoming([pay('9', { to: them, from: me })], me, 1)).toBeNull()
     expect(matchIncoming([pay('9', { asset_type: 'credit_alphanum4' })], me, 1)).toBeNull()
     expect(matchIncoming([pay('9', { from: me })], me, 1)).toBeNull()
+  })
+})
+
+describe('password throttling', async () => {
+  const { afterFailure, lockoutMs, waitMessage, FREE_TRIES } = await import('../src/shared/guard')
+  it('allows a few free tries, then doubles the wait up to an hour', () => {
+    expect(lockoutMs(FREE_TRIES - 1)).toBe(0)
+    expect(lockoutMs(FREE_TRIES)).toBe(30_000)
+    expect(lockoutMs(FREE_TRIES + 1)).toBe(60_000)
+    expect(lockoutMs(FREE_TRIES + 20)).toBe(3_600_000)
+  })
+  it('counts failures and blocks until the wait is over', () => {
+    let a = undefined as ReturnType<typeof afterFailure> | undefined
+    for (let i = 0; i < FREE_TRIES - 1; i++) a = afterFailure(a, 1000)
+    expect(waitMessage(a, 1000)).toBeNull()
+    a = afterFailure(a, 1000)
+    expect(waitMessage(a, 1000)).toBe('Too many wrong passwords. Try again in 30 seconds.')
+    expect(waitMessage(a, 1000 + 30_000)).toBeNull()
+  })
+})
+
+describe('describing transactions', () => {
+  const me = Keypair.random().publicKey()
+  const to = Keypair.random().publicKey()
+  const usdc = new Asset('USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')
+  const build = (op: xdr.Operation, opts: { fee?: string; timeout?: number } = {}) =>
+    new TransactionBuilder(new Account(me, '1'), { fee: opts.fee ?? '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(op).setTimeout(opts.timeout ?? 120).build().toXDR()
+
+  it('spells out a path payment (XLM paying an exact USDC amount)', () => {
+    const d = describeTransaction(build(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '101', destination: to, destAsset: usdc, destAmount: '10', path: [] })), Networks.TESTNET, me)
+    expect(d.rows.find((r) => r.label === 'Swap and pay')?.value).toBe(`Up to 101 XLM → exactly 10 USDC to ${to}`)
+    expect(d.rows.find((r) => r.label === 'Expires')?.value).toMatch(/minutes/)
+    expect(d.warnings).toEqual([])
+  })
+  it('warns about a huge fee and a transaction that never expires', () => {
+    const d = describeTransaction(build(Operation.payment({ destination: to, asset: Asset.native(), amount: '1' }), { fee: '50000000', timeout: 0 }), Networks.TESTNET, me)
+    expect(d.warnings.some((w) => w.includes('5 XLM'))).toBe(true)
+    expect(d.warnings.some((w) => w.includes('never expires'))).toBe(true)
   })
 })

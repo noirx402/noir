@@ -7,8 +7,18 @@ export interface ServerConfig {
   keys: ApiKeyRecord[]
   defaultRateLimit: number
   corsOrigins: string[]
+  /**
+   * NOIR_TRUST_PROXY_HOPS: proxies in front that append to X-Forwarded-For.
+   * Only safe when the server is reachable through them alone and the count
+   * is exact; otherwise clients choose their own rate-limit key (README).
+   */
+  trustProxyHops: number
   webhooksFile?: string
   allowInsecureWebhooks: boolean
+  /** Run the payment-request relay (NOIR_RELAY=false turns it off). */
+  relay: boolean
+  /** Gaian QR payments; on when GAIAN_API_KEY and GAIAN_API_SECRET are set. */
+  gaian?: { baseUrl: string; apiKey: string; secret: string; country?: string }
   client: NoirAgentClientOptions
 }
 
@@ -29,8 +39,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     keys,
     defaultRateLimit: Number(env.NOIR_API_RATE_LIMIT ?? 120),
     corsOrigins: (env.NOIR_API_CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    trustProxyHops: Math.max(0, Math.min(5, Number.parseInt(env.NOIR_TRUST_PROXY_HOPS ?? '0', 10) || 0)),
     webhooksFile: env.NOIR_API_WEBHOOKS_FILE ?? './webhooks.json',
     allowInsecureWebhooks: env.NOIR_API_ALLOW_INSECURE_WEBHOOKS === 'true',
+    relay: env.NOIR_RELAY !== 'false',
+    gaian: gaianConfig(env, custom ? env.NOIR_NETWORK_PASSPHRASE! : 'Test SDF Network ; September 2015'),
     client: custom
       ? {
           network: {
@@ -41,4 +54,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
         }
       : { rpcUrl: env.NOIR_RPC_URL },
   }
+}
+
+const GAIAN_SANDBOX = 'https://sandbox.gaian.network'
+
+function gaianConfig(env: NodeJS.ProcessEnv, passphrase: string): ServerConfig['gaian'] {
+  if (!env.GAIAN_API_KEY || !env.GAIAN_API_SECRET) return undefined
+  const baseUrl = (env.GAIAN_BASE_URL ?? GAIAN_SANDBOX).replace(/\/$/, '')
+  // Gaian's sandbox settles on Stellar Testnet and its production on mainnet: never cross them.
+  const testnet = passphrase.startsWith('Test SDF')
+  if (testnet !== (baseUrl === GAIAN_SANDBOX)) {
+    throw new Error(`GAIAN_BASE_URL ${baseUrl} doesn't match the Stellar network (${testnet ? 'Testnet needs the Gaian sandbox' : 'mainnet needs Gaian production'})`)
+  }
+  return { baseUrl, apiKey: env.GAIAN_API_KEY, secret: env.GAIAN_API_SECRET, country: env.GAIAN_DEFAULT_COUNTRY || undefined }
 }

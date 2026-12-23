@@ -1,5 +1,5 @@
 import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native'
-import { Colors, Spacing, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, Layout } from '@/constants/theme'
 
 interface CardProps {
   children: React.ReactNode
@@ -8,7 +8,7 @@ interface CardProps {
   active?: boolean
 }
 
-/** Flat premium surface: cardBg + 1px hairline border, radius lg. */
+/** Grouped surface (Colors.groupedBg): radius 12, no border. */
 export function Card({ children, style, active }: CardProps) {
   return (
     <View style={[styles.card, active && styles.active, style]}>{children}</View>
@@ -17,11 +17,11 @@ export function Card({ children, style, active }: CardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: Colors.cardBg,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.lg,
-    borderWidth: 1,
-    borderColor: Colors.borderGrey,
+    backgroundColor: Colors.groupedBg,
+    borderRadius: Layout.groupRadius,
+    padding: Spacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent',
   },
   active: {
     borderColor: Colors.gold,

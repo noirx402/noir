@@ -30,6 +30,7 @@ both of which encode their contract calls with this package.
 - [Read a policy and check a payment](#read-a-policy-and-check-a-payment)
 - [Pay and claim](#pay-and-claim)
 - [The card lifecycle](#the-card-lifecycle)
+- [Payment requests (another phone's card)](#payment-requests-another-phones-card) · [NTAG 424 tap proofs](#ntag-424-tap-proofs)
 - [Events](#events) · [Webhooks](#webhooks) · [Networks](#networks)
 - [React Native](#react-native) · [Troubleshooting](#troubleshooting) · [Develop](#develop)
 
@@ -53,7 +54,7 @@ incompatible"*. Browsers and React Native are unaffected.
  card owner                         agent key                    merchant
  ──────────                         ─────────                    ────────
  registerDevice (tag → wallet)
- registerAgent  (cap, asset, expiry)
+ registerAgent  (cap, daily limit, asset, expiry)
  fundEscrow     (XLM into escrow)
                         ── card is tapped ──▶ authorizePayment ──▶ pending balance
                                                                    claim ──▶ XLM
@@ -113,11 +114,12 @@ await noir.claim({ merchant, token: asset })
 
 ```ts
 const policy = await noir.getPolicy(deviceHash)
-// { agent: 'G…', maxAmount: 50000000n, asset: 'C…', expiresAt: Date | null } or null
+// { agent: 'G…', maxAmount: 50000000n, asset: 'C…', expiresAt: Date | null,
+//   periodSecs: 86400, periodCap: 500000000n } or null (periodCap 0n = no daily limit)
 
 const check = await noir.checkPayment({ deviceHash, agent, asset, amount: 10_000_000n })
 // { ok: true } or { ok: false, reason: 'no_agent' | 'wrong_agent' | 'wrong_asset'
-//   | 'invalid_amount' | 'over_limit' | 'expired' | 'insufficient_escrow' }
+//   | 'invalid_amount' | 'over_limit' | 'over_period_cap' | 'expired' | 'insufficient_escrow' }
 ```
 
 `checkPayment` asks the contract's own `check_payment`, so it can never
@@ -134,6 +136,7 @@ disagree with what `authorize` will enforce. Reads need no account and no signer
 | `getEscrowBalance(deviceHash)` | escrowed amount (`bigint`, smallest unit) |
 | `getEscrowToken(deviceHash)` | token the escrow is bound to, or `null` before the first fund |
 | `getPendingBalance(merchant)` | what the merchant can claim |
+| `getPeriodRemaining(deviceHash, agent)` | `{ remaining, resetsAt }` left in the current daily window; both `null` with no daily limit |
 | `checkPayment({...})` | `{ ok }` or `{ ok: false, reason }` |
 
 ## Pay and claim
@@ -184,10 +187,12 @@ everything else. In call order:
 ```ts
 // 1. Link the tag to the wallet with its agent key.
 await noir.execute(ownerWallet, { kind: 'registerDevice', deviceHash, agent })
-// 2. Give the agent a constrained policy (maxAmount 0n = no cap, expiresAt null = never).
+// 2. Give the agent a constrained policy (maxAmount 0n = no cap, expiresAt null = never,
+//    periodCap 0n = no daily limit). The contract refuses a per-payment cap above the daily one.
 await noir.execute(ownerWallet, {
   kind: 'registerAgent', deviceHash, agent, asset,
   maxAmount: 50_000_000n, expiresAt: new Date('2027-01-01'),
+  periodSecs: 86_400, periodCap: 500_000_000n, // at most 50 XLM a day
 })
 // 3. Fund the card, or take some back.
 await noir.execute(ownerWallet, { kind: 'fundEscrow', deviceHash, token: asset, amount: 100_000_000n })
@@ -225,6 +230,55 @@ import { toCall } from '@noirx402/agent-sdk'
 const { contract, method, args } = toCall(ownerAddress, op)
 // contract: 'deviceRegistry' | 'agentRegistry' | 'paymentEscrow'
 // method:   e.g. 'fund_escrow'; args: xdr.ScVal[] in the contract's order
+```
+
+## Payment requests (another phone's card)
+
+When a card is tapped on a phone that doesn't hold its agent key, that phone
+can't pay, and neither can any server. The merchant signs a **payment request**
+and the card owner's phone, which holds the agent key, decides and pays through
+`payment_escrow.authorize`, so the policy and the daily limit still apply on-chain.
+
+```ts
+import { createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest } from '@noirx402/agent-sdk'
+
+// Merchant phone
+const signed = signPaymentRequest(createPaymentRequest({
+  network: Networks.TESTNET, deviceHash, merchant: merchantPub, asset, amount: 30_000_000n, label: 'Kape',
+}), merchantSecret)
+
+// Owner phone
+const v = verifyPaymentRequest(signed, { networkPassphrase: Networks.TESTNET, seenNonce: (n) => seenNonces.has(n) })
+if (!v.ok) throw new Error(v.reason) // invalid | wrong_network | bad_signature | expired | not_yet_valid | too_long | replayed
+const d = decidePaymentRequest({
+  request: signed.request, agent: agentPub, policy: await noir.getPolicy(deviceHash),
+  periodRemaining: (await noir.getPeriodRemaining(deviceHash, agentPub)).remaining,
+  escrowBalance: await noir.getEscrowBalance(deviceHash),
+  autoApproveCap: 50_000_000n, // 5 XLM pays without asking; 0n = always ask
+  freshTap: sunVerified,       // only a fresh NTAG 424 proof may skip the owner
+})
+// { action: 'auto' } | { action: 'confirm' } | { action: 'refuse', reason }
+```
+
+The request covers network, card, merchant, asset, amount, label, a 128-bit
+nonce and a 60-second lifetime; changing any of them breaks the signature.
+The Noir relay (`sdk/noir-api`) only stores and forwards signed requests. It
+holds no keys and moves no money. The owner's phone authenticates to it with
+`relayAuthHeaders(secret, 'poll' | 'result', subject)`.
+
+## NTAG 424 tap proofs
+
+An NTAG 213's UID can be copied. An NTAG 424 DNA set up for SUN writes a fresh,
+AES-signed proof into its URL on every tap. The keys stay on the owner's phone,
+which checks the proof before paying:
+
+```ts
+import { parseSunUrl, verifySun } from '@noirx402/agent-sdk'
+
+const sun = parseSunUrl(tappedUrl) // { picc, cmac } or null
+const r = verifySun(sun!, { metaReadKey, fileReadKey }, { expectedUid, lastCounter })
+// { ok: true, uid, counter } (store counter) or { ok: false, reason:
+//   'malformed' | 'bad_picc' | 'bad_mac' | 'uid_mismatch' | 'replayed' }
 ```
 
 ## Events
@@ -284,9 +338,9 @@ The Testnet deployment is built in as `TESTNET`:
 
 | Contract | Testnet ID |
 |---|---|
-| `device_registry` | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` |
-| `agent_registry` | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` |
-| `payment_escrow` | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` |
+| `device_registry` | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` |
+| `agent_registry` | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` |
+| `payment_escrow` | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` |
 
 A contract redeploy mints new IDs, and a new SDK version ships them (see the
 [changelog](./CHANGELOG.md)). For your own deployment, or to pin IDs yourself:

@@ -7,10 +7,19 @@ import { back, btn, chips, field, mount, page, spacer } from './kit'
 let enter: () => void = () => {}
 export const onEntered = (fn: () => void) => { enter = fn }
 
+/** Uniform random integer in [0, n): rejection sampling, so no modulo bias. */
+const randomBelow = (n: number) => {
+  const limit = Math.floor(0x1_0000_0000 / n) * n
+  for (;;) {
+    const x = crypto.getRandomValues(new Uint32Array(1))[0]
+    if (x < limit) return x % n
+  }
+}
+
 const shuffle = <T>(a: T[]) => {
   const out = [...a]
   for (let i = out.length - 1; i > 0; i--) {
-    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1)
+    const j = randomBelow(i + 1)
     ;[out[i], out[j]] = [out[j], out[i]]
   }
   return out
@@ -116,7 +125,7 @@ export function unlockScreen() {
   const err = h('p', { class: 'err', role: 'alert' })
   const go = btn('Unlock', 'gold block', () => busy(go, err, async () => { await send({ type: 'unlock', password: pw.value }); enter() }))
   pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click() })
-  mount(h('div', { class: 'app' }, topBar(),
+  mount(h('div', { class: 'app' },
     h('main', { class: 'main center' },
       h('div', { style: 'height:24px' }),
       h('img', { src: 'logo.png', alt: '', width: '72', height: '72', style: 'margin:0 auto' }),

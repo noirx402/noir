@@ -1,0 +1,195 @@
+# Dependabot version updates. Security updates (from Dependabot alerts) are
+# separate and arrive as their own PRs regardless of the grouping below; they
+# need "Dependabot security updates" switched on in Settings -> Code security.
+#
+# Version updates target instaward-development (CLAUDE.md: changes land there
+# first, then PR into instaward -> main). Note GitHub always opens *security*
+# update PRs against the default branch (main); retarget them by hand.
+# Minor/patch bumps come as ONE PR per folder per week; majors come one PR
+# each so they can be reviewed on their own.
+version: 2
+
+updates:
+  # frontend (Expo app, yarn.lock)
+  - package-ecosystem: npm
+    directory: "/frontend"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      frontend-minor-patch:
+        update-types: [minor, patch]
+
+  # agent SDK
+  - package-ecosystem: npm
+    directory: "/sdk/agent-sdk"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      sdk-agent-sdk-minor-patch:
+        update-types: [minor, patch]
+
+  # REST gateway
+  - package-ecosystem: npm
+    directory: "/sdk/noir-api"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      sdk-noir-api-minor-patch:
+        update-types: [minor, patch]
+
+  # Chrome extension
+  - package-ecosystem: npm
+    directory: "/extension"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      extension-minor-patch:
+        update-types: [minor, patch]
+
+  # example app
+  - package-ecosystem: npm
+    directory: "/examples/noir-rps"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      examples-noir-rps-minor-patch:
+        update-types: [minor, patch]
+
+  # landing site
+  - package-ecosystem: npm
+    directory: "/landing"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      landing-minor-patch:
+        update-types: [minor, patch]
+
+  # promo
+  - package-ecosystem: npm
+    directory: "/promo"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      promo-minor-patch:
+        update-types: [minor, patch]
+
+  # promo/pubmat
+  - package-ecosystem: npm
+    directory: "/promo/pubmat"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      promo-pubmat-minor-patch:
+        update-types: [minor, patch]
+
+  # promo video
+  - package-ecosystem: npm
+    directory: "/promo/videos/noir-wallet-promo"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      promo-videos-noir-wallet-promo-minor-patch:
+        update-types: [minor, patch]
+
+  # promotion
+  - package-ecosystem: npm
+    directory: "/promotion"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      promotion-minor-patch:
+        update-types: [minor, patch]
+
+  # Soroban contracts. Any lockfile change here can change the contract WASM
+  # bytes (and so the published hashes in deploy-evidence/); merge these with
+  # the next redeploy. soroban-sdk majors are a protocol upgrade -> ignored here.
+  - package-ecosystem: cargo
+    directory: "/backend"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      - dependency-name: "soroban-sdk"
+        update-types: ["version-update:semver-major"]
+    groups:
+      backend-cargo-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: instaward-development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      github-actions:
+        patterns: ["*"]

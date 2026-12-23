@@ -6,7 +6,8 @@ import { docMetadata } from '@/lib/docs'
 export const metadata = docMetadata('sdk')
 
 const READS = [
-  ['getPolicy(deviceHash)', 'NoirAgentPolicy | null', 'Agent, maxAmount, asset, expiresAt'],
+  ['getPolicy(deviceHash)', 'NoirAgentPolicy | null', 'Agent, maxAmount, asset, expiresAt, periodSecs, periodCap'],
+  ['getPeriodRemaining(deviceHash, agent)', '{ remaining, resetsAt }', 'Left in today’s window; null with no daily limit'],
   ['getDeviceOwner(deviceHash)', 'string | null', 'Owner wallet address'],
   ['listDevices(wallet)', 'string[]', 'Device hashes registered to a wallet'],
   ['getEscrowBalance(deviceHash)', 'bigint', 'Escrowed amount, smallest unit'],
@@ -17,7 +18,7 @@ const READS = [
 const OPS = [
   ['authorize', 'agent', 'deviceHash, merchant, asset, amount, nonce'],
   ['claim', 'merchant', 'token'],
-  ['registerAgent', 'owner', 'deviceHash, agent, asset, maxAmount, expiresAt?'],
+  ['registerAgent', 'owner', 'deviceHash, agent, asset, maxAmount, expiresAt?, periodSecs?, periodCap?'],
   ['revokeAgent', 'owner', 'deviceHash'],
   ['fundEscrow', 'owner', 'deviceHash, token, amount'],
   ['defundEscrow', 'owner', 'deviceHash, token, amount'],
@@ -48,7 +49,7 @@ const myDeploy = new NoirAgentClient({ network: {
       <p>
         <code>checkPayment</code> asks the contract’s own <code>check_payment</code>, so it can never disagree with what{' '}
         <code>authorize</code> enforces. Refusal reasons: <code>no_agent</code>, <code>wrong_agent</code>, <code>wrong_asset</code>,{' '}
-        <code>invalid_amount</code>, <code>over_limit</code>, <code>expired</code>, <code>insufficient_escrow</code>.
+        <code>invalid_amount</code>, <code>over_limit</code>, <code>over_period_cap</code>, <code>expired</code>, <code>insufficient_escrow</code>.
       </p>
 
       <h2 id="signers">Signers</h2>
@@ -98,6 +99,7 @@ await noir.claim({ merchant, token: asset })
 await noir.execute(ownerWallet, {
   kind: 'registerAgent', deviceHash, agent: agentAddress, asset,
   maxAmount: 50_000_000n, expiresAt: new Date('2027-01-01'),
+  periodSecs: 86_400, periodCap: 500_000_000n, // at most 50 XLM a day
 })
 await noir.execute(ownerWallet, { kind: 'fundEscrow', deviceHash, token: asset, amount: 100_000_000n })
 `} />

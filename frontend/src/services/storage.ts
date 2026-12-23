@@ -16,6 +16,10 @@ export interface WalletListItem {
   label: string
   stellarPublic: string
   createdAt: string
+  /** SEP-0005 account number on its phrase (missing = 0). */
+  accountIndex?: number
+  /** Account 0's public key on the same phrase, so accounts group by phrase. */
+  rootPublic?: string
 }
 
 export async function getItem<T>(key: string): Promise<T | null> {

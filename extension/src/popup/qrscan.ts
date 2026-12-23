@@ -38,10 +38,11 @@ async function decodeImage(src: string | Blob): Promise<string | null> {
 
 export type ScanTarget = 'send' | 'pay'
 
-/** A QR's text as a payment; throws a sentence when it isn't one. */
-export function asPayment(text: string): PaymentRequest {
+/** A QR's text as a payment; throws a sentence when it isn't one. Send only moves XLM, so it refuses a USDC request. */
+export function asPayment(text: string, target: ScanTarget): PaymentRequest {
   const req = parsePaymentRequest(text)
-  if (!req) throw new Error('That QR isn’t a Stellar address or an XLM payment link.')
+  if (!req) throw new Error(`That QR isn’t a Stellar address or ${target === 'send' ? 'an XLM' : 'a USDC or XLM'} payment link.`)
+  if (target === 'send' && req.unit) throw new Error(`That QR asks for ${req.unit}. Send only pays XLM. Use Pay by card, or pay it from the Noir app.`)
   return req
 }
 
@@ -57,7 +58,7 @@ export function scanQr(target: ScanTarget, onResult: (r: PaymentRequest) => void
   const camBox = h('div', { hidden: true }, video, h('p', { class: 'small muted center' }, 'Point the camera at the QR code.'))
   const done = (text: string | null) => {
     if (!text) throw new Error('No QR code found.')
-    onResult(asPayment(text))
+    onResult(asPayment(text, target))
   }
 
   const camera = btn('Use the camera', 'gold block', () => busy(camera, err, async () => {

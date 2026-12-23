@@ -24,7 +24,7 @@ async function cmdFund(args: string[]) {
 async function cmdBalance(args: string[]) {
   const [address] = args
   if (!address) { console.error('Usage: stellar balance <address>'); process.exit(1) }
-  const bal = await svc.getBalance(address)
+  const bal = await svc.getBalanceStrict(address)
   console.log(`XLM: ${bal.xlm.toFixed(7)}`)
 }
 

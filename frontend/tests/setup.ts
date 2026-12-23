@@ -26,6 +26,7 @@ vi.mock('expo-secure-store', () => ({
     secureStore.delete(key)
     return Promise.resolve()
   }),
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
 }))
 
 // Mock expo-constants

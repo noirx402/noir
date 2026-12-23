@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@noirx402/agent-sdk": "file:../agent-sdk",
-    "@stellar/stellar-sdk": "^16.4.1"
+    "@stellar/stellar-sdk": "^17.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -8,7 +8,7 @@ const secureStore = {
   setItemAsync: async (k: string, v: string) => { store.set(k, v) },
   deleteItemAsync: async (k: string) => { store.delete(k) },
 }
-vi.mock('expo-secure-store', () => ({ default: secureStore, ...secureStore }))
+vi.mock('expo-secure-store', () => ({ default: secureStore, ...secureStore, WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY' }))
 vi.mock('expo-constants', () => ({ default: { expoConfig: { version: '1.0.0' }, manifest: { extra: {} } } }))
 vi.mock('react-native', () => {
   const Platform = { OS: 'android', Version: 34, select: (o: any) => o.android ?? o.default }

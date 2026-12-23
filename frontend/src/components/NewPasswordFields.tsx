@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TextInput } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { passwordStrength, passwordProblem, MIN_PASSWORD_LENGTH } from '@/services/appPassword'
-import { Colors, Spacing, FontSize, FontWeight } from '@/constants/theme'
+import { Colors, Spacing, Type, Layout, FontScaleCap } from '@/constants/theme'
 import { colorWithOpacity } from '@/constants/designTokens'
 
 const STRENGTH = {
@@ -40,7 +40,7 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
     <>
       <View style={[styles.field, !!pw && (problem ? styles.fieldWarn : styles.fieldActive)]}>
         <Ionicons name="lock-closed-outline" size={18} color={pw && !problem ? Colors.gold : Colors.mutedWhite} />
-        <TextInput
+        <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
           key={`pw-${showPw}`}
           style={styles.input}
           value={pw}
@@ -56,19 +56,10 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
           onSubmitEditing={() => confirmRef.current?.focus()}
           accessibilityLabel="Password"
         />
-        <PressableScale onPress={() => setShowPw((v) => !v)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel={showPw ? 'Hide password' : 'Show password'}>
+        <PressableScale onPress={() => setShowPw((v) => !v)} hitSlop={12} accessibilityRole="button" accessibilityLabel={showPw ? 'Hide password' : 'Show password'}>
           <Ionicons name={showPw ? 'eye-off-outline' : 'eye-outline'} size={20} color={Colors.mutedWhite} />
         </PressableScale>
       </View>
-
-      {pw.length > 0 && (
-        <View style={styles.meterRow} accessibilityLabel={`Password strength: ${STRENGTH[strength].label}`}>
-          {[1, 2, 3].map((i) => (
-            <View key={i} style={[styles.meterSeg, i <= STRENGTH[strength].segments && { backgroundColor: STRENGTH[strength].color }]} />
-          ))}
-          <Text style={[styles.meterLabel, { color: STRENGTH[strength].color }]}>{problem ?? STRENGTH[strength].label}</Text>
-        </View>
-      )}
 
       <View style={[styles.field, mismatch ? styles.fieldWarn : matched ? styles.fieldActive : null]}>
         <Ionicons
@@ -76,7 +67,7 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
           size={18}
           color={matched ? Colors.success : Colors.mutedWhite}
         />
-        <TextInput
+        <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
           key={`confirm-${showPw}`}
           ref={confirmRef}
           style={styles.input}
@@ -93,7 +84,22 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
           accessibilityLabel="Confirm password"
         />
       </View>
-      {mismatch && <Text style={styles.error}>Passwords don’t match</Text>}
+      {/* One line of help in a slot that is always there, below both fields:
+          typing never moves a field, and the slot stays above the keyboard. */}
+      <View style={styles.hint} accessibilityLiveRegion="polite">
+        {mismatch && !problem ? (
+          <Text style={styles.error} numberOfLines={2} maxFontSizeMultiplier={FontScaleCap.row}>Passwords don’t match</Text>
+        ) : pw.length > 0 ? (
+          <View style={styles.meterRow} accessible accessibilityLabel={`Password strength: ${STRENGTH[strength].label}${problem ? `. ${problem}` : ''}`}>
+            {[1, 2, 3].map((i) => (
+              <View key={i} style={[styles.meterSeg, i <= STRENGTH[strength].segments && { backgroundColor: STRENGTH[strength].color }]} />
+            ))}
+            <Text style={[styles.meterLabel, { color: STRENGTH[strength].color }]} numberOfLines={2} maxFontSizeMultiplier={FontScaleCap.row}>{problem ?? STRENGTH[strength].label}</Text>
+          </View>
+        ) : (
+          <Text style={styles.rule} numberOfLines={2} maxFontSizeMultiplier={FontScaleCap.row}>Use {MIN_PASSWORD_LENGTH} or more characters, with letters and numbers.</Text>
+        )}
+      </View>
     </>
   )
 }
@@ -101,14 +107,16 @@ export function NewPasswordFields({ pw, confirm, onChangePw, onChangeConfirm, on
 const styles = StyleSheet.create({
   field: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    backgroundColor: Colors.midGrey, borderRadius: 14, borderWidth: 1, borderColor: 'transparent',
-    paddingHorizontal: Spacing.md, minHeight: 54, marginBottom: Spacing.md,
+    backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius, borderWidth: 1, borderColor: 'transparent',
+    paddingHorizontal: Spacing.md, minHeight: 54, marginBottom: 12,
   },
   fieldActive: { borderColor: colorWithOpacity(Colors.gold, 0.6) },
   fieldWarn: { borderColor: colorWithOpacity(Colors.danger, 0.6) },
-  input: { flex: 1, color: Colors.white, fontSize: FontSize.md, paddingVertical: Spacing.md },
-  meterRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -Spacing.xs, marginBottom: Spacing.md },
+  input: { flex: 1, color: Colors.white, fontSize: Type.body.fontSize, paddingVertical: Spacing.md },
+  meterRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   meterSeg: { flex: 1, height: 4, borderRadius: 2, backgroundColor: Colors.borderGrey },
-  meterLabel: { fontSize: FontSize.xs, fontWeight: FontWeight.semibold, marginLeft: Spacing.sm, minWidth: 90, textAlign: 'right' },
-  error: { color: Colors.danger, fontSize: FontSize.xs, marginTop: -Spacing.xs, marginBottom: Spacing.md },
+  meterLabel: { ...Type.footnote, fontWeight: '600', marginLeft: Spacing.sm, minWidth: 90, flexShrink: 0, maxWidth: '75%', textAlign: 'right' },
+  hint: { minHeight: 36, justifyContent: 'center', marginTop: -Spacing.xs, marginBottom: Spacing.sm },
+  rule: { ...Type.footnote },
+  error: { ...Type.footnote, color: Colors.danger },
 })

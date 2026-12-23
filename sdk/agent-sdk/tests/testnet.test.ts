@@ -55,7 +55,7 @@ describe.runIf(process.env.NOIR_TESTNET === '1')('Noir Testnet (live)', () => {
     expect(await noir.getEscrowToken(deviceHash)).toBe(XLM)
 
     await noir.authorizePayment({ agent: keypairSigner(agent.secret()), deviceHash, merchant: merchant.publicKey(), asset: XLM, amount: 10_000_000n })
-    expect(await noir.getPendingBalance(merchant.publicKey())).toBe(10_000_000n)
+    expect(await noir.getPendingBalance(merchant.publicKey(), XLM)).toBe(10_000_000n)
     await noir.claim({ merchant: keypairSigner(merchant.secret()), token: XLM })
 
     const { escrowReturned, hashes } = await noir.unlinkDevice({ owner: signer, deviceHash })

@@ -1,8 +1,7 @@
 import { View, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { PressableScale } from '@/components/brand/PressableScale'
-import { DesignTokens, colorWithOpacity } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { Button } from '@/components/Button'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 
 interface EmptyStateProps {
   icon?: keyof typeof Ionicons.glyphMap
@@ -13,7 +12,11 @@ interface EmptyStateProps {
   testID?: string
 }
 
-/** Neutral placeholder for empty lists/data surfaces. */
+/**
+ * Neutral placeholder for empty lists (iOS "content unavailable" view):
+ * a large secondary-label glyph, a title, one line of help, an optional
+ * tinted action. No circles, no glow.
+ */
 export function EmptyState({
   icon = 'ellipse-outline',
   title,
@@ -24,21 +27,11 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <View style={styles.container} testID={testID} accessibilityLiveRegion="polite">
-      <View style={styles.iconWrap}>
-        <Ionicons name={icon} size={DesignTokens.iconSize.xxl} color={Colors.gold} />
-      </View>
+      <Ionicons name={icon} size={48} color={Colors.labelSecondary} style={styles.icon} />
       <Text style={styles.title}>{title}</Text>
       {description ? <Text style={styles.desc}>{description}</Text> : null}
       {actionLabel && onAction && (
-        <PressableScale
-          style={styles.actionButton}
-          onPress={onAction}
-          accessibilityRole="button"
-          accessibilityLabel={actionLabel}
-        >
-          <Text style={styles.actionLabel}>{actionLabel}</Text>
-          <Ionicons name="arrow-forward" size={16} color={Colors.gold} />
-        </PressableScale>
+        <Button label={actionLabel} variant="tinted" size="small" onPress={onAction} style={styles.action} />
       )}
     </View>
   )
@@ -49,51 +42,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: Spacing.xxl,
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Layout.gutter + 8,
   },
-  iconWrap: {
-    width: 96,
-    height: 96,
-    borderRadius: BorderRadius.full,
-    backgroundColor: colorWithOpacity(Colors.gold, 0.1),
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.lg,
-    borderWidth: 2,
-    borderColor: colorWithOpacity(Colors.gold, 0.2),
-  },
-  title: {
-    fontSize: FontSize.lg,
-    color: Colors.offWhite,
-    fontWeight: FontWeight.semibold,
-    textAlign: 'center',
-    marginBottom: Spacing.xs,
-  },
-  desc: {
-    fontSize: FontSize.sm,
-    color: Colors.mutedWhite,
-    textAlign: 'center',
-    lineHeight: FontSize.sm * DesignTokens.typography.lineHeight.normal,
-    maxWidth: 280,
-  },
-  actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.lg,
-    borderRadius: BorderRadius.full,
-    borderWidth: 1,
-    borderColor: Colors.gold,
-    backgroundColor: colorWithOpacity(Colors.gold, 0.1),
-    marginTop: Spacing.lg,
-    minHeight: DesignTokens.touchTarget.minimum,
-  },
-  actionLabel: {
-    fontSize: FontSize.sm,
-    color: Colors.gold,
-    fontWeight: FontWeight.semibold,
-  },
+  icon: { marginBottom: Spacing.md },
+  title: { ...Type.title3, textAlign: 'center' },
+  desc: { ...Type.subhead, textAlign: 'center', marginTop: 4, maxWidth: 300 },
+  action: { marginTop: Spacing.md },
 })
 
 export default EmptyState

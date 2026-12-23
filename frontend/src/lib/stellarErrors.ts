@@ -6,6 +6,9 @@
  * which tells the user nothing about what to do next.
  */
 
+/** Time bounds missed: a slow network, or a phone whose clock is off. */
+export const CLOCK_MESSAGE = 'Stellar turned this down because of its time limit, so nothing was sent. Check your phone’s date and time, then try again.'
+
 const CODE_MESSAGES: Record<string, string> = {
   // Transaction-level
   tx_insufficient_balance: 'Not enough XLM to cover the amount plus the network fee and reserve.',
@@ -14,14 +17,17 @@ const CODE_MESSAGES: Record<string, string> = {
   tx_bad_auth: 'This transaction was not signed correctly.',
   tx_bad_seq: 'Your account state is out of date. Refresh and try again.',
   tx_no_source_account: 'Your account does not exist on this network yet. Fund it first.',
-  tx_too_early: 'This transaction is not valid yet. Check your device clock.',
-  tx_too_late: 'This transaction expired before it reached the network. Try again.',
+  tx_too_early: CLOCK_MESSAGE,
+  tx_too_late: CLOCK_MESSAGE,
+  // The same codes as Soroban RPC spells them.
+  txtooearly: CLOCK_MESSAGE,
+  txtoolate: CLOCK_MESSAGE,
   tx_malformed: 'This transaction was malformed and could not be submitted.',
   tx_failed: 'The network rejected this transaction.',
 
   // Operation-level
   op_no_destination: 'That account does not exist yet. Send at least 1 XLM to create it first.',
-  op_underfunded: 'Not enough XLM in your account for this amount.',
+  op_underfunded: 'Your balance is too low for this amount.',
   op_low_reserve: 'This would drop the account below the 1 XLM minimum reserve.',
   op_line_full: "The recipient's balance limit for this asset is already full.",
   op_src_not_authorized: 'Your account is not authorized to send this asset.',

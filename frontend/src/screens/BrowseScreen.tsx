@@ -6,10 +6,10 @@ import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NetworkPicker } from '@/components/NetworkPicker'
-import { PageTitle, SectionLabel, ListRow } from '@/components/ui/List'
+import { PageTitle, ListSection, ListRow } from '@/components/ui/List'
 import { useAppStore } from '@/store/useAppStore'
 import { getItem, setItem } from '@/services/storage'
-import { Colors, Spacing, FontSize, Gradient } from '@/constants/theme'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { toBrowserUrl } from '@/lib/browserUrl'
 import { POPULAR_APPS, SCF_APPS, SCF_DIRECTORY_URL, recommendMessage, type StellarApp } from '@/constants/stellarApps'
 import * as Crypto from 'expo-crypto'
@@ -25,6 +25,7 @@ import { authenticateWithDevice } from '@/services/biometrics'
 import { logger } from '@/lib/logger'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
+import { useBackTo } from '@/hooks/useBackTo'
 
 // react-native-webview 14 intersects its iOS/Android/Windows prop types, which
 // collapse to `never` under our TS config. The component is fine at runtime;
@@ -129,13 +130,13 @@ export function BrowseScreen() {
       <PageTitle title="Browse" right={<NetworkPicker align="right" />} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={styles.search}>
-          <Ionicons name="search" size={18} color={Colors.mutedWhite} />
-          <TextInput
+          <Ionicons name="search" size={18} color={Colors.labelSecondary} />
+          <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
             placeholder="Search or enter address"
-            placeholderTextColor={Colors.mutedWhite}
+            placeholderTextColor={Colors.labelSecondary}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -145,78 +146,73 @@ export function BrowseScreen() {
           />
         </View>
 
-        <SectionLabel title="Stellar apps" />
-        {POPULAR_APPS.map((a, i) => (
-          <ListRow
-            key={a.name}
-            icon={a.icon}
-            iconColor={Colors.gold}
-            title={a.name}
-            subtitle={a.scf ? `${a.desc} · SCF funded` : a.desc}
-            chevron
-            last={i === POPULAR_APPS.length - 1}
-            onPress={() => open(appUrl(a))}
-            onLongPress={() => recommend(a)}
-          />
-        ))}
+        <ListSection header="Stellar apps">
+          {POPULAR_APPS.map((a) => (
+            <ListRow
+              key={a.name}
+              icon={a.icon}
+              iconColor={Colors.gold}
+              title={a.name}
+              subtitle={a.scf ? `${a.desc} · SCF funded` : a.desc}
+              chevron
+              onPress={() => open(appUrl(a))}
+              onLongPress={() => recommend(a)}
+            />
+          ))}
+        </ListSection>
 
-        <SectionLabel
-          title="Funded by the Stellar Community Fund"
-          right={
+        <ListSection
+          header="Funded by the Stellar Community Fund"
+          headerRight={
             <PressableScale onPress={() => open(SCF_DIRECTORY_URL)} accessibilityRole="link" accessibilityLabel="See all SCF funded projects">
               <Text style={styles.sectionLink}>See all</Text>
             </PressableScale>
           }
-        />
-        <Text style={styles.sectionNote}>
-          {network !== 'mainnet'
+          footer={network !== 'mainnet'
             ? 'Projects backed by Stellar’s grant program. Most run on Mainnet only, so your Testnet balance won’t show there.'
             : 'Projects backed by Stellar’s grant program. Tap the share icon to recommend one.'}
-        </Text>
-        {scfShown.map((a, i) => (
-          <ListRow
-            key={a.name}
-            icon={a.icon}
-            iconColor={Colors.gold}
-            title={a.name}
-            subtitle={a.desc}
-            last={i === scfShown.length - 1 && showAllScf}
-            onPress={() => open(appUrl(a))}
-            onLongPress={() => recommend(a)}
-            right={
-              <PressableScale onPress={() => recommend(a)} style={styles.shareBtn} accessibilityRole="button" accessibilityLabel={`Recommend ${a.name}`}>
-                <Ionicons name="share-social-outline" size={20} color={Colors.mutedWhite} />
-              </PressableScale>
-            }
-          />
-        ))}
-        {!showAllScf && SCF_APPS.length > SCF_PREVIEW && (
-          <ListRow
-            icon="chevron-down"
-            iconColor={Colors.mutedWhite}
-            title={`Show ${SCF_APPS.length - SCF_PREVIEW} more`}
-            titleColor={Colors.gold}
-            last
-            onPress={() => setShowAllScf(true)}
-          />
-        )}
+        >
+          {scfShown.map((a) => (
+            <ListRow
+              key={a.name}
+              icon={a.icon}
+              iconColor={Colors.gold}
+              title={a.name}
+              subtitle={a.desc}
+              onPress={() => open(appUrl(a))}
+              onLongPress={() => recommend(a)}
+              right={
+                <PressableScale onPress={() => recommend(a)} style={styles.shareBtn} accessibilityRole="button" accessibilityLabel={`Recommend ${a.name}`}>
+                  <Ionicons name="share-social-outline" size={20} color={Colors.labelSecondary} />
+                </PressableScale>
+              }
+            />
+          ))}
+          {!showAllScf && SCF_APPS.length > SCF_PREVIEW && (
+            <ListRow
+              icon="chevron-down"
+              iconColor={Colors.labelSecondary}
+              title={`Show ${SCF_APPS.length - SCF_PREVIEW} more`}
+              titleColor={Colors.goldText}
+              onPress={() => setShowAllScf(true)}
+            />
+          )}
+        </ListSection>
 
         {connected.length > 0 && (
-          <>
-            <SectionLabel title="Connected sites" />
-            {connected.map((o, i) => (
-              <ListRow key={o} icon="link-outline" iconColor={Colors.success} title={host(o)} subtitle="Tap to disconnect" last={i === connected.length - 1} onPress={() => disconnect(o)} />
+          <ListSection header="Connected sites">
+            {connected.map((o) => (
+              <ListRow key={o} icon="link-outline" iconColor={Colors.success} title={host(o)} subtitle="Tap to disconnect" onPress={() => disconnect(o)} />
             ))}
-          </>
+          </ListSection>
         )}
 
         {recent.length > 0 && (
-          <>
-            <SectionLabel title="Recent" />
-            {recent.map((r, i) => (
-              <ListRow key={r.url} icon="time-outline" iconColor={Colors.mutedWhite} title={r.title || host(r.url)} subtitle={host(r.url)} chevron last={i === recent.length - 1} onPress={() => open(r.url)} />
+          <ListSection header="Recent">
+            {recent.map((r) => (
+              <ListRow key={r.url} icon="time-outline" iconColor={Colors.labelSecondary} title={r.title || host(r.url)} subtitle={host(r.url)} chevron onPress={() => open(r.url)} />
             ))}
-          </>
+          </ListSection>
         )}
 
         <Text style={styles.note}>Sites you connect can see your address and ask you to sign. Your keys never leave this phone, and nothing is signed without your approval.</Text>
@@ -348,6 +344,15 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
     }
   }
 
+  // The phone's Back goes back a page while the site has history, then closes
+  // the browser, instead of leaving the tab with the page lost.
+  const backRef = useRef({ canGoBack: false, onClose })
+  backRef.current = { canGoBack: nav.back, onClose }
+  useBackTo(true, () => {
+    if (backRef.current.canGoBack) web.current?.goBack()
+    else backRef.current.onClose()
+  })
+
   const onNav = (e: WebViewNavigation) => {
     setNav({ url: e.url, title: e.title, back: e.canGoBack, fwd: e.canGoForward })
     if (!e.loading && e.url.startsWith('https://')) onVisited({ url: e.url, title: e.title })
@@ -367,8 +372,8 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
           {!editing && siteConnected && <View style={styles.connectedDot} />}
           {!editing && (loading
             ? <VerifyingPulse size={14} />
-            : <Ionicons name={nav.url.startsWith('https://') ? 'lock-closed' : 'warning-outline'} size={12} color={nav.url.startsWith('https://') ? Colors.mutedWhite : Colors.warning} />)}
-          <TextInput
+            : <Ionicons name={nav.url.startsWith('https://') ? 'lock-closed' : 'warning-outline'} size={12} color={nav.url.startsWith('https://') ? Colors.labelSecondary : Colors.warning} />)}
+          <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
             style={[styles.urlText, styles.urlInput, editing && styles.urlInputEditing]}
             value={editing ? draft : host(nav.url)}
             onChangeText={setDraft}
@@ -381,7 +386,7 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
             keyboardType="url"
             returnKeyType="go"
             placeholder="Search or enter address"
-            placeholderTextColor={Colors.mutedWhite}
+            placeholderTextColor={Colors.labelSecondary}
             numberOfLines={1}
             accessibilityLabel={`Address ${nav.url}${siteConnected ? ', connected to your wallet' : ''}. Edit to go somewhere else`}
           />
@@ -394,7 +399,7 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
       {testnet && (
         <View style={styles.netStrip}>
           <View style={styles.netDot} />
-          <Text style={styles.netText}>You’re on Testnet · sites can’t move your funds</Text>
+          <Text style={styles.netText}>You’re on Testnet. This is test money only.</Text>
         </View>
       )}
 
@@ -476,7 +481,7 @@ function BrowserView({ url, onClose, onVisited, testnet }: { url: string; onClos
         footer={
           <Button
             label="Sign"
-            icon="finger-print-outline"
+            icon="create-outline"
             variant={pending?.kind === 'sign' && pending.summary.operations.some((o) => o.risky) ? 'danger' : 'primary'}
             onPress={approveSign}
             loading={signing}
@@ -495,25 +500,23 @@ type PendingRequest =
   | { kind: 'sign'; req: DappRequest; origin: string; summary: TxSummary; networkPassphrase: string }
 
 function SignSummary({ summary, network }: { summary: TxSummary; network: string }) {
-  const risky = summary.operations.some((o) => o.risky)
-  const foreign = summary.foreignSource || summary.operations.some((o) => o.foreignSource)
+  const foreign = summary.operations.some((o) => o.foreignSource)
   return (
     <View style={styles.signBody}>
-      <View style={styles.ops}>
-        {summary.operations.map((o, i) => (
+      {/* Every row wraps: an address or amount being signed is never shortened. */}
+      <ListSection raised>
+        {summary.full.rows.map((r, i) => (
           <View key={i} style={[styles.op, i > 0 && styles.opDivider]}>
-            <Text style={[styles.opLabel, o.risky && { color: Colors.danger }]}>{o.label}</Text>
-            {!!o.detail && <Text style={styles.opDetail}>{o.detail}</Text>}
+            <Text style={styles.opLabel}>{r.label}</Text>
+            {!!r.value && <Text style={styles.opDetail}>{r.value}</Text>}
           </View>
         ))}
-      </View>
+      </ListSection>
       <PopupDetails rows={[
         { label: 'Network', value: network === 'mainnet' ? 'Mainnet' : 'Testnet' },
-        { label: 'Max fee', value: `${summary.feeXlm} XLM` },
-        ...(summary.memo ? [{ label: 'Memo', value: summary.memo }] : []),
         ...(summary.feeBump ? [{ label: 'Type', value: 'Fee bump' }] : []),
       ]} />
-      {risky && <Text style={styles.warn}>This can give away control of your account or empty it. Only sign if you fully trust this site.</Text>}
+      {summary.full.warnings.map((w, i) => <Text key={i} style={styles.warn}>{w}</Text>)}
       {foreign && <Text style={styles.caution}>Part of this transaction uses an account that isn’t your active wallet.</Text>}
     </View>
   )
@@ -529,38 +532,36 @@ function Tool({ icon, label, onPress, disabled }: { icon: IoniconName; label: st
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  content: { paddingHorizontal: 20, paddingBottom: Spacing.xxl },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 46, paddingHorizontal: 14, borderRadius: 14, backgroundColor: Colors.midGrey, marginTop: Spacing.sm },
-  searchInput: { flex: 1, color: Colors.white, fontSize: FontSize.md - 1, paddingVertical: 0 },
-  sectionLink: { fontSize: FontSize.sm, color: Colors.gold, fontWeight: '600', paddingVertical: Spacing.xs },
-  sectionNote: { fontSize: FontSize.xs, color: Colors.mutedWhite, lineHeight: 18, marginTop: -Spacing.xs, marginBottom: Spacing.xs },
+  content: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.xxl },
+  search: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: 44, paddingHorizontal: 12, borderRadius: Layout.groupRadius, backgroundColor: Colors.midGrey, marginTop: Spacing.sm },
+  searchInput: { ...Type.body, flex: 1, paddingVertical: 0 },
+  sectionLink: { ...Type.footnote, color: Colors.goldText, fontWeight: '600' },
   shareBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -Spacing.sm },
-  note: { fontSize: FontSize.xs, color: Colors.mutedWhite, lineHeight: 18, paddingTop: Spacing.lg },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: Spacing.sm, paddingVertical: 6 },
+  note: { ...Type.footnote, paddingTop: Spacing.lg, paddingHorizontal: Layout.gutter },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, paddingHorizontal: Spacing.xs, paddingVertical: Spacing.xs },
   tool: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   dim: { opacity: 0.35 },
-  urlPill: { flex: 1, height: 38, borderRadius: 12, backgroundColor: Colors.midGrey, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: Spacing.md },
-  urlPillEditing: { justifyContent: 'flex-start', borderWidth: 1, borderColor: Colors.gold },
+  urlPill: { flex: 1, height: 44, borderRadius: Layout.groupRadius, backgroundColor: Colors.midGrey, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderWidth: 1, borderColor: 'transparent' },
+  urlPillEditing: { justifyContent: 'flex-start', borderColor: Colors.gold },
   urlInput: { flexShrink: 1, paddingVertical: 0, textAlign: 'center', minWidth: 60 },
   urlInputEditing: { flex: 1, textAlign: 'left' },
   loadingCover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: Colors.surfaceBg, alignItems: 'center', justifyContent: 'center', gap: Spacing.md },
-  loadingText: { color: Colors.mutedWhite, fontSize: FontSize.sm },
+  loadingText: { ...Type.subhead, textAlign: 'center', paddingHorizontal: Layout.gutter },
   errorCover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: Colors.surfaceBg },
   connectedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.success },
-  signBody: { gap: Spacing.md },
-  ops: { borderRadius: 14, backgroundColor: Colors.midGrey, paddingHorizontal: Spacing.md },
-  op: { paddingVertical: 10, gap: 2 },
-  opDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Gradient.panel },
-  opLabel: { color: Colors.white, fontSize: FontSize.sm, fontWeight: '600' },
-  opDetail: { color: Colors.mutedWhite, fontSize: FontSize.sm - 1, lineHeight: 18 },
-  warn: { color: Colors.danger, fontSize: FontSize.sm - 1, lineHeight: 18, textAlign: 'center' },
-  caution: { color: Colors.warning, fontSize: FontSize.sm - 1, lineHeight: 18, textAlign: 'center' },
-  urlText: { color: Colors.white, fontSize: FontSize.sm, fontWeight: '500', flexShrink: 1 },
-  progressTrack: { height: 3, backgroundColor: Gradient.panel },
+  signBody: { gap: Spacing.sm },
+  op: { paddingHorizontal: Layout.gutter, paddingVertical: 11, gap: 2 },
+  opDivider: { borderTopWidth: Layout.hairline, borderTopColor: Colors.separator },
+  opLabel: { ...Type.headline },
+  opDetail: { ...Type.subhead },
+  warn: { ...Type.footnote, color: Colors.danger, textAlign: 'center' },
+  caution: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
+  urlText: { ...Type.subhead, color: Colors.white, flexShrink: 1 },
+  progressTrack: { height: 3, backgroundColor: Colors.groupedBg },
   progressFill: { height: 3, backgroundColor: Colors.gold },
-  netStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: Spacing.md, paddingVertical: 6, backgroundColor: Colors.midGrey },
+  netStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: Spacing.md, paddingVertical: 6, backgroundColor: Colors.groupedBg },
   netDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.testnet },
-  netText: { color: Colors.silver, fontSize: FontSize.xs },
+  netText: { ...Type.footnote, flexShrink: 1 },
   web: { flex: 1, backgroundColor: Colors.white },
-  toolbar: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', height: 56, borderTopWidth: 1, borderTopColor: Gradient.panel },
+  toolbar: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', height: 56, borderTopWidth: Layout.hairline, borderTopColor: Colors.separator },
 })

@@ -9,9 +9,11 @@ import { validateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
 import { AGENT_SCAN, deriveAgent, deriveFromSeed, seedOf } from './shared/hd'
 import { open, seal, type SealedVault } from './shared/vault'
+import { afterFailure, NO_ATTEMPTS, waitMessage, type Attempts } from './shared/guard'
 import { NETWORKS, type NetworkId } from './shared/networks'
 import { signAuthEntry, signMessage, signTransaction, SigningError } from './shared/signing'
 import { Noir } from './shared/noir'
+import { money, moneyList, tokenInfo } from './shared/tokens'
 import {
   AUTO_LOCK_CHOICES, ERR, type ApprovalKind, type DappRequest, type DappResponse, type Job, type PendingApproval, type UiMessage, type WalletError,
 } from './shared/protocol'
@@ -32,9 +34,11 @@ interface Stored {
   notify?: boolean
   /** Newest Horizon payment id already notified about, per address+network. */
   notifyCursor?: Record<string, string>
+  /** Consecutive wrong passwords and how long to wait (shared/guard.ts). */
+  pwAttempts?: Attempts
 }
 
-const KEYS: (keyof Stored)[] = ['vault', 'address', 'network', 'origins', 'cardLabels', 'retiredAgents', 'autoLockMin', 'notify', 'notifyCursor']
+const KEYS: (keyof Stored)[] = ['vault', 'address', 'network', 'origins', 'cardLabels', 'retiredAgents', 'autoLockMin', 'notify', 'notifyCursor', 'pwAttempts']
 const local = {
   get: async (): Promise<Stored> => (await chrome.storage.local.get(KEYS)) as Stored,
   set: (v: Partial<Stored>) => chrome.storage.local.set(v),
@@ -63,13 +67,33 @@ async function openSession(mnemonic: string): Promise<Keypair> {
   return kp
 }
 
-async function unlock(password: string): Promise<boolean> {
-  const { vault } = await local.get()
-  if (!vault) return false
-  const mnemonic = await open(vault, password)
-  if (!mnemonic) return false
-  await openSession(mnemonic)
-  return true
+/**
+ * The recovery phrase for this password, or an error. Every password check
+ * goes through here so wrong guesses are counted and throttled in one place.
+ */
+let vaultQueue: Promise<unknown> = Promise.resolve()
+
+async function openVault(password: string): Promise<string> {
+  // One check at a time, and the attempt is counted before the key
+  // derivation: guesses fired in parallel can't all read the same count.
+  const run = vaultQueue.then(async () => {
+    const { vault, pwAttempts } = await local.get()
+    if (!vault) throw new Error('Set up Noir first.')
+    const wait = waitMessage(pwAttempts, Date.now())
+    if (wait) throw new Error(wait)
+    const counted = afterFailure(pwAttempts, Date.now())
+    await local.set({ pwAttempts: counted })
+    const mnemonic = await open(vault, password)
+    if (!mnemonic) throw new Error(waitMessage(counted, Date.now()) ?? 'Wrong password.')
+    await local.set({ pwAttempts: NO_ATTEMPTS })
+    return mnemonic
+  })
+  vaultQueue = run.catch(() => {})
+  return run
+}
+
+async function unlock(password: string): Promise<void> {
+  await openSession(await openVault(password))
 }
 
 const lock = () => chrome.storage.session.remove(['secret', 'seed', 'lastActive'])
@@ -141,12 +165,26 @@ chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'incoming') void check
 const pending = new Map<string, { approval: PendingApproval; resolve: (ok: boolean) => void; windowId?: number }>()
 
 async function askUser(kind: ApprovalKind, origin: string, payload?: string): Promise<boolean> {
-  const approval: PendingApproval = {
-    id: crypto.randomUUID(), kind, origin, payload,
-    networkPassphrase: (await networkInfo()).passphrase, createdAt: Date.now(),
+  // One open request per site: a page can't bury the user in approval windows.
+  for (const p of pending.values()) {
+    if (p.approval.origin !== origin) continue
+    if (p.windowId !== undefined) chrome.windows.update(p.windowId, { focused: true }).catch(() => {})
+    throw new Fail(ERR.internal('Noir is already waiting for your answer to another request from this site.'))
+  }
+  // Reserve the site's slot before the first await, so two requests sent in
+  // the same tick can't both get through the check above.
+  const approval: PendingApproval = { id: crypto.randomUUID(), kind, origin, payload, networkPassphrase: '', createdAt: Date.now() }
+  let resolveFn: (ok: boolean) => void = () => {}
+  const answer = new Promise<boolean>((r) => { resolveFn = r })
+  pending.set(approval.id, { approval, resolve: resolveFn })
+  try {
+    approval.networkPassphrase = (await networkInfo()).passphrase
+  } catch (e) {
+    pending.delete(approval.id)
+    throw e
   }
   return new Promise<boolean>((resolve) => {
-    pending.set(approval.id, { approval, resolve })
+    answer.then(resolve)
     chrome.windows.create(
       { url: chrome.runtime.getURL(`approve.html?id=${approval.id}`), type: 'popup', width: 380, height: 640, focused: true },
       (w) => { const p = pending.get(approval.id); if (p && w?.id !== undefined) p.windowId = w.id },
@@ -197,6 +235,8 @@ async function keyAfterApproval(): Promise<Keypair> {
   return kp
 }
 
+let lastOnboardingTab = 0
+
 async function handleDapp(origin: string, req: DappRequest): Promise<unknown> {
   const s = await local.get()
   const net = await networkInfo()
@@ -210,7 +250,11 @@ async function handleDapp(origin: string, req: DappRequest): Promise<unknown> {
     case 'getAddress':
     case 'requestAccess': {
       if (!s.vault || !s.address) {
-        chrome.tabs.create({ url: chrome.runtime.getURL('popup.html#onboarding') })
+        // One setup tab, reused: a page calling this in a loop can't open hundreds.
+        const url = chrome.runtime.getURL('popup.html#onboarding')
+        const open = await chrome.tabs.query({ url: chrome.runtime.getURL('popup.html') + '*' }).catch(() => [])
+        if (open[0]?.id !== undefined) chrome.tabs.update(open[0].id, { active: true }).catch(() => {})
+        else if (Date.now() - lastOnboardingTab > 10_000) { lastOnboardingTab = Date.now(); chrome.tabs.create({ url }) }
         throw new Fail(ERR.internal('Set up Noir first, then try again.'))
       }
       if (!(await connected(origin))) {
@@ -301,7 +345,7 @@ async function job<T extends { hash?: string; message: string }>(label: string, 
   }
 }
 
-const xlm = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 7 })} XLM`
+const xlm = (n: number) => money(n, 'XLM')
 
 async function agentKeyFor(seed: Uint8Array, agent: string): Promise<{ index: number; kp: Keypair } | null> {
   for (let i = 1; i <= AGENT_SCAN; i++) {
@@ -334,35 +378,60 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
       const { kp, seed } = await keys()
       const n = await noir()
       const s = await local.get()
+      const saveLabel = async () => local.set({ cardLabels: { ...(await local.get()).cardLabels, [msg.deviceHash]: msg.label } })
       return job(`Link ${msg.label}`, async () => {
-        const r = await n.link({ wallet: kp, seed, deviceHash: msg.deviceHash, maxXlm: msg.maxXlm, expiryDays: msg.expiryDays, retired: s.retiredAgents })
-        await local.set({ cardLabels: { ...(await local.get()).cardLabels, [msg.deviceHash]: msg.label } })
-        return { ...r, message: r.alreadyLinked ? `${msg.label} was already linked to this wallet.` : `${msg.label} is linked.` }
+        let r: Awaited<ReturnType<Noir['link']>>
+        try {
+          r = await n.link({ wallet: kp, seed, deviceHash: msg.deviceHash, unit: msg.unit, perPayment: msg.perPayment, expiryDays: msg.expiryDays, daily: msg.daily, retired: s.retiredAgents })
+        } catch (e) {
+          // Registered but without limits yet: keep its name, and say how to finish.
+          const own = await n.ownership(msg.deviceHash, kp.publicKey()).catch(() => null)
+          if (own?.status !== 'mine' || !own.active) throw e
+          await saveLabel()
+          throw new Error(`${msg.label} is registered but its limits aren’t set yet, so it can’t pay. Open it in Cards and set its limits to finish. (${(e as Error).message})`)
+        }
+        await saveLabel()
+        return { ...r, message: r.alreadyLinked ? `${msg.label} was already linked to this wallet.` : `${msg.label} is linked and pays in ${msg.unit}. Add ${msg.unit} to its tap balance to start.` }
       })
     }
     case 'fundEscrow': {
       const { kp } = await keys()
       const n = await noir()
-      return job(`Add ${xlm(msg.amount)} to escrow`, async () => ({ hash: await n.fundEscrow(kp, msg.deviceHash, msg.amount), message: `Added ${xlm(msg.amount)} to the card’s escrow.` }))
+      const amount = money(msg.amount, tokenInfo(msg.token).label)
+      return job(`Add ${amount} to the tap balance`, async () => ({ hash: await n.fundEscrow(kp, msg.deviceHash, msg.amount, msg.token), message: `Added ${amount} to the card’s tap balance.` }))
     }
     case 'withdrawEscrow': {
       const { kp } = await keys()
       const n = await noir()
-      return job(`Withdraw ${xlm(msg.amount)}`, async () => ({ hash: await n.withdrawEscrow(kp, msg.deviceHash, msg.amount), message: `Moved ${xlm(msg.amount)} back to your wallet.` }))
+      const amount = money(msg.amount, tokenInfo(msg.token).label)
+      return job(`Withdraw ${amount}`, async () => ({ hash: await n.withdrawEscrow(kp, msg.deviceHash, msg.amount, msg.token), message: `Moved ${amount} back to your wallet.` }))
     }
     case 'topUpAgent': {
       const { kp } = await keys()
       const n = await noir()
-      return job(`Top up agent with ${xlm(msg.amount)}`, async () => {
+      return job(`Add ${xlm(msg.amount)} for network fees`, async () => {
         const { agent } = await n.card(msg.deviceHash, kp.publicKey())
         if (!agent) throw new Error('This card has no agent.')
-        return { hash: await n.topUpAgent(kp, agent, msg.amount), message: `Sent ${xlm(msg.amount)} to the card’s agent.` }
+        return { hash: await n.topUpAgent(kp, agent, msg.amount), message: `Sent ${xlm(msg.amount)} to the card’s agent for network fees.` }
+      })
+    }
+    case 'addUsdc': {
+      const { kp } = await keys()
+      const n = await noir()
+      return job('Add USDC to your wallet', async () => {
+        const hash = await n.addUsdc(kp)
+        return { hash: hash ?? undefined, message: hash ? 'Your wallet can hold USDC now.' : 'Your wallet already holds USDC.' }
       })
     }
     case 'setPolicy': {
       const { kp } = await keys()
       const n = await noir()
-      return job('Update agent policy', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.maxXlm, msg.expiryDays), message: 'The agent’s policy is updated.' }))
+      return job('Update card limits', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.perPayment, msg.expiryDays, msg.daily, msg.unit), message: 'The card’s limits are updated.' }))
+    }
+    case 'freezeCard': {
+      const { kp } = await keys()
+      const n = await noir()
+      return job('Freeze card', async () => ({ hash: await n.freeze(kp, msg.deviceHash), message: 'Frozen. The next tap is refused on-chain. Set its limits to unfreeze.' }))
     }
     case 'unlinkCard': {
       const { kp, seed } = await keys()
@@ -376,18 +445,19 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
         delete cardLabels[msg.deviceHash]
         const retiredAgents = agentKey ? [...new Set([...(s.retiredAgents ?? []), agentKey.index])] : s.retiredAgents
         await local.set({ cardLabels, retiredAgents })
-        const back = r.escrowReturned + r.agentSwept
-        return { ...r, message: back > 0 ? `Card unlinked. ${xlm(back)} came back to your wallet.` : 'Card unlinked.' }
+        const back = moneyList([{ amount: r.escrowReturned, label: r.token }, { amount: r.agentSwept, label: 'XLM' }])
+        return { ...r, message: back ? `Card unlinked. ${back} came back to your wallet.` : 'Card unlinked.' }
       })
     }
     case 'charge': {
       const { kp, seed } = await keys()
       const n = await noir()
       const agentKp = await cardAgent(n, kp, seed, msg.deviceHash)
-      return job(`Charge ${xlm(msg.amount)}`, async () => {
-        const r = await n.charge(kp, agentKp, msg.deviceHash, msg.amount)
-        return { ...r, hash: r.claimHash, message: `${xlm(msg.amount)} came out of the card’s escrow into your wallet.` }
-      })
+      const amount = money(msg.amount, msg.unit)
+      return job(`Charge ${amount}`, async () => ({
+        hash: await n.charge(kp, agentKp, msg.deviceHash, msg.amount, msg.unit),
+        message: `${amount} came out of the card’s tap balance into your wallet.`,
+      }))
     }
     case 'payWithCard': {
       const { kp, seed } = await keys()
@@ -397,17 +467,18 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
       if (!own.active) throw new Error('This card was revoked and can’t pay.')
       if (msg.merchant.trim() === kp.publicKey()) throw new Error('That is this wallet’s own address. Use Charge to pay yourself from a card.')
       const agentKp = await cardAgent(n, kp, seed, msg.deviceHash)
-      return job(`Pay ${xlm(msg.amount)} by card`, async () => ({
-        hash: await n.authorize(agentKp, msg.deviceHash, msg.merchant.trim(), msg.amount),
-        message: `${xlm(msg.amount)} is reserved for the merchant in Noir’s escrow. It reaches them when they claim it.`,
+      const amount = money(msg.amount, msg.unit)
+      return job(`Pay ${amount} by card`, async () => ({
+        hash: await n.authorize(agentKp, msg.deviceHash, msg.merchant.trim(), msg.amount, msg.unit),
+        message: `${amount} is reserved for the merchant in Noir’s escrow. It reaches them when they claim it.`,
       }))
     }
     case 'claim': {
       const { kp } = await keys()
       const n = await noir()
       return job('Claim card payments', async () => {
-        const r = await n.claim(kp)
-        return { ...r, message: `Claimed ${xlm(r.xlm)} from card payments.` }
+        const r = await n.claim(kp, msg.unit)
+        return { ...r, message: `Claimed ${money(r.amount, r.unit)} from card payments.${r.left > 0 ? ` ${money(r.left, r.unit)} is still waiting: claim again.` : ''}` }
       })
     }
     default:
@@ -440,7 +511,7 @@ async function handleUi(msg: UiMessage): Promise<unknown> {
       return { address: kp.publicKey() }
     }
     case 'unlock':
-      if (!(await unlock(msg.password))) throw new Error('Wrong password.')
+      await unlock(msg.password)
       return { ok: true }
     case 'lock':
       await lock()
@@ -454,29 +525,21 @@ async function handleUi(msg: UiMessage): Promise<unknown> {
       await local.set({ origins })
       return { ok: true }
     }
-    case 'revealMnemonic': {
-      const { vault } = await local.get()
-      const mnemonic = vault && (await open(vault, msg.password))
-      if (!mnemonic) throw new Error('Wrong password.')
-      return { mnemonic }
-    }
+    case 'revealMnemonic':
+      return { mnemonic: await openVault(msg.password) }
     case 'reset':
       await lock()
       await chrome.storage.session.remove('job')
       await chrome.storage.local.clear()
       return { ok: true }
     case 'changePassword': {
-      const { vault } = await local.get()
-      const mnemonic = vault && (await open(vault, msg.password))
-      if (!mnemonic) throw new Error('Wrong password.')
       if (msg.next.length < 8) throw new Error('Use at least 8 characters.')
+      const mnemonic = await openVault(msg.password)
       await local.set({ vault: await seal(mnemonic, msg.next) })
       return { ok: true }
     }
     case 'exportSecret': {
-      const { vault } = await local.get()
-      const mnemonic = vault && (await open(vault, msg.password))
-      if (!mnemonic) throw new Error('Wrong password.')
+      const mnemonic = await openVault(msg.password)
       return { secret: (await deriveFromSeed(await seedOf(mnemonic), [44, 148, 0])).secret() }
     }
     case 'setNotify':

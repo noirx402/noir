@@ -39,8 +39,8 @@ export interface TagProfile {
 
 export const TAG_PROFILES: Record<TagModel, TagProfile> = {
   NTAG213: { model: 'NTAG213', label: 'NTAG213', userMemoryBytes: 144, authenticatedTaps: false, status: 'supported' },
-  NTAG215: { model: 'NTAG215', label: 'NTAG215', userMemoryBytes: 504, authenticatedTaps: false, status: 'planned' },
-  NTAG216: { model: 'NTAG216', label: 'NTAG216', userMemoryBytes: 888, authenticatedTaps: false, status: 'planned' },
+  NTAG215: { model: 'NTAG215', label: 'NTAG215', userMemoryBytes: 504, authenticatedTaps: false, status: 'supported' },
+  NTAG216: { model: 'NTAG216', label: 'NTAG216', userMemoryBytes: 888, authenticatedTaps: false, status: 'supported' },
   NTAG424_DNA: {
     model: 'NTAG424_DNA',
     label: 'NTAG424 DNA',
@@ -119,4 +119,15 @@ export function detectTagModel({ version, maxSize }: DetectionInput): DetectionR
 
 export function tagProfile(model: TagModel): TagProfile {
   return TAG_PROFILES[model] ?? TAG_PROFILES.unknown
+}
+
+/**
+ * One line for the card screens: the chip and what a tap proves. Static-UID
+ * tags (NTAG21x) only identify the card; an NTAG424 DNA proves each tap.
+ */
+export function tagSummary(model: TagModel | undefined): string {
+  if (!model) return 'Not recorded'
+  const p = tagProfile(model)
+  if (p.model === 'unknown') return 'NFC tag (model not detected)'
+  return p.authenticatedTaps ? `${p.label} · signed taps` : `${p.label} · ID only`
 }

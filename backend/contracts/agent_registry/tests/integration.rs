@@ -85,7 +85,7 @@ mod tests {
 
         // max_amount = 1000, never expires.
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
 
         assert_eq!(client.get_agent(&device_hash), agent);
 
@@ -109,8 +109,8 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
     }
 
     #[test]
@@ -128,7 +128,7 @@ mod tests {
 
         // expires_at (500) already in the past relative to ledger time (1000).
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &500);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &500, &0, &0);
     }
 
     #[test]
@@ -144,7 +144,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &-1, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &-1, &asset, &0, &0, &0);
     }
 
     #[test]
@@ -159,7 +159,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
         assert!(client.is_auth(&device_hash, &agent));
     }
 
@@ -176,7 +176,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
         assert!(!client.is_auth(&device_hash, &stranger));
     }
 
@@ -194,7 +194,7 @@ mod tests {
 
         // Expires at 2000.
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &2000);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &2000, &0, &0);
         assert!(client.is_auth(&device_hash, &agent));
 
         // Advance past expiry.
@@ -214,7 +214,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
         client.revoke_agent(&wallet, &device_hash);
         assert!(!client.is_auth(&device_hash, &agent));
     }
@@ -243,7 +243,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
         assert!(client.check_payment(&device_hash, &agent, &asset, &500));
         assert!(client.check_payment(&device_hash, &agent, &asset, &1000)); // at the cap
     }
@@ -260,7 +260,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
         assert!(!client.check_payment(&device_hash, &agent, &asset, &1001));
     }
 
@@ -277,7 +277,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
         assert!(!client.check_payment(&device_hash, &agent, &other_asset, &500));
     }
 
@@ -293,7 +293,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &0, &0, &0);
         assert!(!client.check_payment(&device_hash, &agent, &asset, &0));
         assert!(!client.check_payment(&device_hash, &agent, &asset, &-5));
     }
@@ -311,7 +311,7 @@ mod tests {
 
         // max_amount 0 = uncapped.
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &0, &asset, &0);
+        client.register_agent(&wallet, &device_hash, &agent, &0, &asset, &0, &0, &0);
         assert!(client.check_payment(&device_hash, &agent, &asset, &i128::MAX));
     }
 
@@ -328,7 +328,7 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &2000);
+        client.register_agent(&wallet, &device_hash, &agent, &1000, &asset, &2000, &0, &0);
         assert!(client.check_payment(&device_hash, &agent, &asset, &500));
 
         env.ledger().set_timestamp(2001);
@@ -345,8 +345,7 @@ mod tests {
         let (client, _) = deploy(&env);
         let wallet = random_address(&env);
         client.register_agent(
-            &wallet, &random_bytes_32(&env), &random_address(&env), &0, &random_address(&env), &0,
-        );
+            &wallet, &random_bytes_32(&env), &random_address(&env), &0, &random_address(&env), &0, &0, &0);
     }
 
     #[test]
@@ -359,7 +358,7 @@ mod tests {
         let attacker = random_address(&env);
         let device_hash = random_bytes_32(&env);
         own(&env, &devices, &owner, &device_hash);
-        client.register_agent(&attacker, &device_hash, &attacker, &0, &random_address(&env), &0);
+        client.register_agent(&attacker, &device_hash, &attacker, &0, &random_address(&env), &0, &0, &0);
     }
 
     #[test]
@@ -371,7 +370,7 @@ mod tests {
         let wallet = random_address(&env);
         let device_hash = random_bytes_32(&env);
         own(&env, &devices, &wallet, &device_hash);
-        client.register_agent(&wallet, &device_hash, &random_address(&env), &0, &random_address(&env), &0);
+        client.register_agent(&wallet, &device_hash, &random_address(&env), &0, &random_address(&env), &0, &0, &0);
         client.revoke_agent(&random_address(&env), &device_hash);
     }
 
@@ -387,15 +386,77 @@ mod tests {
         let device_hash = random_bytes_32(&env);
 
         own(&env, &devices, &old_owner, &device_hash);
-        client.register_agent(&old_owner, &device_hash, &random_address(&env), &0, &asset, &0);
+        client.register_agent(&old_owner, &device_hash, &random_address(&env), &0, &asset, &0, &0, &0);
 
         // Tag changes hands (device revoked + re-registered by someone else).
         own(&env, &devices, &new_owner, &device_hash);
-        client.register_agent(&new_owner, &device_hash, &new_agent, &50, &asset, &0);
+        client.register_agent(&new_owner, &device_hash, &new_agent, &50, &asset, &0, &0, &0);
 
         let policy = client.get_policy(&device_hash);
         assert_eq!(policy.owner, new_owner);
         assert_eq!(policy.agent, new_agent);
         assert_eq!(policy.max_amount, 50);
+    }
+
+    #[test]
+    fn test_period_cap_stored_in_policy() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, devices) = deploy(&env);
+        let wallet = random_address(&env);
+        let device_hash = random_bytes_32(&env);
+        own(&env, &devices, &wallet, &device_hash);
+        client.register_agent(&wallet, &device_hash, &random_address(&env), &100, &random_address(&env), &0, &86_400, &1_000);
+        let p = client.get_policy(&device_hash);
+        assert_eq!(p.period_secs, 86_400);
+        assert_eq!(p.period_cap, 1_000);
+    }
+
+    #[test]
+    fn test_period_secs_ignored_without_a_cap() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, devices) = deploy(&env);
+        let wallet = random_address(&env);
+        let device_hash = random_bytes_32(&env);
+        own(&env, &devices, &wallet, &device_hash);
+        client.register_agent(&wallet, &device_hash, &random_address(&env), &100, &random_address(&env), &0, &86_400, &0);
+        assert_eq!(client.get_policy(&device_hash).period_secs, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #4)")]
+    fn test_period_cap_without_window_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, devices) = deploy(&env);
+        let wallet = random_address(&env);
+        let device_hash = random_bytes_32(&env);
+        own(&env, &devices, &wallet, &device_hash);
+        client.register_agent(&wallet, &device_hash, &random_address(&env), &100, &random_address(&env), &0, &0, &1_000);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #4)")]
+    fn test_negative_period_cap_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, devices) = deploy(&env);
+        let wallet = random_address(&env);
+        let device_hash = random_bytes_32(&env);
+        own(&env, &devices, &wallet, &device_hash);
+        client.register_agent(&wallet, &device_hash, &random_address(&env), &100, &random_address(&env), &0, &86_400, &-1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #4)")]
+    fn test_per_payment_cap_above_period_cap_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, devices) = deploy(&env);
+        let wallet = random_address(&env);
+        let device_hash = random_bytes_32(&env);
+        own(&env, &devices, &wallet, &device_hash);
+        client.register_agent(&wallet, &device_hash, &random_address(&env), &2_000, &random_address(&env), &0, &86_400, &1_000);
     }
 }

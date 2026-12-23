@@ -66,10 +66,10 @@ import { NoirAgentClient, keypairSigner, toStroops } from '@noirx402/agent-sdk'
 
 const noir = new NoirAgentClient()                        // Testnet contract IDs built in
 
-const policy = await noir.getPolicy(deviceHash)           // { agent, maxAmount, asset, expiresAt } | null
+const policy = await noir.getPolicy(deviceHash)           // { agent, maxAmount, asset, expiresAt, periodSecs, periodCap } | null
 const check  = await noir.checkPayment({ deviceHash, agent, asset, amount: toStroops('1') })
 // { ok: true } | { ok: false, reason: 'no_agent' | 'wrong_agent' | 'wrong_asset'
-//                  | 'invalid_amount' | 'over_limit' | 'expired' | 'insufficient_escrow' }
+//                  | 'invalid_amount' | 'over_limit' | 'over_period_cap' | 'expired' | 'insufficient_escrow' }
 
 await noir.authorizePayment({ agent: keypairSigner(AGENT_SECRET), deviceHash, merchant, asset, amount: toStroops('1') })
 await noir.claim({ merchant: merchantSigner, token: asset })
@@ -108,7 +108,9 @@ Auth: `Authorization: Bearer noir_sk_…` (or `X-API-Key`). Scopes are `read`, `
 | `GET /v1/health` | — | `{ ok: true }` |
 | `GET /v1/network` | read | RPC URL, passphrase, contract IDs |
 | `GET /v1/devices/:hash` | read | `{ deviceHash, owner, policy, escrowBalance }` |
-| `GET /v1/devices/:hash/policy` | read | `{ agent, maxAmount, asset, expiresAt }` |
+| `GET /v1/devices/:hash/policy` | read | `{ agent, maxAmount, asset, expiresAt, periodSecs, periodCap }` |
+| `GET /v1/devices/:hash/period?agent=` | read | `{ agent, remaining, resetsAt }` |
+| `POST /v1/relay/requests` and friends | Stellar signature | Payment-request relay; see `sdk/noir-api/README.md#payment-request-relay` |
 | `GET /v1/wallets/:address/devices` | read | `{ devices }` |
 | `GET /v1/merchants/:address/pending` | read | `{ pending }` |
 | `POST /v1/payments/check` | read | `{ ok }` or `{ ok: false, reason }` |

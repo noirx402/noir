@@ -8,7 +8,8 @@ export type ToastType = 'success' | 'error' | 'info' | 'warning'
 
 export type TxFilter = 'all' | 'sent' | 'received' | 'pending' | 'confirmed' | 'failed'
 
-export type AssetCode = 'XLM'
+/** 'XLM' or a token code such as 'USDC'. */
+export type AssetCode = string
 
 export interface SecuritySettings {
   backgroundLockTimeoutSec: number
@@ -38,6 +39,8 @@ export interface Device {
   deviceUidHash: string
   label: string
   agentPublicKey?: string
+  /** Chip detected when the card was linked (lib/nfcHardware.ts); absent on cards linked before Sprint 2. */
+  tagModel?: TagModel
   status: 'active' | 'frozen' | 'lost' | 'deactivated'
   dailySpendLimitCents: number
   accumulatedTodayCents: number
@@ -59,6 +62,11 @@ export interface Transaction {
   createdAt: string
   /** Set for on-chain history; older local/backend records omit it. */
   direction?: 'in' | 'out'
+  /**
+   * A swap (a path payment from this account to itself): what was spent.
+   * `amountCents`/`assetCode` then hold what was received.
+   */
+  swapFrom?: { amountCents: number; assetCode: string }
 }
 
 export interface Balance {
@@ -69,13 +77,21 @@ export interface Balance {
    * Optional because a freshly rehydrated store has not read the account yet.
    */
   subentryCount?: number
+  /** Tokens held through trustlines (everything except XLM). */
+  tokens?: TokenBalance[]
 }
 
-export interface MerchantSettings {
-  autoConvertToFiat: boolean
-  autoConvertThresholdCents: number
-  dailyBankSweep: boolean
-  payoutPreference: 'crypto_xlm'
+/** One trustline: a non-XLM token the account can hold. */
+export interface TokenBalance {
+  code: string
+  issuer: string
+  /** Decimal string, 7 places (Horizon's format). */
+  balance: string
+  limit: string
+  buyingLiabilities?: string
+  sellingLiabilities?: string
+  /** False while the issuer hasn't authorized this holder (auth-required assets). */
+  authorized?: boolean
 }
 
 export interface NFCTag {
@@ -85,6 +101,11 @@ export interface NFCTag {
   maxCapacity: number
   /** Chip model from the NFC hardware layer (lib/nfcHardware.ts). */
   model: TagModel
+  /**
+   * The first URL in the tag's NDEF message, if any. An NTAG 424 DNA set up
+   * for SUN writes a fresh tap proof into it on every tap.
+   */
+  ndefUrl?: string
 }
 
 export interface ChatMessage {
@@ -140,15 +161,3 @@ export interface Registration {
   createdAt: string
 }
 
-export interface QueuedPayment {
-  id: string
-  rawDeviceUid: string
-  deviceUidHash?: string
-  merchantPublicKey: string
-  amountCents: number
-  assetCode: AssetCode
-  terminalId?: string
-  nonce?: string
-  createdAt: string
-  retryCount: number
-}

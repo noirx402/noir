@@ -33,6 +33,16 @@ try {
 }
 
 /**
+ * Tests only: swap in a fake react-native-nfc-manager. The module is loaded
+ * with require(), which test mocks can't intercept.
+ */
+export function setNfcModuleForTests(mod: { default?: any; NfcTech?: any; Ndef?: any } | null): void {
+  NfcManager = mod ? (mod.default ?? mod) : null
+  NfcTech = mod?.NfcTech ?? null
+  Ndef = mod?.Ndef ?? null
+}
+
+/**
  * Wait for `requestTechnology` with a hard deadline. Cancelling the native
  * request is not enough: when CoreNFC can't start a session at all (iOS
  * Simulator, iPads, iPhones without NFC) the native callback never fires, so
@@ -114,7 +124,8 @@ class NFCService {
     }
   }
 
-  async readTag(timeoutMs = 5000): Promise<NFCTag | null> {
+  /** 15 s by default: finding the phone's NFC spot takes most people longer than 5. */
+  async readTag(timeoutMs = 15_000): Promise<NFCTag | null> {
     if (!NfcManager || !NfcTech) return null
     if (!(await this.isSupported())) return null
 
@@ -165,9 +176,11 @@ class NFCService {
         isWritable: tag.isWritable ?? true,
         maxCapacity: tag.maxSize ?? 0,
         model,
+        ndefUrl: firstNdefUrl(tag.ndefMessage),
       }
     } catch (error) {
-      logger.error('NFC readTag error:', error)
+      // No tag in time, or the user cancelled: normal, the screen offers a retry.
+      logger.warn('NFC readTag:', (error as Error)?.message ?? error)
       return null
     } finally {
       try {
@@ -229,6 +242,13 @@ class NFCService {
     }
   }
 
+  /** Stop a scan in progress, e.g. when the person taps Cancel or leaves the screen. */
+  async cancelRead(): Promise<void> {
+    try {
+      await NfcManager?.cancelTechnologyRequest?.()
+    } catch {}
+  }
+
   async cleanup(): Promise<void> {
     if (!NfcManager) return
     try {
@@ -238,6 +258,26 @@ class NFCService {
     } catch {}
     this.initialized = false
   }
+}
+
+/** The first URI record's URL in an NDEF message (react-native-nfc-manager shape), or undefined. */
+export function firstNdefUrl(message: unknown): string | undefined {
+  if (!Array.isArray(message)) return undefined
+  for (const rec of message as { tnf?: number; type?: number[] | string; payload?: number[] }[]) {
+    const type = Array.isArray(rec.type) ? String.fromCharCode(...rec.type) : rec.type
+    if (rec.tnf !== 1 || type !== 'U' || !Array.isArray(rec.payload)) continue
+    try {
+      const url = Ndef?.uri?.decodePayload ? Ndef.uri.decodePayload(rec.payload) : decodeUri(rec.payload)
+      if (typeof url === 'string' && url) return url
+    } catch { /* not a URI we can read */ }
+  }
+  return undefined
+}
+
+// NFC Forum URI record prefixes (first payload byte).
+const URI_PREFIX = ['', 'http://www.', 'https://www.', 'http://', 'https://']
+function decodeUri(payload: number[]): string {
+  return (URI_PREFIX[payload[0]] ?? '') + String.fromCharCode(...payload.slice(1))
 }
 
 export const nfcService = new NFCService()

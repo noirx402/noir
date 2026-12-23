@@ -2,14 +2,14 @@
 
 Sprint 1 validated exactly **one** tag type: **NXP NTAG213**, read by an **Android** phone with NFC.
 
-Sprint 2 extends this to iOS and to four NXP tags behind one hardware layer. Status as of Sprint 2, Week 1:
+Sprint 2 extends this to iOS and to four NXP tags behind one hardware layer. Status as of Sprint 2, Week 2:
 
-| Tag | Detected by the hardware layer | Validated for payment | Taps authenticated |
-|-----|-------------------------------|-----------------------|--------------------|
-| NTAG213 | ✅ in code, Android + iOS (on-device check pending) | ✅ Android (Sprint 1); iOS on-device run pending | No (static UID) |
-| NTAG215 | ✅ in code, Android + iOS (on-device check pending) | ⏳ Week 2 | No (static UID) |
-| NTAG216 | ✅ in code, Android + iOS (on-device check pending) | ⏳ Week 2 | No (static UID) |
-| NTAG424 DNA | 🟡 parser ready; reading it needs ISO-DEP (Week 3) | ⏳ Week 3 | Yes (SUN messages, Week 3) |
+| Tag | Supported in code | Validated for payment | Taps authenticated |
+|-----|-------------------|-----------------------|--------------------|
+| NTAG213 | ✅ Android + iOS, unit-tested on both read paths | ✅ Android (Sprint 1); iOS on-device run pending | No (static UID) |
+| NTAG215 | ✅ Android + iOS, unit-tested on both read paths (Week 2) | ⏳ on-device run with a physical tag pending | No (static UID) |
+| NTAG216 | ✅ Android + iOS, unit-tested on both read paths (Week 2) | ⏳ on-device run with a physical tag pending | No (static UID) |
+| NTAG424 DNA | 🟡 parser ready; the app reads its SUN URL from NDEF | ⏳ on-device run pending | ✅ SUN check in code and unit-tested (see below) |
 
 ## NTAG213 at a glance
 
@@ -76,7 +76,15 @@ Signals, strongest first:
 
 Android connects the first technology in the request list that the tag supports. `NfcA` is listed first so GET_VERSION can be sent; the UID, and so the `device_hash`, is the same whichever technology connects.
 
-Unit tests: [`frontend/tests/03b-nfc-hardware.test.ts`](../frontend/tests/03b-nfc-hardware.test.ts) (datasheet responses for all four chips, unknown vendors, capacity fallback).
+Unit tests: [`frontend/tests/03b-nfc-hardware.test.ts`](../frontend/tests/03b-nfc-hardware.test.ts) (datasheet responses for all four chips, unknown vendors, capacity fallback) and [`frontend/tests/25-nfc-cross-platform.test.ts`](../frontend/tests/25-nfc-cross-platform.test.ts), which reads each NTAG21x through `nfcService.readTag()` as iOS and as Android:
+
+- each model is detected on both platforms;
+- the same tag gives the same UID, and so the same `device_hash`, on both (iOS reports lowercase hex, Android a byte array; both are uppercased before hashing), so a card linked on one phone pays on the other;
+- iOS asks the chip over Core NFC (MIFARE command) and never opens an ISO-DEP session; Android asks over NfcA and falls back to the NDEF capacity.
+
+### The tag model on a linked card
+
+The model detected while linking is saved with the card (`Device.tagModel`) and shown after the read and on the card's page, for example *NTAG215 · ID only* or *NTAG424 DNA · signed taps*. Cards linked before Sprint 2 show *Not recorded*. Recording the model on-chain in `device_registry` is the Week 3 contract change.
 
 ## iOS setup
 
@@ -98,6 +106,39 @@ See [iOS Setup](ios-setup.md) for the Core NFC entitlement, signing and TestFlig
 | Duplicate registration rejected on-chain | `device_registry` returns `AlreadyRegistered = 4`; `agent_registry` returns `AlreadyRegistered = 3` (`test_duplicate_registration_rejected`) |
 | Revoked tag can be registered again | `test_revoke_removes_entry_enabling_re_registration` |
 | Physical NTAG213 on a real phone | ⏳ To do: on-device run still pending (see [to-do](README.md#still-to-do)) |
+
+## Tap authenticity with NTAG 424 DNA (SUN)
+
+An NTAG 213/215/216 UID is fixed and can be copied to another tag. A UID alone
+must never move money, and in Noir it can't: every payment is signed by the
+card's agent key on the owner's phone, inside the on-chain policy.
+
+An NTAG 424 DNA adds proof that the tap came from the real card, now. Set up for
+SUN (Secure Unique NFC, NXP AN12196), it writes a fresh proof into its NDEF URL
+on every tap, for example `https://…/t?picc_data=<32 hex>&cmac=<16 hex>`:
+
+- `picc_data` is the UID and a tap counter, AES-encrypted with the card's
+  SDM Meta Read key.
+- `cmac` is a MAC over the tap, keyed from the SDM File Read key, the UID and
+  the counter.
+
+How Noir uses it:
+
+1. The merchant's phone reads the NDEF URL (`NFCTag.ndefUrl`) and puts
+   `{ picc, cmac }` into the signed payment request. It can't check the proof:
+   it has no keys.
+2. The owner's phone holds the card's two AES keys, the UID and the last counter
+   it accepted (secure storage `x402.sun.<hash>`). It decrypts, checks the MAC
+   and the UID, and requires the counter to be higher than the last one, so a
+   recorded or copied tap is refused. Only then does it consider paying.
+3. A card with SUN keys set **must** send a proof: a request without one is
+   refused.
+
+Code: `parseSunUrl` / `verifySun` in `@noirx402/agent-sdk` (`sdk/agent-sdk/src/sun.ts`),
+tested against the AN12196 example vector; the owner-side check is in
+`frontend/src/services/paymentRelay.ts`. Writing the SUN configuration to a
+blank 424 (ChangeFileSettings over ISO-DEP) is not in the app yet: set the card
+up with NXP's TagXplorer or TagWriter and enter its keys on the owner's phone.
 
 ## Not supported
 

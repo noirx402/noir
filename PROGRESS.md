@@ -107,6 +107,19 @@ SOW Week 1: configure iOS, code signing, Core NFC entitlements and the TestFligh
 - [ ] Paid Apple Developer account → `eas build -p ios --profile production` + `eas submit -p ios` → first TestFlight build
 - [ ] On-device: Core NFC reads an NTAG213 on the declared iPhone, `model` = `NTAG213` on both platforms
 
+## Sprint 2 (iOS + multi-tag NFC) — Week 2
+
+SOW Week 2: port wallet creation and import (Keychain storage, Face ID unlock), tag provisioning, device registration, delegated agent authorization, escrow funding, x402 payment and revocation to iOS; add NTAG215 and NTAG216 support; add iOS automated tests. Expected output: complete flow on iOS with Testnet transaction evidence, NTAG213/215/216 working on both platforms, iOS tests passing.
+
+- [x] Wallet keys in the iOS Keychain with *when unlocked, this device only* access; secrets saved by older builds moved once, never lost (`907a72b`, `docs/ios-setup.md#wallet-keys-on-ios`)
+- [x] NTAG215 and NTAG216 supported in the hardware layer on iOS and Android; the detected model is saved with each card and shown on its page (`1a3df83`)
+- [x] iOS automated tests: Keychain storage (7), NFC read path on iOS vs Android for NTAG213/215/216, same UID and registry hash on both (8). Frontend suite 363/363
+- [x] Simulator + emulator run (2026-12-21): app built and launched on the iPhone 18 Pro Simulator (iOS 27.3) and an Android Pixel 8 emulator from one dev server. On Android: import, profile + password, token add (USDC trustline), send 1 XLM (confirmed on Horizon), receive, agents, settings
+- [x] Bugs found in that run and fixed: import screen allowed screenshots and keyboard learning of the phrase (`ed5406d`); display name lost if the app closed during setup (`ed5406d`); token issuer shown as an address in Send (`ed5406d`); keyboard covered the Unlock / Save buttons on Android (`932b202`); Send amount formatting (`932b202`)
+- [x] Contract redeploy with a new deployer (2026-12-21, `deploy-evidence/deploy-testnet-20261221T130728Z.md`): the app's 8-argument `register_agent` had failed on the old contracts (`WasmVm, UnexpectedSize`). Security matrix PASS 16/16 incl. daily limit; app flow on Testnet PASS (register → agent → fund → withdraw → revoke → sweep → unlink, `deploy-evidence/week2-testnet-flow-20261221T131445Z.md`); IDs propagated
+- [ ] On a physical iPhone (paid Apple Developer account, TestFlight): link a tag, register, agent, fund, tap-to-pay, revoke, with tx hashes
+- [ ] Physical NTAG215 and NTAG216 tags on both phones
+
 ---
 
 ## CI Status
@@ -115,8 +128,8 @@ Workflows live in `.github/workflows/`. Both now run on the Instaward branches (
 
 | Workflow | Scope | Status |
 |----------|-------|--------|
-| `contracts.yml` | Builds all three contracts to `wasm32v1-none`, runs the 41 contract tests on the host target, then prints a WASM SHA-256 reproducibility report (informational) | ✅ Passing |
-| `frontend.yml` | `tsc --noEmit` + Vitest (306 tests) on Node 22 | ✅ Passing |
+| `contracts.yml` | Builds all three contracts to `wasm32v1-none`, runs the 88 contract tests on the host target, then prints a WASM SHA-256 reproducibility report (informational) | ✅ Passing |
+| `frontend.yml` | `tsc --noEmit` + Vitest (431 tests, 2026-12-22) on Node 22 | ✅ Passing |
 | `sdk.yml` | Agent SDK + REST gateway: typecheck, tests, build (added 2026-10-21) | ⏳ first run on the Week 4 PR |
 
 **Contract tests in CI: passing.** Run [`37019373910`](https://github.com/noirx402/noir/actions/runs/37019373910) executed 17 + 8 + 16 = 41 tests, 0 failures. This satisfies the SOW metric "automated contract tests passing in CI".
@@ -159,7 +172,11 @@ Reject (all verified by contract tests):
 - [x] Stranger cannot revoke/replace an agent (`test_agent_hijack_rejected`, `test_revoke_by_stranger_rejected`) — Week 4
 - [x] Cross-asset withdrawal rejected (`test_cross_asset_defund_rejected`, `test_cross_asset_sweep_rejected`) — Week 4
 - [x] Unclaimed payments do not expire (`test_late_claim_still_pays`) — Week 4
-- [ ] Live Testnet run of all of the above (`npm run test:security-matrix`) — after redeploy
+- [x] Live Testnet run of all of the above (`npm run test:security-matrix`) — PASS 2026-10-24
+- [x] Payment over the daily limit rejected (`test_period_cap_blocks_the_payment_over_it`); a refused payment uses none of it — 2026-12-21
+- [x] Live run of N13/P7/P8 (daily limit) — PASS 2026-12-21 (`deploy-evidence/week4-security-matrix-20261221T131328Z.md`)
+- [x] Tampered, expired, replayed or wrong-network payment request refused on the owner's phone (`frontend/tests/22-payment-relay.test.ts`, SDK unit tests)
+- [x] Copied or replayed NTAG 424 tap refused (AN12196 vector)
 
 ---
 
@@ -177,16 +194,16 @@ Reject (all verified by contract tests):
 
 ## Deployed Contract IDs
 
-### Testnet (redeployed 2026-10-24 — Week 4 security fixes, clean state; WASM hashes in deploy-evidence/deploy-testnet-20261024T131024Z.md)
-Admin / deployer: `GA33JXYPD5H3KVYEFDS6DPAHPASEN7QUHSTJ5XU6BG4TUONKXIUB4RDP` (identity `deployer`)
-Full evidence (tx links, init args): `deploy-evidence/deploy-testnet-20261024T131024Z.md`
-Live security matrix against these IDs: `deploy-evidence/week4-security-matrix-20261024T131458Z.md` — **PASS**
+### Testnet (redeployed 2026-12-22, second run — escrow security-review fixes, clean state)
+Admin / deployer: `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (identity `deployer`; new key, the previous one was lost — the admin has no powers over funds, see docs/custody.md#contract-admins)
+Full evidence (tx links, init args, WASM hashes): `deploy-evidence/deploy-testnet-20261222T070907Z.md`
+Live security matrix against these IDs: **PASS 19/19** (`deploy-evidence/week4-security-matrix-20261222T071955Z.md`). App live suites: usdc-card 6/6, week2 5/5, tokens 7/7 (evidence in `deploy-evidence/*-20261222T07*.md`).
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
-| device_registry | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` | `f2c758eb82b5844b333363b5fd793104106dcafa3f570a5c89d59b4bff580d55` |
-| agent_registry | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` | `064024177246a27709854cc1da45b79be363cd99b84f0d2e74b1b841579c84ab` |
-| payment_escrow | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` | `e430f8ab443103b75a0821612f8fc91d1e7491ac49b2f1e7ddd7698a8073a0a2` |
+| device_registry | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` | `a82859b5e187ed384ee56e742d42e6a534b77a1288d7bca087b3d2343bf4fbe3` |
+| agent_registry | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` | `e846ef8017e6ce1fcb8c909fa1c869ac46ee2cc06b81f0d798cff7c4658f7a75` |
+| payment_escrow | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` | `1c05ec21e5ee6907aec9405947d63d579cf339a19b44e5baf016075de87a573a` |
 
 > Admin changed from `noir-deployer` (`GCDAAT6G…`) to `deployer` (`GA33JXYP…`) in this redeploy. README and `frontend/.env.example` still list the 2026-10-01 IDs.
 
@@ -202,9 +219,72 @@ Admin `GCDAAT6G6BUANDLY432YEAFY2MHUDP4PVEQ6ODMKWMUL6THLDY4GY2KD` · evidence `de
 
 </details>
 
+<details><summary>Previous: 2026-12-22 first run (`pay` added) and 2026-12-21 (daily limit) — superseded</summary>
+
+2026-12-22 first run · evidence `deploy-evidence/deploy-testnet-20261222T000021Z.md`
+
+| Contract | ID |
+|----------|----|
+| device_registry | `CBME4VDML4VINTQQ6RM2LHFTP2UBN4KQGJ5VVCABEOYKIKVCES77KZIY` |
+| agent_registry | `CB7CXTGSAI34JYY6TMVFBDFECYCQAXVDF6VVTNYHVX76JKCIWXRVOS2A` |
+| payment_escrow | `CBXER6UN5LE74GJWLZZHHAK4O6BSSOVW3J6CKREHDCFWBAHQ32X7PJOI` |
+
+2026-12-21 · evidence `deploy-evidence/deploy-testnet-20261221T130728Z.md` · security matrix
+`deploy-evidence/week4-security-matrix-20261221T131328Z.md` PASS (16/16).
+
+</details>
+
 Redeploy script: `scripts/redeploy-contracts.sh` (build → hash → deploy → initialize → write evidence).
 
 ---
+
+## Session Log — 2026-12-22 (second redeploy: security review fixes)
+
+- Security review of the three contracts; fixes in `payment_escrow` (88 contract tests, was 77:
+  device 10 + agent 26 + escrow 52). Details: `docs/contracts.md#escrow-hardening-2026-12-22`.
+  - Escrow owner recorded when an escrow is first funded (`escrow_owner` view): only that address can
+    defund/sweep, also after a revoke or re-registration; top-ups and payments are refused
+    (`NotDeviceOwner`) while the device's registry owner differs.
+  - Pending payments queue per (merchant, token); `claim` pays at most 25 per call (`pending_count` view),
+    so it always fits in one transaction. `pending_balance(merchant, token)` is per token.
+  - Nonces must be within a day of ledger time (`NonceTooFar = 14`); checked sums (`Overflow = 13`).
+  - `sweep_on_revoke(token, device_hash)`: no agent argument; the contract checks for a live policy from
+    the escrow owner itself. `period_remaining` never negative. Event data is a map carrying `token`
+    (and `owner` for defund/sweep). Config in instance storage; TTL bumps on every write.
+- Breaking for clients: `sweep_on_revoke` signature, `pending_balance` signature, event data shape.
+  SDK/app follow-ups in `dea6153`; relay hardening in `4ce39f7`, `fe5fc5a`.
+- Redeployed to Testnet (`deploy-evidence/deploy-testnet-20261222T070907Z.md`): device
+  `CBL6535T…NWQH`, agent `CAVZY6LC…REBOQ`, escrow `CDGWVPYS…RH5S`. IDs propagated to README,
+  `frontend/.env(.example)`, `frontend/eas.json`, docs, Noir notes, landing, SDK `networks.ts`, extension.
+- Live on these IDs (2026-12-22): security matrix PASS 19/19
+  (`deploy-evidence/week4-security-matrix-20261222T071955Z.md`); `npm run test:testnet` usdc-card 6/6
+  (`usdc-card-testnet-20261222T072521Z.md`), week2 5/5 (`week2-testnet-flow-20261222T073024Z.md`),
+  tokens 7/7 (`tokens-testnet-20261222T073208Z.md`).
+- Offline counts: contracts 88, Vitest 431/431 (40 files), SDK 92 (+24 live, skipped), gateway 56,
+  extension 32 (+2 skipped). Release notes: `docs/release-notes/v0.5.0-testnet.md`.
+- Still to do: APK rebuild with these IDs, tag the release.
+
+## Session Log — 2026-12-22 (USDC cards, direct pay, swaps, QR Ph)
+
+- Contracts redeployed with `payment_escrow.pay`: a tap pays the recipient directly, no `claim`
+  (same checks as `authorize`). Escrow tests 41/41; live security matrix adds P9 + N14a–c.
+- Cards: USDC by default, XLM optional; default limits USDC 100/payment + 500/day, XLM 250 + 1,000,
+  editable while linking and on the card page; token switch while the tap balance is empty.
+- Card agent intro (three pages) before the first link. Auto-approve now also needs a payee the
+  owner approved by hand before (no merchant registry exists; names in requests are unverified).
+- Wallet: Stellar DEX swaps (Swap screen), QR Ph scan → pay in USDC through Gaian (fees shown:
+  Gaian, Noir service, Stellar network). Chrome extension 0.2.1 built for the Web Store.
+- Vitest 402/402, SDK 91 (+21 live, skipped), extension 30.
+
+## Session Log — 2026-12-21 (non-custodial review: issues C–H, NTAG 424)
+
+- Contracts: daily limit in `AgentPolicy` + `PeriodCapExceeded`; 70 tests. **Not yet redeployed**: the live
+  contracts still take the 6-argument `register_agent`.
+- SDK 0.4.0 (not yet on npm): period cap, payment requests, relay auth, SUN. 37 unit tests.
+- noir-api: payment-request relay (no keys), period read; 25 tests.
+- App: relay on both sides, auto-approve, freeze, limits editor, payment alerts, 424 setup; Vitest 342.
+- Extension: daily limit + freeze; unit + e2e pass.
+- Next: new deployer identity → redeploy → security matrix → `test:testnet` → propagate IDs; publish SDK 0.4.0.
 
 ## Session Log — 2026-10-21 (Week 4: audit, fixes, evidence package)
 

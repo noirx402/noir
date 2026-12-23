@@ -15,6 +15,11 @@ on:
       - 'backend/Cargo.lock'
       - '.github/workflows/contracts.yml'
 
+# Least privilege: these jobs only read the repo (cache/artifacts use their own
+# scopes). Jobs that need more must ask for it themselves.
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: backend
@@ -27,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-23
         with:
           # Must match backend/rust-toolchain.toml — the published WASM
           # hashes only reproduce under the compiler that built the deployed

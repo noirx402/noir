@@ -23,6 +23,7 @@ vi.mock('expo-secure-store', () => ({
     mockSecureStore.delete(key)
     return Promise.resolve()
   }),
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
 }))
 
 vi.mock('@react-native-community/netinfo', () => ({
@@ -42,6 +43,11 @@ vi.mock('expo-notifications', () => ({
 vi.mock('expo-camera', () => ({
   CameraView: ({ children }: any) => null,
   useCameraPermissions: vi.fn(() => [{ granted: true }, vi.fn()]),
+  scanFromURLAsync: vi.fn(async () => []),
+}))
+
+vi.mock('expo-image-picker', () => ({
+  launchImageLibraryAsync: vi.fn(async () => ({ canceled: true, assets: null })),
 }))
 
 vi.mock('expo-clipboard', () => ({
@@ -378,6 +384,14 @@ describe('7 — App lock screen (phone screen lock)', () => {
     expect(src).toContain('authenticateWithDevice')
     expect(src).not.toContain('pinLock')
   })
+
+  it('auto-prompts only Face ID / Touch ID, never a bare passcode sheet over the password', async () => {
+    const fs = await import('node:fs/promises')
+    const src = await fs.readFile(new URL('../app/lock.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/if \(!options\?\.device \|\| !options\.deviceBiometric \|\| autoPrompted\.current\) return/)
+    expect(src).toContain('autoFocus={!(options.device && options.deviceBiometric)}')
+    expect(src).toContain('pwInput.current?.focus()')
+  })
 })
 
 describe('8 — Deep linking', () => {
@@ -410,83 +424,6 @@ describe('9 — Push notification registration', () => {
   })
 })
 
-describe('10 — Fiat on-ramp (Cash In/Out)', () => {
-  beforeEach(() => {
-    mockFetch.mockReset()
-  })
-
-  it('imports fiat route', async () => {
-    const mod = await import('../../frontend/app/fiat')
-    expect(mod.default).toBeDefined()
-  })
-
-  it('pdaxCashIn sends POST to /pdax/cash-in', async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ reference: 'REF123' }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.pdaxCashIn(10000)
-    expect(result.reference).toBe('REF123')
-    expect(mockFetch).toHaveBeenCalledWith(
-      expect.stringContaining('/pdax/cash-in'),
-      expect.objectContaining({ method: 'POST' }),
-    )
-  })
-
-  it('pdaxCashOut sends POST to /pdax/cash-out', async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ reference: 'REF456' }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.pdaxCashOut(20000)
-    expect(result.reference).toBe('REF456')
-    expect(mockFetch).toHaveBeenCalledWith(
-      expect.stringContaining('/pdax/cash-out'),
-      expect.objectContaining({ method: 'POST' }),
-    )
-  })
-})
-
-describe('11 — Offline payment queue', () => {
-  beforeEach(async () => {
-    const { useAppStore } = await import('@/store/useAppStore')
-    useAppStore.getState().reset()
-  })
-
-  it('adds and removes pending payments in store', async () => {
-    const { useAppStore } = await import('@/store/useAppStore')
-    expect(useAppStore.getState().pendingPayments).toHaveLength(0)
-    useAppStore.getState().addPendingPayment({
-      id: 'q1',
-      rawDeviceUid: 'uid1',
-      merchantPublicKey: 'G1',
-      amountCents: 5000,
-      assetCode: 'XLM',
-      createdAt: new Date().toISOString(),
-      retryCount: 0,
-    })
-    expect(useAppStore.getState().pendingPayments).toHaveLength(1)
-    useAppStore.getState().removePendingPayment('q1')
-    expect(useAppStore.getState().pendingPayments).toHaveLength(0)
-  })
-
-  it('batchPayments endpoint exists on apiService', async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ processed: 3 }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.batchPayments([{ amountCents: 100 }])
-    expect(result.processed).toBe(3)
-    expect(mockFetch).toHaveBeenCalledWith(
-      expect.stringContaining('/payments/batch'),
-      expect.objectContaining({ method: 'POST' }),
-    )
-  })
-})
-
 describe('12 — Account deletion', () => {
   beforeEach(() => {
     mockSecureStore.clear()
@@ -498,6 +435,7 @@ describe('12 — Account deletion', () => {
       ok: true,
       json: () => Promise.resolve({}),
     })
+    vi.resetModules(); vi.stubEnv('EXPO_PUBLIC_RELAY_URL', 'https://gateway.test')
     const { apiService } = await import('@/services/api')
     const result = await apiService.request('/auth/account', { method: 'DELETE' })
     expect(result).toBeDefined()
@@ -582,6 +520,7 @@ describe('16 — Register push token API', () => {
       ok: true,
       json: () => Promise.resolve({ ok: true }),
     })
+    vi.resetModules(); vi.stubEnv('EXPO_PUBLIC_RELAY_URL', 'https://gateway.test')
     const { apiService } = await import('@/services/api')
     const result = await apiService.registerPushToken('expo-token-123')
     expect(result.ok).toBe(true)

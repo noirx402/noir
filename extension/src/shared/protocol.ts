@@ -4,6 +4,8 @@
  * https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0043.md
  */
 
+import type { Unit } from './tokens'
+
 export const PAGE_SOURCE = 'noir-wallet-page'
 export const RELAY_SOURCE = 'noir-wallet-relay'
 
@@ -46,7 +48,11 @@ export interface PendingApproval {
 /** Minutes of inactivity before Noir locks itself. */
 export const AUTO_LOCK_CHOICES = [5, 15, 30, 60]
 
-/** Popup/approval window → background. */
+/**
+ * Popup/approval window → background. Card amounts are in the card's token:
+ * `unit` or `token` (its contract) says which one the user was shown, and the
+ * write is refused if the card uses another by then.
+ */
 export type UiMessage =
   | { type: 'state' }
   | { type: 'create'; password: string; mnemonic: string }
@@ -63,14 +69,18 @@ export type UiMessage =
   | { type: 'setAutoLock'; minutes: number }
   | { type: 'agentKeys' }
   | { type: 'send'; destination: string; amount: number; memo?: string }
-  | { type: 'linkCard'; deviceHash: string; label: string; maxXlm: number; expiryDays: number }
+  | { type: 'linkCard'; deviceHash: string; label: string; unit: Unit; perPayment: number; expiryDays: number; daily: number }
   | { type: 'setCardLabel'; deviceHash: string; label: string }
-  | { type: 'fundEscrow' | 'withdrawEscrow' | 'topUpAgent'; deviceHash: string; amount: number }
-  | { type: 'setPolicy'; deviceHash: string; maxXlm: number; expiryDays: number }
+  | { type: 'fundEscrow' | 'withdrawEscrow'; deviceHash: string; amount: number; token: string }
+  /** XLM for the agent's network fees. */
+  | { type: 'topUpAgent'; deviceHash: string; amount: number }
+  | { type: 'addUsdc' }
+  | { type: 'setPolicy'; deviceHash: string; unit?: Unit; perPayment: number; expiryDays: number; daily: number }
+  | { type: 'freezeCard'; deviceHash: string }
   | { type: 'unlinkCard'; deviceHash: string }
-  | { type: 'charge'; deviceHash: string; amount: number }
-  | { type: 'payWithCard'; deviceHash: string; merchant: string; amount: number }
-  | { type: 'claim' }
+  | { type: 'charge'; deviceHash: string; amount: number; unit: Unit }
+  | { type: 'payWithCard'; deviceHash: string; merchant: string; amount: number; unit: Unit }
+  | { type: 'claim'; unit: Unit }
   | { type: 'setNotify'; on: boolean }
 
 /** A wallet write the service worker is running or just finished (popup can close meanwhile). */

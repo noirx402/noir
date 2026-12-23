@@ -7,7 +7,8 @@ const CODES: Record<keyof NoirContracts, Record<number, string>> = {
   paymentEscrow: {
     1: 'AlreadyInitialized', 2: 'InsufficientBalance', 3: 'AgentNotAuthorized', 4: 'NotDeviceOwner',
     5: 'NothingToClaim', 6: 'DuplicateAuth', 7: 'AgentStillActive', 8: 'DeviceNotRegistered',
-    9: 'InvalidAsset', 10: 'InvalidRecipient', 11: 'InvalidAmount',
+    9: 'InvalidAsset', 10: 'InvalidRecipient', 11: 'InvalidAmount', 12: 'PeriodCapExceeded',
+    13: 'Overflow', 14: 'NonceTooFar',
   },
 }
 

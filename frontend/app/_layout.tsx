@@ -1,6 +1,7 @@
 import '../global.css'
 import 'react-native-get-random-values'
 import 'expo-crypto'
+import { guardedPath, isUnlocked, lockSession, rememberRoute, routeRedirect, takeRememberedRoute, walletStage } from '@/services/session'
 import { Buffer } from 'buffer'
 
 if (typeof global.Buffer === 'undefined') {
@@ -37,13 +38,14 @@ if (typeof (global as any).EventTarget === 'undefined') {
   ;(global as any).EventTarget = EventTargetPolyfill as any
 }
 
-import { useEffect, useState, useRef, useCallback } from 'react'
-import { Stack, useRouter, usePathname } from 'expo-router'
+import { useEffect, useState, useRef } from 'react'
+import { Stack, useRouter, usePathname, useSegments, useGlobalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
-import { StyleSheet, AppState, Linking, Alert, AppStateStatus } from 'react-native'
+import { StyleSheet, AppState, Linking, View, AppStateStatus } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import * as SplashScreen from 'expo-splash-screen'
+import { useFonts } from 'expo-font'
 import * as Notifications from 'expo-notifications'
 import { nfcService } from '@/services/nfc'
 import { useAppStore } from '@/store/useAppStore'
@@ -53,57 +55,69 @@ import { isDeviceAuthInProgress } from '@/services/biometrics'
 import { ToastProvider } from '@/components/ToastProvider'
 import { PopupHost } from '@/components/popup/Popup'
 import { Device } from '@/types'
-import NetInfo from '@react-native-community/netinfo'
 import { logger } from '@/lib/logger'
 import { Colors } from '@/constants/theme'
 import { checkIncomingPayments, initNotifications, registerPaymentBackgroundTask, startBackgroundPolling } from '@/services/paymentNotifier'
+import { startOwnerRelay } from '@/services/ownerRelay'
 import { startTxMonitor, stopTxMonitor } from '@/services/txMonitor'
+import { hasPassword, passwordKnown } from '@/services/appPassword'
+import { walletService } from '@/services/wallet'
+import { ensureActiveListed } from '@/services/accounts'
+import { resetTo } from '@/lib/resetTo'
 
 SplashScreen.preventAutoHideAsync()
+
+/** Wallet keys are on this phone, even if the app's saved state was lost. */
+let keysOnPhone = false
+const currentStage = () =>
+  walletStage({ onboarded: useAppStore.getState().isOnboarded, password: passwordKnown(), hasKeys: keysOnPhone })
+
+let alertsAsked = false
+/** Payment alerts. Asked for on Home, once there is a wallet to alert about. */
+async function enableAlerts(): Promise<void> {
+  if (alertsAsked) return
+  alertsAsked = true
+  try {
+    await initNotifications()
+    const { status } = await Notifications.requestPermissionsAsync()
+    if (status !== 'granted') return
+    // Received-payment alerts: record where each account is now, then
+    // keep watching while backgrounded (poll) and closed (background task).
+    void checkIncomingPayments()
+    void registerPaymentBackgroundTask()
+    const token = await Notifications.getExpoPushTokenAsync()
+    await apiService.registerPushToken(token.data)
+  } catch {
+    // Deliberately silent: push notifications are an enhancement, and a
+    // denied permission is a user choice, not a fault to report back.
+  }
+}
 
 export default function RootLayout() {
   const router = useRouter()
   const [ready, setReady] = useState(false)
+  // Brand face for titles and balances (Type.* in constants/designTokens). If
+  // it isn't loaded, Android silently draws those styles in the system font.
+  const [fontsLoaded, fontError] = useFonts({
+    'Jost-Regular': require('../assets/fonts/Jost-Regular.ttf'),
+    'Jost-Medium': require('../assets/fonts/Jost-Medium.ttf'),
+    'Jost-SemiBold': require('../assets/fonts/Jost-SemiBold.ttf'),
+  })
+  // A failed load still lets the app render rather than hang on the splash.
+  const fontsReady = fontsLoaded || !!fontError
   const setNfcSupported = useAppStore((s) => s.setNfcSupported)
   const setNfcUnavailableReason = useAppStore((s) => s.setNfcUnavailableReason)
-  const pendingPayments = useAppStore((s) => s.pendingPayments)
-  const removePendingPayment = useAppStore((s) => s.removePendingPayment)
-  const addTransaction = useAppStore((s) => s.addTransaction)
   const security = useAppStore((s) => s.security)
   const appStateRef = useRef(AppState.currentState)
-
-  const flushPendingPayments = useCallback(async () => {
-    if (pendingPayments.length === 0) return
-    try {
-      const result = await apiService.batchPayments(pendingPayments)
-      if (result.processed > 0) {
-        for (const p of pendingPayments) {
-          addTransaction({
-            id: p.id,
-            stellarTxHash: null,
-            merchantId: 'offline',
-            merchantName: 'Offline Payment',
-            userId: 'local',
-            deviceId: p.rawDeviceUid,
-            amountCents: p.amountCents,
-            assetCode: p.assetCode,
-            status: 'confirmed',
-            errorMessage: null,
-            createdAt: p.createdAt,
-          })
-          removePendingPayment(p.id)
-        }
-      }
-    } catch {
-      // Deliberately silent: nothing is lost. A failed flush leaves every
-      // payment in the queue and the next reconnect retries it. The user has
-      // no action to take, and this fires in the background.
-    }
-  }, [pendingPayments, removePendingPayment, addTransaction])
 
   useEffect(() => {
     async function init() {
       await useAppStore.persist.rehydrate()
+      // What the route guard needs, before any screen can mount. A failed read
+      // leaves the password "unknown", which the guard treats as locked.
+      await hasPassword().catch(() => {})
+      keysOnPhone = await walletService.loadKeys().then((k) => !!k, () => true)
+      await ensureActiveListed().catch(() => {})
       const nfcOk = await nfcService.isSupported()
       setNfcSupported(nfcOk)
       setNfcUnavailableReason(nfcOk ? null : await nfcService.unavailableReason())
@@ -167,7 +181,6 @@ export default function RootLayout() {
         try {
           const { devices } = useAppStore.getState()
           if (devices.length === 0) return
-          const { walletService } = await import('@/services/wallet')
           const keys = await walletService.loadKeys()
           if (!keys?.stellarSecret) return
           const results = await x402.syncAgentRegistrations({ walletSecret: keys.stellarSecret, devices })
@@ -180,49 +193,24 @@ export default function RootLayout() {
         }
       })()
 
-      // Push notification registration
-      try {
-        await initNotifications()
-        const { status } = await Notifications.requestPermissionsAsync()
-        if (status === 'granted') {
-          // Received-payment alerts: record where each account is now, then
-          // keep watching while backgrounded (poll) and closed (background task).
-          void checkIncomingPayments()
-          void registerPaymentBackgroundTask()
-          const token = await Notifications.getExpoPushTokenAsync()
-          await apiService.registerPushToken(token.data)
-        }
-      } catch {
-        // Deliberately silent: push notifications are an enhancement, and a
-        // denied permission is a user choice, not a fault to report back.
-      }
-
       setReady(true)
     }
     init()
   }, [])
 
-  // Hide the native splash as soon as the store is ready — fonts load in the
-  // background behind the custom animated splash (index.tsx).
+  // Hide the native splash once the store and the brand fonts are ready, so
+  // titles never flash in the system font first.
   useEffect(() => {
-    if (ready) SplashScreen.hideAsync()
-  }, [ready])
+    if (ready && fontsReady) SplashScreen.hideAsync()
+  }, [ready, fontsReady])
 
   // Received-payment alerts while the app is in the background but still running.
   useEffect(() => startBackgroundPolling(), [])
+  // Taps on this phone's cards at another phone (payment-request relay).
+  useEffect(() => startOwnerRelay(), [])
 
   // Tap and QR payments are queued with a hash; this confirms or fails them once the ledger closes.
   useEffect(() => { startTxMonitor(); return stopTxMonitor }, [])
-
-  // Connectivity listener: flush pending payments on reconnect
-  useEffect(() => {
-    const unsubscribe = NetInfo.addEventListener((state) => {
-      if (state.isConnected && state.isInternetReachable !== false) {
-        flushPendingPayments()
-      }
-    })
-    return () => unsubscribe()
-  }, [flushPendingPayments])
 
   // Deep linking
   useEffect(() => {
@@ -236,16 +224,38 @@ export default function RootLayout() {
     return () => subscription.remove()
   }, [])
 
+  // Route guard: a link or notification can open any screen at any time, also
+  // over the lock screen. services/session.ts decides what each stage of the
+  // wallet may show; anything else is covered at once and sent where it belongs.
+  const pathname = usePathname()
+  const segments = useSegments()
+  const guardPath = guardedPath(pathname, segments)
+  const guardParams = useRef<Record<string, string | string[] | undefined>>({})
+  guardParams.current = useGlobalSearchParams()
+  const redirect = ready && fontsReady ? routeRedirect(guardPath, currentStage(), isUnlocked()) : null
+  useEffect(() => {
+    // The Stack mounts only when both are ready; navigating earlier throws.
+    if (!ready || !fontsReady) return
+    const stage = currentStage()
+    const to = routeRedirect(guardPath, stage, isUnlocked())
+    if (to) {
+      // A link opened the app on this screen: come back to it after unlocking.
+      if (to === '/lock' && stage === 'complete') rememberRoute(guardPath, guardParams.current)
+      resetTo(router, to)
+      return
+    }
+    if (stage !== 'complete' || !isUnlocked() || !guardPath.startsWith('/(tabs)')) return
+    void enableAlerts()
+    const next = takeRememberedRoute()
+    if (next) router.push(next as never)
+  }, [ready, fontsReady, guardPath, router])
+
   // Auto-lock: decided on RETURN to the foreground, never by a timer firing
   // while the app is in use. Leaving the app records a timestamp; coming back
   // after more than `backgroundLockTimeoutSec` shows the lock. The system
   // unlock sheet itself backgrounds the app on Android, so that round-trip is
-  // ignored, as is anything before onboarding or while already on /lock or
-  // setting up a password.
+  // ignored, as is anything before setup is finished or already locked.
   const backgroundedAtRef = useRef<number | null>(null)
-  const pathname = usePathname()
-  const pathnameRef = useRef(pathname)
-  pathnameRef.current = pathname
   useEffect(() => {
     const handleAppState = (nextState: AppStateStatus) => {
       const prev = appStateRef.current
@@ -260,18 +270,16 @@ export default function RootLayout() {
 
       const awayMs = Date.now() - backgroundedAtRef.current
       backgroundedAtRef.current = null
-      const { isOnboarded } = useAppStore.getState()
-      const path = pathnameRef.current
-      const onLockOrSetup = path === '/lock' || path === '/' || path.startsWith('/onboarding') || path === '/setup-profile' || path === '/create-password'
-      if (isOnboarded && !onLockOrSetup && awayMs >= security.backgroundLockTimeoutSec * 1000) {
-        router.replace('/lock')
+      if (currentStage() === 'complete' && isUnlocked() && awayMs >= security.backgroundLockTimeoutSec * 1000) {
+        lockSession()
+        resetTo(router, '/lock')
       }
     }
     const subscription = AppState.addEventListener('change', handleAppState)
     return () => subscription.remove()
   }, [security.backgroundLockTimeoutSec, router])
 
-  if (!ready) return null
+  if (!ready || !fontsReady) return null
 
   return (
     <GestureHandlerRootView style={styles.root}>
@@ -287,7 +295,6 @@ export default function RootLayout() {
         <Stack.Screen name="send" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="receive" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="scan-qr" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
-        <Stack.Screen name="fiat" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="transactions" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="transaction/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />
@@ -297,11 +304,16 @@ export default function RootLayout() {
         <Stack.Screen name="settings/security" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings/notifications" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="agent/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="token/add" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="token/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="agent-fund/[id]" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="card-proof/[id]" />
         <Stack.Screen name="setup-profile" options={{ animation: 'slide_from_right', gestureEnabled: false }} />
         <Stack.Screen name="link-device" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="receipt" options={{ animation: 'fade', gestureEnabled: false }} />
       </Stack>
+      {/* Never show or accept taps on a screen the guard is about to leave. */}
+      {redirect ? <View style={styles.cover} /> : null}
       <PopupHost />
       </ToastProvider>
       </SafeAreaProvider>
@@ -311,4 +323,5 @@ export default function RootLayout() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.surfaceBg },
+  cover: { ...StyleSheet.absoluteFill, backgroundColor: Colors.surfaceBg },
 })

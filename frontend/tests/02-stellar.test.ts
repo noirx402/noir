@@ -107,6 +107,35 @@ describe('stellarService.getPaymentHistory', () => {
     expect(txs[3]).toMatchObject({ direction: 'in', amountCents: 1000000 })
   })
 
+  it('shows a swap (path payment to self) with what was spent and what came back', async () => {
+    const { Keypair } = await import('@stellar/stellar-sdk')
+    const { stellarService } = await import('@/services/stellar-service')
+    const { formatSwapPair, formatSignedAmount, formatSwapSpent, txTitle } = await import('@/lib/txFormat')
+    const me = Keypair.random().publicKey()
+    const other = Keypair.random().publicKey()
+    const builder: any = {
+      forAccount: () => builder, order: () => builder, limit: () => builder, join: () => builder,
+      call: async () => ({ records: [
+        { id: 's1', type: 'path_payment_strict_send', from: me, to: me, amount: '10.6900000', asset_type: 'credit_alphanum4', asset_code: 'USDC', source_amount: '5.0000000', source_asset_type: 'native', transaction_hash: 'hs', created_at: '2026-12-22T05:00:00Z' },
+        { id: 's2', type: 'path_payment_strict_receive', from: me, to: other, amount: '2.0000000', asset_type: 'credit_alphanum4', asset_code: 'USDC', source_amount: '9.5000000', source_asset_type: 'native', transaction_hash: 'hp', created_at: '2026-12-22T04:00:00Z' },
+        { id: 's3', type: 'payment', from: me, to: other, amount: '0.0015000', asset_type: 'native', transaction_hash: 'hx', created_at: '2026-12-22T03:00:00Z' },
+      ] }),
+    }
+    ;(stellarService as any).horizon = { payments: () => builder }
+    const [swap, pathOut, tiny] = await stellarService.getPaymentHistory(me)
+    expect(txTitle(swap)).toBe('XLM → USDC')
+    expect(swap.assetCode).toBe('USDC')
+    expect(swap.swapFrom).toEqual({ amountCents: 500, assetCode: 'XLM' })
+    expect(formatSwapPair(swap)).toBe('5.00 XLM → 10.69 USDC')
+    expect(formatSignedAmount(swap)).toBe('+10.69 USDC')
+    expect(formatSwapSpent(swap)).toBe('−5.00 XLM')
+    // Paying someone through a path spends the source asset.
+    expect(pathOut).toMatchObject({ direction: 'out', assetCode: 'XLM', amountCents: 950, merchantId: other })
+    expect(pathOut.swapFrom).toBeUndefined()
+    // A tiny payment keeps its decimals instead of reading as 0.00.
+    expect(formatSignedAmount(tiny)).toBe('−0.0015 XLM')
+  })
+
   it('returns [] for an unfunded account (404)', async () => {
     const { stellarService } = await import('@/services/stellar-service')
     const builder: any = {
@@ -118,10 +147,11 @@ describe('stellarService.getPaymentHistory', () => {
   })
 })
 
-// A transient Horizon failure must not be cached as a 0 XLM balance —
-// escrow funding pre-checks the balance and would wrongly refuse.
-describe('StellarService balance cache', () => {
-  it('does not cache failures and can be invalidated after a send', async () => {
+// A transient Horizon failure must not read as (or be cached as) a 0 XLM
+// balance — escrow funding pre-checks the balance and would wrongly refuse,
+// and Home would show an empty wallet.
+describe('StellarService balance reads', () => {
+  it('throws on a failure, does not cache it, and can be invalidated after a send', async () => {
     const { StellarService } = await import('@/services/stellar-service')
     const svc = new StellarService({ network: 'testnet' })
     const pub = Keypair.random().publicKey()
@@ -131,12 +161,42 @@ describe('StellarService balance cache', () => {
       .mockResolvedValueOnce({ balances: [{ asset_type: 'native', balance: '75.0' }], subentry_count: 0 })
     ;(svc as any).horizon.loadAccount = load
 
-    expect((await svc.getBalance(pub)).xlm).toBe(0)     // failure → fallback, not cached
-    expect((await svc.getBalance(pub)).xlm).toBe(100)   // refetched
-    expect((await svc.getBalance(pub)).xlm).toBe(100)   // served from cache
+    await expect(svc.getBalanceStrict(pub)).rejects.toThrow('socket hang up') // failure → error, not 0
+    expect((await svc.getBalanceStrict(pub)).xlm).toBe(100)   // refetched
+    expect((await svc.getBalanceStrict(pub)).xlm).toBe(100)   // served from cache
     svc.invalidateBalance(pub)
-    expect((await svc.getBalance(pub)).xlm).toBe(75)    // fresh after invalidation
+    expect((await svc.getBalanceStrict(pub)).xlm).toBe(75)    // fresh after invalidation
     expect(load).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads a never-funded account (404) as a real 0', async () => {
+    const { StellarService } = await import('@/services/stellar-service')
+    const svc = new StellarService({ network: 'testnet' })
+    ;(svc as any).horizon.loadAccount = vi.fn().mockRejectedValue(Object.assign(new Error('nf'), { response: { status: 404 } }))
+    expect(await svc.getBalanceStrict(Keypair.random().publicKey())).toEqual({ xlm: 0, subentryCount: 0, tokens: [] })
+  })
+
+  it('has no lenient getBalance that turns errors into 0', async () => {
+    const { StellarService } = await import('@/services/stellar-service')
+    expect((new StellarService({ network: 'testnet' }) as any).getBalance).toBeUndefined()
+  })
+
+  it('a rejected loadAccount leaves the stored balance unchanged', async () => {
+    const { stellarService } = await import('@/services/stellar-service')
+    const { useAppStore } = await import('@/store/useAppStore')
+    const { refreshStoredBalance } = await import('@/lib/refreshBalance')
+    const pub = Keypair.random().publicKey()
+    const stored = { xlm: 42, subentryCount: 1, tokens: [{ code: 'USDC', issuer: 'GISSUER', balance: '7.0000000' } as any] }
+    useAppStore.getState().setBalance(stored)
+    const horizon = (stellarService as any).horizon
+    const original = horizon.loadAccount
+    horizon.loadAccount = vi.fn().mockRejectedValue(Object.assign(new Error('timeout'), { response: { status: 504 } }))
+    try {
+      expect(await refreshStoredBalance(pub)).toBe(false)
+      expect(useAppStore.getState().balance).toEqual(stored)
+    } finally {
+      horizon.loadAccount = original
+    }
   })
 })
 

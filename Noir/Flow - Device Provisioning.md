@@ -16,7 +16,7 @@ How a hardware tag becomes a payment-ready device. See [[Noir Wallet]].
    - Asset: native XLM (SAC)
    `buildAgentPolicy` converts to stroops + unix seconds and rejects values the contract would reject (`InvalidPolicy`).
 6. [[x402]] agent wallet derived (one HD index per card)
-7. Owner signs [[DeviceRegistry]] `register(wallet, device_hash, agent)` then [[AgentRegistry]] `register_agent(wallet, device_hash, agent, max_amount, asset, expires_at)` — one shared source account, reads first so already-done steps are skipped
+7. Owner signs [[DeviceRegistry]] `register(wallet, device_hash, agent)` then [[AgentRegistry]] `register_agent(wallet, device_hash, agent, max_amount, asset, expires_at, period_secs, period_cap)` — one shared source account, reads first so already-done steps are skipped
 8. Device linked + agent authorized → fund escrow ([[Flow - Escrow Payment]]) → ready for [[Flow - Tap to Pay]]
 
 Error codes differ per contract: device_registry `#4` = AlreadyRegistered, agent_registry `#3` = AlreadyRegistered but `#4` = InvalidPolicy (surfaced to the user, never swallowed). User-facing text lives in `frontend/src/domain/contractErrors.ts`.

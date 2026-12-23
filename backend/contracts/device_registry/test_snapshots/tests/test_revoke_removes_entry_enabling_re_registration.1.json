@@ -38,7 +38,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "bytes": "7d6313d36943c186fb4ee44f474aba71d01c1934f21ad3a02f089c420027d11d"
+                  "bytes": "dfe5f50bb488e6db62479f265cf2cb7cc3f5e39d38fd8c9493d7cf99e86d0c75"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
@@ -63,7 +63,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "bytes": "7d6313d36943c186fb4ee44f474aba71d01c1934f21ad3a02f089c420027d11d"
+                  "bytes": "dfe5f50bb488e6db62479f265cf2cb7cc3f5e39d38fd8c9493d7cf99e86d0c75"
                 }
               ]
             }
@@ -87,7 +87,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                 },
                 {
-                  "bytes": "7d6313d36943c186fb4ee44f474aba71d01c1934f21ad3a02f089c420027d11d"
+                  "bytes": "dfe5f50bb488e6db62479f265cf2cb7cc3f5e39d38fd8c9493d7cf99e86d0c75"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
@@ -122,34 +122,10 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Admin"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 4095
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "key": {
-                "vec": [
-                  {
                     "symbol": "Device"
                   },
                   {
-                    "bytes": "7d6313d36943c186fb4ee44f474aba71d01c1934f21ad3a02f089c420027d11d"
+                    "bytes": "dfe5f50bb488e6db62479f265cf2cb7cc3f5e39d38fd8c9493d7cf99e86d0c75"
                   }
                 ]
               },
@@ -194,7 +170,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       },
       {
         "entry": {
@@ -218,13 +194,13 @@
               },
               "durability": "persistent",
               "val": {
-                "bytes": "7d6313d36943c186fb4ee44f474aba71d01c1934f21ad3a02f089c420027d11d"
+                "bytes": "dfe5f50bb488e6db62479f265cf2cb7cc3f5e39d38fd8c9493d7cf99e86d0c75"
               }
             }
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       },
       {
         "entry": {
@@ -251,7 +227,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       },
       {
         "entry": {
@@ -267,14 +243,27 @@
                   "executable": {
                     "wasm": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                   },
-                  "storage": null
+                  "storage": [
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Admin"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       },
       {
         "entry": {
@@ -368,7 +357,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 518400
       }
     ]
   },

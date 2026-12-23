@@ -4,13 +4,15 @@ import { View, Text, Animated, Easing, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { DesignTokens } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius } from '@/constants/theme'
+import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts, FontScaleCap } from '@/constants/theme'
 
 interface ReadyToTapIndicatorProps {
   amount: string
   isActive: boolean
   state?: 'idle' | 'active' | 'processing' | 'success' | 'error'
   onTapDetected?: () => void
+  /** Side of the radar stage in dp (default 140); scale it with the screen. */
+  size?: number
   testID?: string
 }
 
@@ -19,8 +21,13 @@ export function ReadyToTapIndicator({
   isActive,
   state = 'idle',
   onTapDetected,
+  size = 140,
   testID,
 }: ReadyToTapIndicatorProps) {
+  const stage = { width: size, height: size }
+  const center = Math.round(size * 0.46)
+  // The rotating dots ride just inside the outer ring.
+  const dotOrbit = Math.round(size / 2 - 15)
   const pulseAnim = useRef(new Animated.Value(1)).current
   const rotateAnim = useRef(new Animated.Value(0)).current
   const glowAnim = useRef(new Animated.Value(0)).current
@@ -180,13 +187,13 @@ export function ReadyToTapIndicator({
   const getStatusText = () => {
     switch (state) {
       case 'success':
-        return 'Payment Successful'
+        return 'Payment successful'
       case 'error':
-        return 'Payment Failed'
+        return 'Payment failed'
       case 'processing':
-        return 'Processing...'
+        return 'Processing…'
       case 'active':
-        return 'Ready to Tap'
+        return 'Ready to tap'
       default:
         return 'Enter an amount'
     }
@@ -199,12 +206,13 @@ export function ReadyToTapIndicator({
       accessibilityLabel={`${getStatusText()}. Amount: ${amount || 'None'}`}
       accessibilityLiveRegion="polite"
     >
-      <View style={styles.radarWrap}>
+      <View style={[styles.radarWrap, stage]}>
         {/* Outer Pulsing Ring */}
         {(isActive || state === 'processing') && (
           <Animated.View
             style={[
               styles.radarOuter,
+              stage,
               {
                 transform: [{ scale: pulseAnim }],
                 opacity: glowOpacity,
@@ -219,6 +227,7 @@ export function ReadyToTapIndicator({
           <Animated.View
             style={[
               styles.radarRing,
+              stage,
               { transform: [{ rotate: rotateInterpolate }] },
             ]}
           >
@@ -229,7 +238,7 @@ export function ReadyToTapIndicator({
                   styles.radarDot,
                   {
                     backgroundColor: getIconColor(),
-                    transform: [{ rotate: `${deg}deg` }, { translateY: -55 }],
+                    transform: [{ rotate: `${deg}deg` }, { translateY: -dotOrbit }],
                   },
                 ]}
               />
@@ -242,7 +251,9 @@ export function ReadyToTapIndicator({
           style={[
             styles.radarCenter,
             {
-              backgroundColor: colorWithOpacity(getIconColor(), 0.1),
+              width: center,
+              height: center,
+              borderColor: colorWithOpacity(getIconColor(), 0.35),
               transform: [{ scale: successScale }],
             },
             (state === 'success' || state === 'error') && {
@@ -258,6 +269,9 @@ export function ReadyToTapIndicator({
       <Text
         style={[styles.amountLabel, state === 'error' && { color: Colors.danger }]}
         accessibilityRole="text"
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        maxFontSizeMultiplier={FontScaleCap.display}
       >
         {amount || '₱0.00'}
       </Text>
@@ -279,27 +293,23 @@ export function ReadyToTapIndicator({
 
 const styles = StyleSheet.create({
   container: {
+    alignSelf: 'stretch',
     alignItems: 'center',
     paddingVertical: Spacing.xl,
+    paddingHorizontal: 20,
   },
   radarWrap: {
-    width: 140,
-    height: 140,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.lg,
   },
   radarOuter: {
     position: 'absolute',
-    width: 140,
-    height: 140,
     borderRadius: BorderRadius.full,
     borderWidth: 2,
   },
   radarRing: {
     position: 'absolute',
-    width: 140,
-    height: 140,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -310,25 +320,26 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
     opacity: DesignTokens.opacity.strong,
   },
+  // A hairline ring around the icon, no tinted fill (DESIGN.md §6 icons).
   radarCenter: {
-    width: 64,
-    height: 64,
     borderRadius: BorderRadius.full,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.borderGrey,
   },
   amountLabel: {
+    maxWidth: '100%',
+    fontWeight: '600',
     fontSize: FontSize.xxxl,
     color: Colors.white,
-    fontWeight: FontWeight.heavy,
+    fontVariant: ['tabular-nums'],
     lineHeight: FontSize.xxxl * DesignTokens.typography.lineHeight.tight,
   },
   statusText: {
     fontSize: FontSize.md,
     fontWeight: FontWeight.medium,
     marginTop: Spacing.sm,
+    textAlign: 'center',
   },
   statusTextBlink: {
     opacity: 0.7,

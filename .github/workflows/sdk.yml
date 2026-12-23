@@ -15,6 +15,11 @@ on:
       - 'scripts/tests/propagate-contract-ids.sh'
       - '.github/workflows/sdk.yml'
 
+# Least privilege: these jobs only read the repo (cache/artifacts use their own
+# scopes). Jobs that need more must ask for it themselves.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Agent SDK + REST gateway

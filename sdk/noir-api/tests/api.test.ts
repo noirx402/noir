@@ -15,9 +15,11 @@ const prepared: { source: string; op: NoirOperation }[] = []
 const client: NoirApiClient = {
   config: TESTNET,
   getDeviceOwner: async (h) => (h === HASH ? G : null),
-  getPolicy: async (h) => (h === HASH ? { agent: G, maxAmount: 50_000_000n, asset: C, expiresAt: null } : null),
+  getPolicy: async (h) => (h === HASH ? { agent: G, maxAmount: 50_000_000n, asset: C, expiresAt: null, periodSecs: 86_400, periodCap: 500_000_000n } : null),
+  getPeriodRemaining: async () => ({ remaining: 200_000_000n, resetsAt: new Date('2030-01-02T00:00:00Z') }),
   getEscrowBalance: async () => 123n,
   getPendingBalance: async () => 7n,
+  getPendingCount: async () => 2,
   listDevices: async () => [HASH],
   checkPayment: async (p) => (p.amount > 50_000_000n ? { ok: false, reason: 'over_limit' } : { ok: true }),
   prepare: async (source, op) => { prepared.push({ source, op }); return 'AAAA-unsigned' },
@@ -102,8 +104,13 @@ describe('reads', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       deviceHash: HASH, owner: G, escrowBalance: '123',
-      policy: { agent: G, maxAmount: '50000000', asset: C, expiresAt: null },
+      policy: { agent: G, maxAmount: '50000000', asset: C, expiresAt: null, periodSecs: 86400, periodCap: '500000000' },
     })
+  })
+  it('returns what the card can still pay today', async () => {
+    const res = await call(`/v1/devices/${HASH}/period`, readOnly.key)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ agent: G, remaining: '200000000', resetsAt: '2030-01-02T00:00:00.000Z' })
   })
   it('404s an unknown device and 400s a bad hash', async () => {
     expect((await call(`/v1/devices/${'cd'.repeat(32)}`, readOnly.key)).status).toBe(404)
@@ -128,12 +135,12 @@ describe('reads', () => {
 describe('transactions', () => {
   it('prepares an unsigned transaction from JSON', async () => {
     const res = await post('/v1/transactions/prepare', full.key, {
-      source: G, operation: { kind: 'registerAgent', deviceHash: HASH, agent: G, asset: C, maxAmount: '5', expiresAt: '2030-01-01T00:00:00Z' },
+      source: G, operation: { kind: 'registerAgent', deviceHash: HASH, agent: G, asset: C, maxAmount: '5', expiresAt: '2030-01-01T00:00:00Z', periodSecs: 86400, periodCap: '50' },
     })
     expect(res.status).toBe(200)
     expect((await res.json()).xdr).toBe('AAAA-unsigned')
     const last = prepared.at(-1)!
-    expect(last.op).toMatchObject({ kind: 'registerAgent', maxAmount: 5n })
+    expect(last.op).toMatchObject({ kind: 'registerAgent', maxAmount: 5n, periodSecs: 86400, periodCap: 50n })
   })
   it('rejects an unknown operation kind', async () => {
     const res = await post('/v1/transactions/prepare', full.key, { source: G, operation: { kind: 'drain' } })

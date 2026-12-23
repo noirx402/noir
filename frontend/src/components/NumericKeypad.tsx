@@ -1,12 +1,10 @@
-import { View, Text, StyleSheet, Platform, Dimensions } from 'react-native'
+import { useLayoutEffect, useRef } from 'react'
+import { View, Text, StyleSheet, Platform, useWindowDimensions } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
-import { DesignTokens } from '@/constants/designTokens'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, FontScaleCap, Fonts } from '@/constants/theme'
+import { Colors, Spacing, FontScaleCap, Type } from '@/constants/theme'
 import { applyKeypadKey, type KeypadKey } from '@/lib/keypadInput'
-
-const SCREEN_WIDTH = Dimensions.get('window').width
 
 interface NumericKeypadProps {
   value: string
@@ -44,8 +42,31 @@ export function NumericKeypad({
   allowDecimal = false,
 }: NumericKeypadProps) {
   const keys = [...digitRows, [allowDecimal ? '.' : 'clear', '0', 'backspace']]
+  // Short screens (< 700dp tall, e.g. a 360×640 phone with the nav bar) get
+  // 52dp keys so the amount, keypad and button all fit without scrolling.
+  const { height: windowHeight } = useWindowDimensions()
+  const keyHeight = windowHeight < 700 ? 52 : windowHeight < 780 ? 56 : 60
+  // Two quick taps can land before the first one re-renders. Building on the
+  // last value sent, not the last one drawn, keeps both digits.
+  // A re-render can carry a value from an earlier tap (fast taps queue several
+  // renders): skip values this keypad sent and has since moved past. Any other
+  // value came from outside (Max, a cleared form) and replaces ours.
+  const latest = useRef(value)
+  const pending = useRef<string[]>([])
+  useLayoutEffect(() => {
+    const i = pending.current.indexOf(value)
+    if (i === -1) { pending.current = []; latest.current = value; return }
+    pending.current = pending.current.slice(i + 1)
+    if (pending.current.length === 0) latest.current = value
+  }, [value])
+  const change = (next: string) => {
+    latest.current = next
+    pending.current.push(next)
+    onChangeValue(next)
+  }
   const handlePress = (key: string) => {
     if (disabled) return
+    const current = latest.current
 
     // Haptic feedback
     if (hapticFeedback && Platform.OS !== 'web') {
@@ -57,19 +78,19 @@ export function NumericKeypad({
     }
 
     if (allowDecimal) {
-      onChangeValue(applyKeypadKey(value, key as KeypadKey, { maxDigits }))
+      change(applyKeypadKey(current, key as KeypadKey, { maxDigits }))
       return
     }
     if (key === 'clear') {
-      onChangeValue('')
+      change('')
       return
     }
     if (key === 'backspace') {
-      onChangeValue(value.slice(0, -1))
+      change(current.slice(0, -1))
       return
     }
-    if (value.length >= maxDigits) return
-    onChangeValue(value + key)
+    if (current.length >= maxDigits) return
+    change(current + key)
   }
 
   return (
@@ -81,7 +102,7 @@ export function NumericKeypad({
               return (
                 <PressableScale
                   key={key}
-                  style={[styles.key, styles.specialKey]}
+                  style={[styles.key, { height: keyHeight }, styles.specialKey]}
                   onPress={() => handlePress(key)}
                   disabled={disabled}
                   accessibilityRole="button"
@@ -98,7 +119,7 @@ export function NumericKeypad({
               return (
                 <PressableScale
                   key={key}
-                  style={styles.key}
+                  style={[styles.key, { height: keyHeight }]}
                   onPress={() => handlePress(key)}
                   disabled={disabled}
                   accessibilityRole="button"
@@ -113,21 +134,21 @@ export function NumericKeypad({
               return (
                 <PressableScale
                   key={key}
-                  style={styles.key}
+                  style={[styles.key, { height: keyHeight }]}
                   onPress={() => handlePress(key)}
                   disabled={disabled}
                   accessibilityRole="button"
                   accessibilityLabel="Delete last digit"
                   accessibilityState={{ disabled }}
                 >
-                  <Ionicons name="backspace-outline" size={24} color={Colors.white} />
+                  <Ionicons name="backspace-outline" size={26} color={Colors.white} />
                 </PressableScale>
               )
             }
             return (
               <PressableScale
                 key={key}
-                style={styles.key}
+                style={[styles.key, { height: keyHeight }]}
                 onPress={() => handlePress(key)}
                 disabled={disabled}
                 accessibilityRole="button"
@@ -164,15 +185,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // iOS keypad digits: system font, large and regular weight.
   keyText: {
-    fontFamily: Fonts.displayMd,
-    fontSize: 26,
+    fontSize: 28,
+    fontWeight: '400',
     color: Colors.white,
+    fontVariant: ['tabular-nums'],
   },
   specialKey: {},
   specialKeyText: {
-    fontSize: FontSize.sm,
-    color: Colors.mutedWhite,
-    fontWeight: FontWeight.medium,
+    ...Type.subhead,
+    fontWeight: '500',
+    color: Colors.labelSecondary,
   },
 })

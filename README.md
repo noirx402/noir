@@ -9,18 +9,18 @@ Tap any NFC tag, RFID sticker, or wearable to pay — no app opens, no confirmat
 
 [![Stellar](https://img.shields.io/badge/Stellar-testnet-blue?logo=stellar&logoColor=white)](https://stellar.expert/explorer/testnet)
 [![Soroban](https://img.shields.io/badge/Soroban-3%20contracts-blueviolet)](backend/contracts/)
-[![Tests](https://img.shields.io/badge/tests-60%20contract%20%7C%20306%20app-brightgreen)](#run-tests)
+[![Tests](https://img.shields.io/badge/tests-88%20contract%20%7C%20431%20app-brightgreen)](#run-tests)
 [![React Native](https://img.shields.io/badge/React%20Native-Expo%2057-61DAFB?logo=expo&logoColor=white)](frontend/)
 [![Rust](https://img.shields.io/badge/Rust-nightly-orange?logo=rust&logoColor=white)](backend/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](frontend/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Docs](docs/README.md) · [View Pitch Deck](ppt/Noir-Wallet-Pitch.pptx) · [Architecture](docs/architecture.md) · [Stellar Dev Guide](docs/stellar-development-guide.md) · [Deployment Evidence](docs/Evidence/README.md) · [PR #10 — Week 1](https://github.com/noirx402/noir/pull/10) · [Run Locally](#getting-started)
+[Docs](docs/README.md) · [View Pitch Deck](ppt/Noir-Wallet-Pitch.pptx) · [Architecture](docs/architecture.md) · [Custody model](docs/custody.md) · [Stellar Dev Guide](docs/stellar-development-guide.md) · [Deployment Evidence](docs/Evidence/README.md) · [PR #10 — Week 1](https://github.com/noirx402/noir/pull/10) · [Run Locally](#getting-started)
 
 </div>
 
 > [!IMPORTANT]
-> Noir Wallet is **alpha software on Stellar Testnet**. The x402 tap-to-pay flow, escrow settlement, and constrained agent authorization are implemented and deployed. Mainnet contracts are deployed but **production settlement and PDAX fiat bridge integration are not yet live**. Treat testnet deployments as ephemeral — each redeploy is a clean slate with new contract IDs.
+> Noir Wallet is **alpha software on Stellar Testnet**. The x402 tap-to-pay flow, escrow settlement, and constrained agent authorization are implemented and deployed. Mainnet contracts are deployed but **production settlement is not yet live**. Noir is non-custodial and does not exchange pesos and crypto; see [docs/custody.md](docs/custody.md). Treat testnet deployments as ephemeral — each redeploy is a clean slate with new contract IDs.
 
 ## Screenshots
 
@@ -61,17 +61,21 @@ A world where:
 - Your wallet is your identity — linked to an RFID sticker, NFC card, or wearable
 - Payments happen without friction — no app, no confirmation, no delay
 - Settlement is instant — powered by Stellar consensus
-- Merchants settle in their preferred currency — via the PDAX fiat bridge
+- Users keep their own keys — Noir never holds funds or signs for anyone
 
 ## Key Features
 
 - **Zero-Interaction Payments**: Tap any RFID sticker, NFC card, or wearable to pay instantly
-- **x402 Protocol**: Wallet debited on hardware tap — no unlock, no app, no confirmation
+- **x402 Protocol**: A tap pays from the card's escrow within its on-chain policy; small taps need no confirmation, larger ones are approved on the owner's phone
 - **Stellar-Powered**: Fast, low-cost settlement via the Stellar network
+- **Multi-token wallet**: Hold, send and receive any Stellar token (USDC, EURC or any issuer) next to XLM; the issuer's domain is shown before you add one
 - **Soroban Smart Contracts**: `device_registry` for hardware-to-wallet mapping
 - **Wallet-Authorized Registration**: Device owners sign their own registration via `wallet.require_auth()`
-- **PDAX Fiat Bridge**: Optional PHP cash-out via PDAX integration
+- **Non-custodial**: Keys are created and held on the user's device; Noir's server never signs a payment ([custody model](docs/custody.md))
 - **Custom Agents**: Per-device agent wallets with independent balances
+- **Spending limits**: Per-payment cap, daily limit and expiry per card, enforced by the contracts; freeze a card in one tap
+- **Taps on any phone**: A card tapped on a merchant's phone is paid by the owner's phone through a signed payment request; the relay holds no keys ([custody model](docs/custody.md#a-card-tapped-on-someone-elses-phone))
+- **NTAG 424 DNA tap proofs**: Optional per-card check that a tap came from the real card ([NFC hardware](docs/nfc-hardware.md#tap-authenticity-with-ntag-424-dna-sun))
 - **NFC Provisioning**: Link new devices directly from the app
 - **Payment Notifications**: Get notified when your wallet or a card receives money, even with the app closed
 - **Dark Theme**: Premium noir aesthetic with gold accents
@@ -112,10 +116,9 @@ Mobile App / POS Terminal
                   v
            Stellar Network
                   |
-           ┌──────┴──────┐
-           v             v
-     Merchant claim   PDAX Fiat Bridge
-     (batch settle)   (PHP Cash-out)
+                  v
+           Merchant claim
+           (batch settle)
 ```
 
 ### Smart Contracts
@@ -126,20 +129,20 @@ Mobile App / POS Terminal
 | **agent_registry** | On-chain agent authorization per device — allows wallet owner to authorize a signing key for tap-to-pay | `wallet.require_auth()` | `backend/contracts/agent_registry/` |
 | **payment_escrow** | Escrow-based settlement — wallet pre-funds, agent authorizes payments instantly, merchants claim in batch | agent auth (via `agent_registry`) | `backend/contracts/payment_escrow/` |
 
-**Testnet Contract IDs** (redeployed 2026-10-24 — Week 4 security fixes live; security matrix [PASS](deploy-evidence/week4-security-matrix-20261024T131458Z.md)):
+**Testnet Contract IDs** (redeployed 2026-12-22 — escrow security-review fixes on top of the daily spending limit and `pay`; evidence [`deploy-testnet-20261222T070907Z.md`](deploy-evidence/deploy-testnet-20261222T070907Z.md)):
 
 | Contract | ID | WASM SHA-256 | Explorer |
 |----------|----|--------------|----------|
-| device_registry | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` | `f2c758eb…580d55` | [view](https://stellar.expert/explorer/testnet/contract/CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5) |
-| agent_registry | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` | `06402417…1c84ab` | [view](https://stellar.expert/explorer/testnet/contract/CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV) |
-| payment_escrow | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` | `e430f8ab…73a0a2` | [view](https://stellar.expert/explorer/testnet/contract/CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS) |
+| device_registry | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` | `a82859b5…f4fbe3` | [view](https://stellar.expert/explorer/testnet/contract/CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH) |
+| agent_registry | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` | `e846ef80…8f7a75` | [view](https://stellar.expert/explorer/testnet/contract/CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ) |
+| payment_escrow | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` | `1c05ec21…7a573a` | [view](https://stellar.expert/explorer/testnet/contract/CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S) |
 
-> **About redeployment:** each `./scripts/redeploy-contracts.sh` run deploys **fresh contract instances**, so every deploy produces **new contract IDs** — a redeploy is a clean slate, not an in-place upgrade (prior on-chain state on the old instances is abandoned). The script writes the authoritative IDs, WASM hashes, and init args to a timestamped evidence file in [`deploy-evidence/`](deploy-evidence/), and when run with `UPDATE_ENV=1` it also patches `frontend/.env`. The IDs above are from the latest run ([`deploy-evidence/deploy-testnet-20261024T131024Z.md`](deploy-evidence/deploy-testnet-20261024T131024Z.md)); explorer captures of all three contracts are in [`docs/Evidence/week4-security/`](docs/Evidence/week4-security/README.md), earlier screenshots in [`docs/Evidence/`](docs/Evidence/README.md).
+> **About redeployment:** each `./scripts/redeploy-contracts.sh` run deploys **fresh contract instances**, so every deploy produces **new contract IDs** — a redeploy is a clean slate, not an in-place upgrade (prior on-chain state on the old instances is abandoned). The script writes the authoritative IDs, WASM hashes, and init args to a timestamped evidence file in [`deploy-evidence/`](deploy-evidence/), and when run with `UPDATE_ENV=1` it also patches `frontend/.env`. The IDs above are from the latest run ([`deploy-evidence/deploy-testnet-20261222T070907Z.md`](deploy-evidence/deploy-testnet-20261222T070907Z.md)); explorer captures of all three contracts are in [`docs/Evidence/week4-security/`](docs/Evidence/week4-security/README.md), earlier screenshots in [`docs/Evidence/`](docs/Evidence/README.md).
 
 > Full deployment evidence (admin, init args, WASM hashes): [`deploy-evidence/`](deploy-evidence/).
 
 > [!NOTE]
-> These IDs run the Week 4 security fixes (cross-asset drain, agent hijack, revoked-device payment, expiring pending payments, unregistered-device funding). The guarded [live security matrix](docs/testing.md#live-security-matrix) passed all 20 outcomes against them, and the app's [live Testnet flow](deploy-evidence/week2-testnet-flow-20261024T131654Z.md) was re-run on them. The 2026-10-07 IDs are retired: they run pre-fix code, and old device links, policies and balances do not carry over. Details: [`docs/contracts.md`](docs/contracts.md#week-4-security-fixes) · [Week 4 evidence package](docs/evidence-package.md).
+> These IDs run the Week 4 security fixes, the daily limit, `pay`, and the 2026-12-22 escrow hardening ([details](docs/contracts.md#escrow-hardening-2026-12-22)). On 2026-12-22 the guarded [live security matrix](docs/testing.md#live-security-matrix) passed 19/19 against them ([report](deploy-evidence/week4-security-matrix-20261222T071955Z.md)), and the app's live Testnet suites passed: [USDC card](deploy-evidence/usdc-card-testnet-20261222T072521Z.md) 6/6, [Week 2 flow](deploy-evidence/week2-testnet-flow-20261222T073024Z.md) 5/5, [tokens](deploy-evidence/tokens-testnet-20261222T073208Z.md) 7/7. Older IDs are retired: old device links, policies and balances do not carry over. Details: [`docs/contracts.md`](docs/contracts.md#week-4-security-fixes) · [Week 4 evidence package](docs/evidence-package.md).
 
 **Mainnet Contract IDs** (deployed 2026-07-18):
 
@@ -223,7 +226,7 @@ noir/
 ├── models/                  # ML / design models
 ├── old/                     # Archived code (backward compat)
 ├── unused/                  # Parked, not-in-use components
-│   └── pdax-backend/        # PDAX fiat-bridge API server (parked — not wired into the app)
+│   └── pdax-backend/        # Former PDAX fiat-bridge server, kept for reference only; Noir does not exchange pesos and crypto
 └── contextimages/           # Design inspiration and moodboards
 ```
 
@@ -235,20 +238,20 @@ noir/
 4. A **signature prompt** appears with transaction details
 5. Tap **Sign** — the app SHA-256 hashes your tag UID, calls `device_registry.register()` on Soroban, and polls for confirmation
 6. x402 agent wallet is created and funded via Friendbot
-7. Wallet owner signs `agent_registry.register_agent()` to authorize the agent for this device
+7. Wallet owner signs `agent_registry.register_agent()` to authorize the agent for this device, with its per-payment cap, daily limit, asset and expiry
 8. Device is linked, agent authorized, and ready for tap-to-pay
 
 ## Escrow Payment Flow
 
 1. **Pre-fund:** Wallet owner deposits XLM into `payment_escrow` (one-time, per device)
-2. **Tap:** Agent reads NFC → SHA-256 hash → calls `payment_escrow.authorize(merchant, amount)` 
+2. **Tap:** Agent reads NFC → SHA-256 hash → calls `payment_escrow.authorize(merchant, amount)`; the contract checks the policy and the card's daily limit. If the card is tapped on a phone without its agent key, the merchant sends a signed payment request and the owner's phone pays (see [custody model](docs/custody.md#a-card-tapped-on-someone-elses-phone))
 3. **Instant:** Funds are deducted from escrow balance and locked for the merchant — no Horizon submission, no per-tap fee
 4. **Settle:** Merchant calls `payment_escrow.claim()` in batch — one transaction claims all pending payments
 5. **Reclaim:** Wallet owner can `defund_escrow()` unused balance at any time
 
 ## Payment Notifications
 
-Noir Wallet notifies you when money **arrives** at your main wallet or at any card's agent wallet, including when you are not in the app. The app needs no server for this: it reads your accounts' payments from Horizon directly.
+Noir Wallet notifies you when money **arrives** at your main wallet or at any card's agent wallet, and every time one of your cards **pays** from its escrow, including when you are not in the app. The app needs no server for this: it reads your accounts' payments from Horizon directly.
 
 | App state | How it checks | Delay |
 |-----------|---------------|-------|
@@ -292,7 +295,7 @@ Noir Wallet notifies you when money **arrives** at your main wallet or at any ca
 # Clone and install
 git clone https://github.com/noirx402/noir.git
 cd noir/frontend
-npm install
+yarn install --frozen-lockfile
 ```
 
 ### Environment
@@ -301,13 +304,10 @@ Copy `.env.example` to `.env` and configure:
 
 | Variable | Description | Current Value |
 |----------|-------------|---------------|
-| `EXPO_PUBLIC_DEVICE_REGISTRY_CONTRACT` | Soroban device registry contract ID | `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5` |
-| `EXPO_PUBLIC_AGENT_REGISTRY_CONTRACT` | Soroban agent registry contract ID | `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV` |
-| `EXPO_PUBLIC_PAYMENT_ESCROW_CONTRACT` | Soroban payment escrow contract ID | `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS` |
-| `EXPO_PUBLIC_STELLAR_MASTER_KEY_ID` | Stellar master key ID | (configure per deployment) |
-| `EXPO_PUBLIC_CHANNEL_SECRET_KEY` | Fee channel secret | (configure per deployment) |
+| `EXPO_PUBLIC_DEVICE_REGISTRY_CONTRACT` | Soroban device registry contract ID | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` |
+| `EXPO_PUBLIC_AGENT_REGISTRY_CONTRACT` | Soroban agent registry contract ID | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` |
+| `EXPO_PUBLIC_PAYMENT_ESCROW_CONTRACT` | Soroban payment escrow contract ID | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` |
 | `EXPO_PUBLIC_ISSUER_ADDRESS` | Asset issuer address | (configure per deployment) |
-| `EXPO_PUBLIC_PDAX_API_KEY` | PDAX sandbox/prod API key | (optional) |
 | `EXPO_PUBLIC_TERMINAL_ID` | x402 Terminal ID | (optional) |
 
 ### Run Development Server
@@ -364,7 +364,7 @@ cd frontend
 npm test
 ```
 
-Contract, SDK and live Testnet tests: see [Testing](docs/testing.md).
+Current counts (2026-12-22): contracts 88, app 431, agent SDK 92, REST gateway 56, extension 32, all passing. Contract, SDK and live Testnet tests: see [Testing](docs/testing.md).
 
 ## User Feedback
 
@@ -393,6 +393,7 @@ Contributions are welcome. Before you start, please read:
 
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — setup, workflow, coding standards, commit & PR conventions
 - **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** — community expectations
+- **[docs/custody.md](docs/custody.md)** — Noir is non-custodial: where every key lives, and what Noir's server may and may never do
 - **[SECURITY.md](SECURITY.md)** — responsible disclosure for vulnerabilities (do **not** open public issues for security bugs)
 - **[CHANGELOG.md](CHANGELOG.md)** — release history
 

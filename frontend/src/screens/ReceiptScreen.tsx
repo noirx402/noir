@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { View, Text, StyleSheet, ScrollView, Linking, Animated, Easing, Image } from 'react-native'
+import { View, Text, StyleSheet, ScrollView, Linking, Animated, Easing, Image, useWindowDimensions } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
@@ -7,16 +7,16 @@ import * as Haptics from 'expo-haptics'
 import * as MediaLibrary from 'expo-media-library'
 import * as Sharing from 'expo-sharing'
 import { captureRef } from 'react-native-view-shot'
-import { PressableScale } from '@/components/brand/PressableScale'
+import { useReducedMotion } from 'react-native-reanimated'
 import { Toast } from '@/components/Toast'
 import { useAppStore } from '@/store/useAppStore'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
+import { GroupedRow, GroupedSection, TextAction } from '@/components/ui/List'
 import { fromReceiptParams } from '@/lib/receipt'
-import { formatAmount, shortAddress } from '@/lib/txFormat'
 import { logger } from '@/lib/logger'
-import { KeyValueRow, TextAction } from '@/components/ui/List'
 import { Button } from '@/components/Button'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { FullAddress, amountLineHeight, exactAmount, fitAmountSize } from '@/screens/SendScreen'
 
 const NOIR_MARK = require('../../assets/noir-mark.png')
 
@@ -30,16 +30,19 @@ export function ReceiptScreen() {
   const network = useAppStore((s) => s.network)
   const receipt = fromReceiptParams(params)
   const shotRef = useRef<View>(null)
+  const { width, fontScale } = useWindowDimensions()
   const [busy, setBusy] = useState<'save' | 'share' | null>(null)
   const [toast, setToast] = useState<{ visible: boolean; type: 'success' | 'error'; title: string; message?: string }>({
     visible: false, type: 'success', title: '',
   })
 
-  const pop = useRef(new Animated.Value(0)).current
+  const reduced = useReducedMotion()
+  const pop = useRef(new Animated.Value(reduced ? 1 : 0)).current
   useEffect(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+    if (reduced) return
     Animated.timing(pop, { toValue: 1, duration: 420, easing: Easing.out(Easing.back(1.6)), useNativeDriver: true }).start()
-  }, [pop])
+  }, [pop, reduced])
 
   const done = () => {
     if (router.canDismiss()) router.dismissAll()
@@ -49,10 +52,13 @@ export function ReceiptScreen() {
   if (!receipt) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.center}>
-          <Text style={styles.muted}>Receipt not available.</Text>
-          <Button label="Done" onPress={done} />
-        </View>
+        <ErrorState
+          icon="receipt-outline"
+          tone="neutral"
+          title="Receipt not available"
+          message="Open the payment from Activity to see its details."
+          primary={{ label: 'Done', onPress: done }}
+        />
       </SafeAreaView>
     )
   }
@@ -67,7 +73,11 @@ export function ReceiptScreen() {
   const explorerUrl = receipt.hash
     ? `https://stellar.expert/explorer/${network === 'testnet' ? 'testnet' : 'public'}/tx/${receipt.hash}`
     : null
-  const headline = failed ? 'Transaction failed' : pending ? 'Submitted' : incoming ? 'Received' : 'Sent successfully'
+  const amountLabel = `${sign}${exactAmount(receipt.amountCents / 100, 2)}`
+  const amountSize = fitAmountSize(amountLabel, 48, width - 2 * Layout.gutter - receipt.assetCode.length * 15 - 6, fontScale)
+  const isAddress = !!receipt.counterparty && /^[GC][A-Z2-7]{55}$/.test(receipt.counterparty)
+  const counterpartyLabel = receipt.counterpartyLabel ?? (incoming ? 'From' : 'To')
+  const headline = failed ? 'Transaction failed' : pending ? 'Submitted' : incoming ? 'Received' : /^(Swapped|Paid) /.test(receipt.title) ? receipt.title : 'Sent successfully'
 
   const capture = async (): Promise<string> => {
     if (!shotRef.current) throw new Error('Could not create the receipt image')
@@ -117,21 +127,21 @@ export function ReceiptScreen() {
           <Animated.View style={[styles.hero, { transform: [{ scale: pop }] }]}>
             <Ionicons name={failed ? 'close-circle' : pending ? 'time' : 'checkmark-circle'} size={56} color={accent} />
           </Animated.View>
-          <Text style={styles.headline}>{headline}</Text>
-          <Text style={[styles.amount, failed && styles.amountFailed]} numberOfLines={1} adjustsFontSizeToFit>
-            {sign}{formatAmount(receipt.amountCents)} <Text style={styles.asset}>{receipt.assetCode}</Text>
+          <Text style={styles.headline} accessibilityRole="header">{headline}</Text>
+          <Text style={[styles.amount, { fontSize: amountSize, lineHeight: amountLineHeight(amountSize) }, failed && styles.amountFailed]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
+            {amountLabel} <Text style={styles.asset}>{receipt.assetCode}</Text>
           </Text>
           {!!receipt.note && <Text style={styles.note}>{receipt.note}</Text>}
 
-          <View style={styles.rows}>
-            {receipt.counterparty && (
-              <KeyValueRow label={receipt.counterpartyLabel ?? (incoming ? 'From' : 'To')} value={shortAddress(receipt.counterparty)} mono />
-            )}
-            <KeyValueRow label="Date" value={dateLabel} />
-            <KeyValueRow label="Status" value={failed ? 'Failed' : pending ? 'Pending' : 'Confirmed'} valueStyle={{ color: accent }} />
-            <KeyValueRow label="Network" value={network === 'testnet' ? 'Stellar Testnet' : 'Stellar'} last={!receipt.hash} />
-            {receipt.hash && <KeyValueRow label="Reference" value={`${receipt.hash.slice(0, 8)}…${receipt.hash.slice(-6)}`} mono last />}
-          </View>
+          <GroupedSection style={styles.rows}>
+            {!receipt.counterparty ? null : isAddress
+              ? <FullAddress label={counterpartyLabel} address={receipt.counterparty} />
+              : <GroupedRow label={counterpartyLabel} value={receipt.counterparty} />}
+            <GroupedRow label="Date" value={dateLabel} />
+            <GroupedRow label="Status" value={failed ? 'Failed' : pending ? 'Pending' : 'Confirmed'} valueStyle={{ color: accent }} />
+            <GroupedRow label="Network" value={network === 'testnet' ? 'Stellar Testnet' : 'Stellar'} />
+            {receipt.hash ? <GroupedRow label="Reference" value={`${receipt.hash.slice(0, 8)}…${receipt.hash.slice(-6)}`} mono /> : null}
+          </GroupedSection>
 
           <View style={styles.brandRow}>
             <Image source={NOIR_MARK} style={styles.mark} resizeMode="contain" />
@@ -163,20 +173,18 @@ export function ReceiptScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.lg, padding: Spacing.xl },
-  muted: { color: Colors.mutedWhite, fontSize: FontSize.md },
-  scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: Spacing.xl },
+  scroll: { flexGrow: 1, paddingHorizontal: Layout.gutter, paddingTop: Spacing.xl },
   shot: { backgroundColor: Colors.surfaceBg, alignItems: 'center', paddingBottom: Spacing.md },
   hero: { marginBottom: Spacing.sm },
-  headline: { fontFamily: Fonts.display, fontSize: 22, color: Colors.cream },
-  amount: { fontFamily: Fonts.display, fontSize: 40, color: Colors.white, marginTop: 6, fontVariant: ['tabular-nums'] },
-  amountFailed: { color: Colors.mutedWhite, textDecorationLine: 'line-through' },
-  asset: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
-  note: { color: Colors.mutedWhite, fontSize: FontSize.sm, textAlign: 'center', marginTop: Spacing.sm, lineHeight: 20 },
-  rows: { alignSelf: 'stretch', marginTop: Spacing.xl },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Spacing.lg, opacity: 0.8 },
+  headline: { ...Type.title2, alignSelf: 'stretch', color: Colors.white, textAlign: 'center' },
+  amount: { ...Type.display, maxWidth: '100%', marginTop: Spacing.xs, textAlign: 'center' },
+  amountFailed: { color: Colors.labelSecondary, textDecorationLine: 'line-through' },
+  asset: { ...Type.title3, fontFamily: Fonts.displayRg, color: Colors.labelSecondary },
+  note: { ...Type.subhead, alignSelf: 'stretch', color: Colors.labelSecondary, textAlign: 'center', marginTop: Spacing.sm },
+  rows: { alignSelf: 'stretch' },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.lg },
   mark: { width: 16, height: 17 },
-  brand: { fontFamily: Fonts.displayMd, fontSize: FontSize.xs, color: Colors.mutedWhite, letterSpacing: 1 },
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.lg, paddingVertical: Spacing.md },
-  bottom: { paddingHorizontal: 20, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  brand: { ...Type.footnote, color: Colors.labelSecondary },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: Spacing.lg, paddingVertical: Spacing.md },
+  bottom: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

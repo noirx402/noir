@@ -1,10 +1,10 @@
 import { Modal, View, Text, StyleSheet } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { Colors, Spacing, FontSize, FontWeight, Fonts } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Type, Layout } from '@/constants/theme'
 import { NfcScanPulse } from '@/components/brand/NfcScanPulse'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
+import { Button } from '@/components/Button'
 
 export interface ProcessingStep {
   label: string
@@ -20,6 +20,12 @@ interface ProcessingOverlayProps {
   steps?: ProcessingStep[]
   /** Bottom line. Defaults to the Stellar note; local work (keys, password) passes its own. */
   footnote?: string
+  /**
+   * Offers a Cancel button, also run by the phone's Back. Pass it while
+   * waiting for a card tap (stop the read there); leave it out while signing
+   * or submitting, which can't be called back.
+   */
+  onCancel?: () => void
 }
 
 /**
@@ -45,9 +51,9 @@ export function afterOverlayPaints(): Promise<void> {
  * the user sees one clear "this is happening" screen instead of a spinner
  * appended under a form they can still poke at.
  */
-export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle, steps, footnote = 'Keep the app open — this takes a few seconds on Stellar.' }: ProcessingOverlayProps) {
+export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle, steps, footnote = 'Keep the app open — this takes a few seconds on Stellar.', onCancel }: ProcessingOverlayProps) {
   return (
-    <Modal visible={visible} animationType="fade" statusBarTranslucent onRequestClose={() => { /* not dismissible */ }}>
+    <Modal visible={visible} animationType="fade" statusBarTranslucent onRequestClose={() => { onCancel?.() /* otherwise not dismissible */ }}>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: Colors.surfaceBg }]} />
       <SafeAreaView style={styles.container}>
         <View style={styles.stage} accessibilityLiveRegion="polite">
@@ -57,10 +63,10 @@ export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle
         </View>
 
         {steps && steps.length > 0 && (
-          <View style={styles.steps}>
+          <View style={styles.steps} accessibilityRole="list">
             {steps.map((s) => (
-              <View key={s.label} style={styles.stepRow}>
-                <View style={[styles.stepDot, s.state === 'done' && styles.stepDotDone, s.state === 'active' && styles.stepDotActive]}>
+              <View key={s.label} style={styles.stepRow} accessible accessibilityLabel={`${s.label}, ${s.state === 'done' ? 'done' : s.state === 'active' ? 'in progress' : 'waiting'}`}>
+                <View style={styles.stepDot}>
                   {s.state === 'done' && <Ionicons name="checkmark" size={16} color={Colors.gold} />}
                   {s.state === 'active' && <VerifyingPulse size={14} />}
                 </View>
@@ -71,22 +77,23 @@ export function ProcessingOverlay({ visible, variant = 'verify', title, subtitle
         )}
 
         <Text style={styles.footnote}>{footnote}</Text>
+        {onCancel ? <Button label="Cancel" variant="gray" onPress={onCancel} fullWidth style={styles.cancel} accessibilityLabel="Cancel and stop waiting for the card" /> : null}
       </SafeAreaView>
     </Modal>
   )
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'space-between', paddingHorizontal: Spacing.xl, paddingVertical: Spacing.xl },
-  stage: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md },
-  title: { fontFamily: Fonts.display, fontSize: FontSize.xl, color: Colors.white, textAlign: 'center', marginTop: Spacing.lg },
-  subtitle: { fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center', lineHeight: 20, maxWidth: 300 },
-  steps: { gap: 18, paddingHorizontal: Spacing.sm, marginBottom: Spacing.lg },
-  stepRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
-  stepDot: { width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },
-  stepDotDone: {},
-  stepDotActive: {},
-  stepLabel: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium },
-  stepLabelPending: { color: Colors.mutedWhite },
-  footnote: { fontSize: FontSize.xs, color: Colors.mutedWhite, textAlign: 'center' },
+  container: { flex: 1, justifyContent: 'space-between', paddingHorizontal: Layout.gutter, paddingVertical: Spacing.lg },
+  stage: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm },
+  title: { ...Type.title2, alignSelf: 'stretch', textAlign: 'center', marginTop: Spacing.lg },
+  subtitle: { ...Type.body, color: Colors.labelSecondary, textAlign: 'center', alignSelf: 'stretch' },
+  // Steps sit in one inset-grouped block, like an iOS progress checklist.
+  steps: { gap: Spacing.md, paddingHorizontal: Layout.gutter, paddingVertical: Spacing.md, marginBottom: Spacing.md, backgroundColor: Colors.groupedBg, borderRadius: Layout.groupRadius },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  stepDot: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
+  stepLabel: { ...Type.body, flexShrink: 1 },
+  stepLabelPending: { color: Colors.labelSecondary },
+  footnote: { ...Type.footnote, alignSelf: 'stretch', textAlign: 'center' },
+  cancel: { marginTop: Spacing.md },
 })

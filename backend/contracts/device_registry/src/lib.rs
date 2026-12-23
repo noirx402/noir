@@ -1,6 +1,13 @@
 #![no_std]
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, contracterror, panic_with_error, Address, BytesN, Env};
 
+/// TTL policy (in ledgers, ~5 s each): entries this contract writes or relies
+/// on are bumped to ~30 days whenever they drop below ~29 days, so a device
+/// record or the contract instance never silently expires and gets archived.
+const DAY_IN_LEDGERS: u32 = 17_280;
+const BUMP_TO: u32 = 30 * DAY_IN_LEDGERS;
+const BUMP_THRESHOLD: u32 = BUMP_TO - DAY_IN_LEDGERS;
+
 #[contracttype]
 pub enum DataKey {
     Admin,
@@ -49,11 +56,12 @@ pub struct DeviceRegistry;
 impl DeviceRegistry {
     pub fn initialize(env: Env, admin: Address) {
         admin.require_auth();
-        let storage = env.storage().persistent();
+        let storage = env.storage().instance();
         if storage.has(&DataKey::Admin) {
             panic_with_error!(&env, Error::AlreadyInitialized);
         }
         storage.set(&DataKey::Admin, &admin);
+        bump_instance(&env);
     }
 
     pub fn register(env: Env, wallet: Address, device_hash: BytesN<32>, agent: Address) {
@@ -72,11 +80,16 @@ impl DeviceRegistry {
             created_at: ledger.timestamp(),
         };
         env.storage().persistent().set(&device_key, &info);
+        bump(&env, &device_key);
 
         let count_key = DataKey::WalletDeviceCount(wallet.clone());
         let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
-        env.storage().persistent().set(&DataKey::WalletDeviceByIndex(wallet.clone(), count), &device_hash.clone());
+        let slot_key = DataKey::WalletDeviceByIndex(wallet.clone(), count);
+        env.storage().persistent().set(&slot_key, &device_hash.clone());
+        bump(&env, &slot_key);
         env.storage().persistent().set(&count_key, &(count + 1));
+        bump(&env, &count_key);
+        bump_instance(&env);
 
         RegisterEvent { device_hash, agent }.publish(&env);
     }
@@ -120,14 +133,21 @@ impl DeviceRegistry {
                 if env.storage().persistent().has(&from) {
                     let next: BytesN<32> = env.storage().persistent().get::<_, BytesN<32>>(&from)
                         .unwrap_or_else(|| panic_with_error!(&env, Error::DeviceNotFound));
-                    env.storage().persistent().set(&DataKey::WalletDeviceByIndex(wallet.clone(), i), &next);
+                    let to = DataKey::WalletDeviceByIndex(wallet.clone(), i);
+                    env.storage().persistent().set(&to, &next);
+                    bump(&env, &to);
                     env.storage().persistent().remove(&from);
                 }
             }
             env.storage().persistent().set(&count_key, &(count - 1));
+            bump(&env, &count_key);
         }
 
+        // NOTE: payment_escrow may still hold a balance for this hash. The
+        // escrow records the owner who funded it and only ever pays that
+        // owner back, so re-registering the hash cannot take those funds.
         env.storage().persistent().remove(&device_key);
+        bump_instance(&env);
 
         RevokeEvent { device_hash }.publish(&env);
     }
@@ -170,4 +190,12 @@ impl DeviceRegistry {
             .unwrap_or_else(|| panic_with_error!(&env, Error::DeviceNotFound));
         info.owner
     }
+}
+
+fn bump_instance(env: &Env) {
+    env.storage().instance().extend_ttl(BUMP_THRESHOLD, BUMP_TO);
+}
+
+fn bump(env: &Env, key: &DataKey) {
+    env.storage().persistent().extend_ttl(key, BUMP_THRESHOLD, BUMP_TO);
 }

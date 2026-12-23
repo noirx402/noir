@@ -1,6 +1,6 @@
 {
   "name": "noir-wallet-extension",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "description": "Noir browser extension: a Stellar wallet with a SEP-43 provider (window.noir.stellar) for dApps and Stellar Wallets Kit.",
   "license": "MIT",
@@ -32,6 +32,7 @@
     "vitest": "^4.1.9"
   },
   "overrides": {
-    "axios": "^1.21.0"
+    "axios": "^1.21.0",
+    "follow-redirects": "^1.16.3"
   }
 }

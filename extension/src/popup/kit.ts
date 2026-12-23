@@ -3,6 +3,9 @@ import qrcode from 'qrcode-generator'
 import type { NetworkId } from '../shared/networks'
 import type { Job, UiMessage } from '../shared/protocol'
 import { h, send, topBar } from '../shared/ui'
+import { icon, type IconName } from '../shared/icons'
+import { UNCONFIRMED } from '../shared/noir'
+import { money } from '../shared/tokens'
 
 export interface State {
   hasWallet: boolean
@@ -25,6 +28,31 @@ export async function refresh(): Promise<State> {
 
 export const root = document.getElementById('app')!
 
+/**
+ * True in the toolbar popup. Anywhere else (an expanded tab, a scanner
+ * window) the page gets the .window class and a layout that fills the space.
+ */
+export const inPopup = (() => {
+  try { return chrome.extension.getViews({ type: 'popup' }).includes(window) } catch { return false }
+})()
+
+// Chrome opens a side panel only straight from a click, so the window id is
+// looked up now and the click handler calls sidePanel.open without awaiting first.
+let popupWindowId: number | undefined
+if (inPopup) chrome.windows.getCurrent().then((w) => { popupWindowId = w.id }, () => {})
+
+/** Keeps Noir open beside the page in Chrome's side panel, and closes the popup. */
+export function openSidePanel() {
+  if (popupWindowId === undefined || !chrome.sidePanel?.open) return
+  chrome.sidePanel.open({ windowId: popupWindowId }).then(() => window.close(), () => {})
+}
+
+/** Opens the full app in a tab on the given section and closes the popup, like a wallet's "Expand view". */
+export async function expand(tab: Tab) {
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html#tab-${tab}`) })
+  window.close()
+}
+
 // Scanners and watchers a screen started; stopped as soon as another screen mounts.
 const cleanups: (() => void)[] = []
 export const onLeave = (fn: () => void) => { cleanups.push(fn) }
@@ -36,14 +64,34 @@ export function mount(...nodes: HTMLElement[]) {
 export const btn = (label: string, cls: string, onclick: (e: Event) => void, extra: Record<string, string> = {}) =>
   h('button', { class: `btn ${cls}`, type: 'button', onclick, ...extra }, label) as HTMLButtonElement
 
-export const back = (to: () => void) => btn('Back', 'sm', to)
+/** Back chevron, like the app's ScreenHeader. */
+export const back = (to: () => void) =>
+  h('button', { type: 'button', class: 'icon-btn ghost', 'aria-label': 'Back', title: 'Back', onclick: to }, icon('back', 22)) as HTMLButtonElement
+
+/** A round icon button for headers (lock, expand, side panel…). */
+export const iconBtn = (name: IconName, label: string, onclick: () => void) =>
+  h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, title: label, onclick }, icon(name, 18)) as HTMLButtonElement
+
+/** A list row like the app's ListRow: inline icon, title, caption, chevron. */
+export function listRow(o: { icon?: IconName; lead?: Node; title: string | Node; sub?: string; value?: string | Node; onClick?: () => void; end?: Node | null }) {
+  const tap = !!o.onClick
+  return h('li', {
+    class: tap ? 'tap' : '', tabindex: tap ? '0' : undefined, role: tap ? 'button' : undefined, onclick: o.onClick,
+    onkeydown: tap ? (e: Event) => { if ((e as KeyboardEvent).key === 'Enter') o.onClick!() } : undefined,
+  },
+  o.lead ?? (o.icon ? h('span', { class: 'lead' }, icon(o.icon, 22)) : null),
+  h('div', { class: 'grow' }, h('div', { class: 'title' }, o.title), o.sub ? h('div', { class: 'small muted' }, o.sub) : null),
+  o.value ? h('span', { class: 'value' }, o.value) : null,
+  o.end ?? null,
+  tap ? h('span', { class: 'chev' }, icon('chevron', 18)) : null)
+}
 export const spacer = () => h('div', { style: 'flex:1' })
 
-export const xlm = (n: number, digits = 7) => `${n.toLocaleString(undefined, { maximumFractionDigits: digits })} XLM`
+export const xlm = (n: number, digits = 7) => money(n, 'XLM', digits)
 export const when = (d: Date | string) => new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 export type Tab = 'wallet' | 'pay' | 'cards' | 'agents' | 'activity' | 'settings'
-const TABS: [Tab, string][] = [['wallet', 'Wallet'], ['pay', 'Pay'], ['cards', 'Cards'], ['agents', 'Agents'], ['activity', 'Activity'], ['settings', 'Settings']]
+const TABS: [Tab, string, IconName][] = [['wallet', 'Wallet', 'wallet'], ['pay', 'Pay', 'pay'], ['cards', 'Cards', 'card'], ['agents', 'Agents', 'agent'], ['activity', 'Activity', 'activity'], ['settings', 'Settings', 'settings']]
 
 /** Set by popup.ts: opens a tab's first screen. */
 export const nav = { tab: (_t: Tab): void => {} }
@@ -51,18 +99,26 @@ export const nav = { tab: (_t: Tab): void => {} }
 type Kid = Node | null | false | undefined
 
 /** A screen inside the tabbed app: header, scrolling body, tab bar. */
-export function screen(opts: { tab: Tab; right?: Kid[]; body: Kid[] }) {
+export function screen(opts: { tab: Tab; right?: Kid[]; head?: Kid[]; body: Kid[] }) {
   const tabs = h('nav', { class: 'tabs', 'aria-label': 'Sections' },
-    ...TABS.map(([t, label]) => h('button', {
+    ...TABS.map(([t, label, ico]) => h('button', {
       type: 'button', class: t === opts.tab ? 'on' : '', 'aria-current': t === opts.tab ? 'page' : undefined,
       onclick: () => nav.tab(t),
-    }, label)))
-  mount(h('div', { class: 'app tabbed' }, topBar(...(opts.right ?? [])), h('main', { class: 'main scroll' }, ...opts.body), tabs))
+    }, icon(ico, 22), h('span', {}, label))))
+  const views = inPopup ? [
+    iconBtn('panel', 'Open in side panel', openSidePanel),
+    iconBtn('expand', 'Expand view', () => void expand(opts.tab)),
+  ] : []
+  // A screen can bring its own header (Wallet: network · account · actions); the rest get the brand bar.
+  const header = opts.head
+    ? h('header', { class: 'top' }, ...opts.head, ...(opts.right ?? []), ...views)
+    : topBar(...(opts.right ?? []), ...views)
+  mount(h('div', { class: 'app tabbed' }, header, h('main', { class: 'main scroll' }, ...opts.body), tabs))
 }
 
 /** A step outside the tab bar (forms, confirmations, results). */
 export function page(opts: { left?: Kid; body: Kid[]; foot?: Kid[] }) {
-  mount(h('div', { class: 'app' }, topBar(opts.left),
+  mount(h('div', { class: 'app' }, opts.left ? h('header', { class: 'top' }, opts.left) : topBar(),
     h('main', { class: 'main scroll' }, ...opts.body),
     opts.foot ? h('footer', { class: 'foot row' }, ...opts.foot) : null))
 }
@@ -143,10 +199,10 @@ export function result(r: { ok: boolean; message: string; hash?: string; explore
     body: [
       h('div', { style: 'height:24px' }),
       h('div', { class: `badge ${r.ok ? 'ok' : 'bad'}`, 'aria-hidden': 'true' }, r.ok ? '✓' : '!'),
-      h('h1', { class: 'center' }, r.ok ? 'Done' : 'That didn’t go through'),
+      h('h1', { class: 'center' }, r.ok ? 'Done' : r.message.includes(UNCONFIRMED) ? 'Not confirmed yet' : 'That didn’t go through'),
       h('p', { class: 'center muted', role: r.ok ? 'status' : 'alert' }, r.message),
       r.hash ? h('div', { class: 'center' }, explorerLink(r.explorer, `tx/${r.hash}`)) : null,
-      r.ok ? null : h('p', { class: 'small muted center' }, 'Each step is checked before it runs, so trying again is safe.'),
+      r.ok || r.message.includes(UNCONFIRMED) ? null : h('p', { class: 'small muted center' }, 'Each step is checked before it runs, so trying again is safe.'),
     ],
     foot: [btn(r.ok ? 'Done' : 'Back', 'gold', r.done)],
   })
@@ -156,6 +212,8 @@ export function result(r: { ok: boolean; message: string; hash?: string; explore
 export interface Receipt {
   title: string
   amount: number
+  /** The token of `amount`: USDC, XLM… */
+  unit: string
   direction: 'in' | 'out'
   status: 'confirmed' | 'pending'
   counterpartyLabel?: string
@@ -171,7 +229,7 @@ export function receipt(r: Receipt, explorer: string, done: () => void) {
   const at = r.at ?? new Date()
   const text = [
     `Noir receipt: ${r.title}`,
-    `${r.direction === 'in' ? '+' : '−'}${r.amount} XLM (${r.status})`,
+    `${r.direction === 'in' ? '+' : '−'}${r.amount} ${r.unit} (${r.status})`,
     r.counterparty ? `${r.counterpartyLabel ?? 'Account'}: ${r.counterparty}` : '',
     r.note ?? '',
     when(at),
@@ -182,7 +240,7 @@ export function receipt(r: Receipt, explorer: string, done: () => void) {
       h('div', { style: 'height:12px' }),
       h('div', { class: 'badge ok', 'aria-hidden': 'true' }, '✓'),
       h('p', { class: 'kicker center' }, r.title),
-      h('div', { class: `balance center amt ${r.direction}` }, `${r.direction === 'in' ? '+' : '−'}${r.amount.toLocaleString(undefined, { maximumFractionDigits: 7 })}`, h('small', {}, 'XLM')),
+      h('div', { class: `balance center amt ${r.direction}` }, `${r.direction === 'in' ? '+' : '−'}${r.amount.toLocaleString(undefined, { maximumFractionDigits: 7 })}`, h('small', {}, r.unit)),
       h('div', { class: 'center' }, pill(r.status === 'confirmed' ? 'Confirmed' : 'Waiting for the merchant to claim', r.status === 'confirmed' ? 'ok' : 'warn')),
       r.message ? h('p', { class: 'center muted', role: 'status' }, r.message) : null,
       kv([

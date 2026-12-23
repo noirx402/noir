@@ -16,8 +16,10 @@ import {
 } from '@stellar/stellar-sdk/axios'
 import { Buffer } from 'buffer'
 import { TransactionBase } from '@stellar/stellar-sdk/axios'
-import type { Transaction, AssetCode } from '@/types'
+import type { Transaction, AssetCode, TokenBalance } from '@/types'
 import { logger } from '@/lib/logger'
+import type { SwapAsset } from '@/domain/swap'
+import { CLOCK_MESSAGE } from '@/lib/stellarErrors'
 
 declare const __DEV__: boolean | undefined
 
@@ -81,16 +83,69 @@ function makeCache<T>(): Cache<T> {
 const DEFAULT_TIMEOUT_MS = 20000
 
 /**
+ * How long a transaction stays valid. Short on purpose: txMonitor calls a
+ * payment "never sent" once Stellar still doesn't know it after
+ * GIVE_UP_AFTER_MS, which is only true while this is far below that.
+ */
+const TX_VALID_SECONDS = 30
+
+/**
  * Horizon's error title is just "Transaction Failed"; the reason lives in
  * extras.result_codes (op_underfunded, tx_bad_seq, …). Keep the codes so
  * humanizeStellarError() can turn them into a sentence.
  */
+function toSdkAsset(a: SwapAsset): Asset {
+  return a === 'native' ? Asset.native() : new Asset(a.code, a.issuer)
+}
+
+/** Swap failures in plain words; the rest fall through to horizonErrorText. */
+function swapErrorText(err: any): string {
+  const ops: string[] = err?.response?.data?.extras?.result_codes?.operations ?? []
+  if (ops.includes('op_under_dest_min')) return 'The price moved past your slippage limit. Get a new quote and try again.'
+  if (ops.includes('op_too_few_offers')) return 'There isn’t enough liquidity for this swap right now. Try a smaller amount.'
+  if (ops.includes('op_underfunded')) return 'Not enough balance for this swap and its fee.'
+  if (ops.includes('op_low_reserve')) return 'Adding this token needs 0.5 XLM more reserve. Add XLM first.'
+  return horizonErrorText(err)
+}
+
+/** Network result codes people actually hit, in plain words. */
+const OP_ERRORS: Record<string, string> = {
+  op_no_trust: 'The recipient hasn’t added this token yet. Ask them to add it first.',
+  op_not_authorized: 'The token’s issuer hasn’t approved the recipient to hold it.',
+  op_line_full: 'The recipient can’t hold more of this token (their limit is reached).',
+  op_underfunded: 'Not enough balance for this amount and the network fee.',
+  op_low_reserve: 'This would take the account below its XLM minimum balance.',
+  op_no_destination: 'The recipient account doesn’t exist yet. Send at least 1 XLM to open it.',
+  op_src_no_trust: 'You don’t hold this token.',
+  tx_insufficient_balance: 'Not enough XLM for the network fee.',
+  tx_bad_seq: 'Another transaction from this wallet went first. Try again.',
+  tx_too_late: CLOCK_MESSAGE,
+  tx_too_early: CLOCK_MESSAGE,
+}
+
 function horizonErrorText(err: any): string {
   const data = err?.response?.data
   const codes = data?.extras?.result_codes
   const list = [codes?.transaction, ...(Array.isArray(codes?.operations) ? codes.operations : [])].filter(Boolean)
+  const plain = list.map((c: string) => OP_ERRORS[c]).find(Boolean)
+  if (plain) return plain
   const base = data?.detail || data?.title || err?.message || 'Transaction failed'
   return list.length ? `${base} (${list.join(', ')})` : base
+}
+
+/**
+ * True when a submit ended without an answer from Stellar (our timeout, a
+ * dropped connection, Horizon's 504): the transaction may still be applied,
+ * so it must not be reported as failed.
+ */
+function noAnswer(err: any): boolean {
+  const status = err?.response?.status
+  return status === undefined || status === 504
+}
+
+/** An error for a submitted transaction whose outcome isn't known: callers keep it pending, not failed. */
+function unconfirmed(message: string, unconfirmedHash: string): Error {
+  return Object.assign(new Error(message), { unconfirmedHash })
 }
 
 /**
@@ -120,6 +175,8 @@ export interface StellarServiceOptions {
 
 export interface BalanceResult {
   xlm: number
+  /** Non-XLM tokens held through trustlines. */
+  tokens: TokenBalance[]
   /**
    * Trustlines, offers, signers and data entries. Each one locks another base
    * reserve, so spendable balance cannot be computed without it.
@@ -149,6 +206,56 @@ export interface RegisterDeviceParams {
   walletSecret: string
 }
 
+/** XLM, subentries and every trustline from a Horizon account record. */
+export function balanceOf(account: any): BalanceResult {
+  const balances = (account.balances ?? []) as any[]
+  const native = balances.find((b) => b.asset_type === 'native')
+  return {
+    xlm: parseFloat(native?.balance ?? '0'),
+    subentryCount: account.subentry_count ?? 0,
+    tokens: balances
+      .filter((b) => b.asset_type === 'credit_alphanum4' || b.asset_type === 'credit_alphanum12')
+      .map((b) => ({
+        code: b.asset_code, issuer: b.asset_issuer, balance: b.balance, limit: b.limit,
+        buyingLiabilities: b.buying_liabilities, sellingLiabilities: b.selling_liabilities,
+        authorized: b.is_authorized !== false,
+      })),
+  }
+}
+
+/** The memo for a payment, or undefined for none. Throws on a value Stellar would refuse. */
+export function buildMemo(value: string | undefined, type?: 'id' | 'hash' | 'return'): Memo | undefined {
+  const v = value?.trim()
+  if (!v) return undefined
+  if (!type) return Memo.text(v)
+  if (type === 'id') {
+    if (!/^\d{1,20}$/.test(v) || BigInt(v) > 18446744073709551615n) throw new Error('That memo ID isn’t a valid number.')
+    return Memo.id(v)
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(v)) throw new Error('That memo isn’t a valid 32-byte hash.')
+  return type === 'hash' ? Memo.hash(v) : Memo.return(v)
+}
+
+/**
+ * What a strict-send swap actually delivered, read from the transaction
+ * result (7-decimal string), or undefined when it can't be read.
+ */
+export function swapReceived(resultXdr: string | undefined): string | undefined {
+  if (!resultXdr) return undefined
+  try {
+    const ops = xdr.TransactionResult.fromXDR(resultXdr, 'base64').result().results() ?? []
+    for (const op of ops) {
+      const tr = op.tr()
+      if (tr.switch().name !== 'pathPaymentStrictSend') continue
+      const stroops = BigInt(tr.pathPaymentStrictSendResult().success().last().amount().toString())
+      const whole = stroops / 10_000_000n
+      const frac = (stroops % 10_000_000n).toString().padStart(7, '0')
+      return `${whole}.${frac}`
+    }
+  } catch { /* fall back to the quoted minimum */ }
+  return undefined
+}
+
 export class StellarService {
   private horizon: Horizon.Server
   private soroban: rpc.Server
@@ -172,6 +279,7 @@ export class StellarService {
   }
 
   get networkName() { return this.network }
+  get passphrase() { return this.networkPassphrase }
 
   setNetwork(network: 'testnet' | 'mainnet'): void {
     if (network === this.network) return
@@ -193,6 +301,46 @@ export class StellarService {
 
   private get friendbotUrl(): string | null {
     return this.network === 'testnet' ? 'https://friendbot-testnet.stellar.org' : null
+  }
+
+  /**
+   * Contract events from Soroban RPC, oldest first. Pass `cursor` to resume
+   * after the last page, or `startLedger` for the first read. RPC keeps
+   * about a day of events.
+   */
+  async getContractEvents(params: {
+    contractIds: string[]; cursor?: string; startLedger?: number; limit?: number
+  }): Promise<{ events: rpc.Api.EventResponse[]; cursor: string; latestLedger: number }> {
+    const filters = [{ type: 'contract' as const, contractIds: params.contractIds }]
+    const limit = params.limit ?? 100
+    const res = params.cursor
+      ? await this.soroban.getEvents({ filters, cursor: params.cursor, limit })
+      : await this.soroban.getEvents({ filters, startLedger: params.startLedger ?? 1, limit })
+    return { events: res.events, cursor: res.cursor, latestLedger: res.latestLedger }
+  }
+
+  /**
+   * Latest ledger number via getHealth. (getLatestLedger decodes the whole
+   * ledger header and breaks on newer XDR; see frontend/AGENTS.md.)
+   */
+  async latestLedgerNumber(): Promise<number> {
+    return (await this.soroban.getHealth()).latestLedger
+  }
+
+  /**
+   * Time bounds for a new transaction, from Stellar's clock instead of the
+   * phone's: with a phone clock that is behind, a 30-second limit is already
+   * over when it is set. The SDK notes the Date header of every Horizon
+   * answer (the account load just before this one counts) and asks once if it
+   * has none from the last five minutes. Falls back to the phone's clock.
+   */
+  private async timebounds(): Promise<{ minTime: number; maxTime: number }> {
+    try {
+      const t = await withTimeout(this.horizon.fetchTimebounds(TX_VALID_SECONDS), '[timebounds]', 8000)
+      return { minTime: 0, maxTime: Number(t.maxTime) }
+    } catch {
+      return { minTime: 0, maxTime: Math.floor(Date.now() / 1000) + TX_VALID_SECONDS }
+    }
   }
 
   // ── Account Management (Horizon) ──────────────────────────────
@@ -229,46 +377,20 @@ export class StellarService {
     return exists
   }
 
-  async getBalance(publicKey: string): Promise<BalanceResult> {
-    try {
-      // Only successful loads are cached; the 0-balance fallback below is not.
-      return await this.balanceCache(publicKey, BALANCE_CACHE_TTL_MS, async () => {
-        const account = await withTimeout(this.horizon.loadAccount(publicKey), '[getBalance]', 12000)
-        const balances = account.balances as any[]
-        const xlmBalance = balances.find((b: any) => b.asset_type === 'native')
-        return {
-          xlm: parseFloat(xlmBalance?.balance ?? '0'),
-          subentryCount: (account as any).subentry_count ?? 0,
-        }
-      })
-    } catch (e: any) {
-      const status = e?.response?.status ?? e?.response?.statusCode
-      const isNotFound = status === 404 || e?.name === 'NotFoundError'
-      if (!isNotFound) {
-        logger.warn(
-          `[getBalance] non-404 error for ${publicKey.slice(0, 8)}... on ${this.network}:`,
-          e?.message ?? e,
-        )
-      }
-      return { xlm: 0, subentryCount: 0 }
-    }
-  }
-
   /**
-   * Like getBalance, but a network failure throws instead of reading as 0 XLM.
-   * Use it where "empty" and "couldn't check" need different messages. A
-   * missing (never-funded) account is still a real 0.
+   * XLM + token balances. Only a missing (never-funded) account reads as 0;
+   * any other failure throws, so callers can keep the last known balance or
+   * say "couldn't check" instead of showing a false empty wallet.
    */
   async getBalanceStrict(publicKey: string): Promise<BalanceResult> {
     try {
       return await this.balanceCache(publicKey, BALANCE_CACHE_TTL_MS, async () => {
         const account = await withTimeout(this.horizon.loadAccount(publicKey), '[getBalance]', 12000)
-        const native = (account.balances as any[]).find((b: any) => b.asset_type === 'native')
-        return { xlm: parseFloat(native?.balance ?? '0'), subentryCount: (account as any).subentry_count ?? 0 }
+        return balanceOf(account)
       })
     } catch (e: any) {
       const status = e?.response?.status ?? e?.response?.statusCode
-      if (status === 404 || e?.name === 'NotFoundError') return { xlm: 0, subentryCount: 0 }
+      if (status === 404 || e?.name === 'NotFoundError') return { xlm: 0, subentryCount: 0, tokens: [] }
       throw e
     }
   }
@@ -298,6 +420,7 @@ export class StellarService {
         let direction: 'in' | 'out' = 'out'
         let counterparty = ''
         let label = ''
+        let swapFrom: Transaction['swapFrom']
 
         switch (r.type) {
           case 'create_account':
@@ -307,14 +430,34 @@ export class StellarService {
             label = direction === 'in' ? 'Account funded' : 'Account created'
             break
           case 'payment':
-          case 'path_payment_strict_send':
-          case 'path_payment_strict_receive':
             amount = parseFloat(r.amount)
             assetCode = r.asset_type === 'native' ? 'XLM' : r.asset_code
             direction = r.to === publicKey ? 'in' : 'out'
             counterparty = direction === 'in' ? r.from : r.to
             label = direction === 'in' ? 'Received' : 'Sent'
             break
+          case 'path_payment_strict_send':
+          case 'path_payment_strict_receive': {
+            // `amount`/`asset_*` are what arrived; `source_*` is what left.
+            const sourceCode = r.source_asset_type === 'native' ? 'XLM' : r.source_asset_code
+            const destCode = r.asset_type === 'native' ? 'XLM' : r.asset_code
+            if (r.from === publicKey && r.to === publicKey) {
+              // A swap: both sides are ours, so show what was spent and what came back.
+              amount = parseFloat(r.amount)
+              assetCode = destCode
+              direction = 'in'
+              swapFrom = { amountCents: parseFloat(r.source_amount) * 100, assetCode: sourceCode }
+              label = `${sourceCode} → ${destCode}`
+              break
+            }
+            direction = r.to === publicKey ? 'in' : 'out'
+            // Outgoing: what left this account, not what the recipient got.
+            amount = parseFloat(direction === 'in' ? r.amount : (r.source_amount ?? r.amount))
+            assetCode = direction === 'in' ? destCode : (r.source_amount ? sourceCode : destCode)
+            counterparty = direction === 'in' ? r.from : r.to
+            label = direction === 'in' ? 'Received' : 'Sent'
+            break
+          }
           case 'invoke_host_function': {
             const change = (r.asset_balance_changes ?? []).find(
               (c: any) => c.from === publicKey || c.to === publicKey,
@@ -339,12 +482,14 @@ export class StellarService {
           merchantName: short ? `${label} · ${short}` : label,
           userId: publicKey,
           deviceId: '',
-          amountCents: Math.round(amount * 100),
+          // Not rounded to cents: a 0.0015 XLM payment must not read as 0.00.
+          amountCents: amount * 100,
           assetCode: assetCode as AssetCode,
           status: r.transaction_successful === false ? 'failed' : 'confirmed',
           errorMessage: null,
           createdAt: r.created_at,
           direction,
+          ...(swapFrom ? { swapFrom } : {}),
         })
       }
       return out
@@ -355,16 +500,34 @@ export class StellarService {
     }
   }
 
+  /** Submit a signed payment; without an answer, returns the hash so it can be tracked. */
+  private async submitClassic(tx: ReturnType<TransactionBuilder['build']>, label: string): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
+    const hash = Buffer.from(tx.hash()).toString('hex')
+    try {
+      const result = await withTimeout(this.horizon.submitTransaction(tx), label, 20000)
+      return { hash: result.hash }
+    } catch (err: any) {
+      return { error: horizonErrorText(err), ...(noAnswer(err) ? { unconfirmedHash: hash } : {}) }
+    }
+  }
+
   async submitPayment(params: {
     sourceSecret: string
     destination: string
     amount: string
     assetCode?: string
     assetIssuer?: string
-    /** Optional MEMO_TEXT. Stellar caps this at 28 bytes; longer text is rejected. */
+    /** Optional memo. Text is capped at 28 bytes by Stellar; longer text is rejected. */
     memo?: string
-  }): Promise<{ hash: string } | { error: string }> {
+    /**
+     * Absent = MEMO_TEXT. 'id' takes a decimal uint64 string; 'hash' and
+     * 'return' take 64 hex characters (exchanges credit deposits by these).
+     */
+    memoType?: 'id' | 'hash' | 'return'
+  }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
+      // Build the memo first: a bad one must stop the payment, never be dropped.
+      const memo = buildMemo(params.memo, params.memoType)
       const sourceKp = Keypair.fromSecret(params.sourceSecret)
       const sourcePub = sourceKp.publicKey()
 
@@ -393,6 +556,7 @@ export class StellarService {
       const builder = new TransactionBuilder(sourceAccount, {
         fee: BASE_FEE,
         networkPassphrase: this.networkPassphrase,
+        timebounds: await this.timebounds(),
       }).addOperation(
         Operation.payment({
           destination: params.destination,
@@ -401,16 +565,147 @@ export class StellarService {
         }),
       )
 
-      const memoText = params.memo?.trim()
-      if (memoText) builder.addMemo(Memo.text(memoText))
+      if (memo) builder.addMemo(memo)
 
-      const tx = builder.setTimeout(30).build()
+      const tx = builder.build()
 
       tx.sign(sourceKp)
-      const result = await withTimeout(this.horizon.submitTransaction(tx), '[submitPayment]', 20000)
+      const result = await this.submitClassic(tx, '[submitPayment]')
+      return result
+    } catch (err: any) {
+      return { error: horizonErrorText(err) }
+    }
+  }
+
+  /** Submit a transaction already signed on this phone (classic, via Horizon). Throws a plain-language error. */
+  async submitSignedXdr(xdrB64: string): Promise<string> {
+    try {
+      const tx = TransactionBuilder.fromXDR(xdrB64, this.networkPassphrase)
+      const result = await withTimeout(this.horizon.submitTransaction(tx as any), '[submitSignedXdr]', 20000)
+      return result.hash
+    } catch (err: any) {
+      throw new Error(horizonErrorText(err))
+    }
+  }
+
+  /**
+   * Best Stellar DEX route for swapping exactly `amount` of `from` into `to`
+   * (Horizon's strict-send path finder: order books and liquidity pools).
+   * Null when there is no route.
+   */
+  /** How much `from` it takes to deliver exactly `amount` of `to` (cheapest path), or null. */
+  async receiveQuote(params: { from: SwapAsset; to: SwapAsset; amount: string }): Promise<{ send: string } | null> {
+    const res: any = await withTimeout(
+      this.horizon.strictReceivePaths([toSdkAsset(params.from)], toSdkAsset(params.to), params.amount).call(),
+      '[receiveQuote]', 12000,
+    )
+    const records: any[] = res?.records ?? []
+    if (!records.length) return null
+    const best = records.reduce((a, b) => (Number(b.source_amount) < Number(a.source_amount) ? b : a))
+    return { send: best.source_amount }
+  }
+
+  async swapQuote(params: { from: SwapAsset; to: SwapAsset; amount: string }): Promise<{ receive: string; path: SwapAsset[] } | null> {
+    const res: any = await withTimeout(
+      this.horizon.strictSendPaths(toSdkAsset(params.from), params.amount, [toSdkAsset(params.to)]).call(),
+      '[swapQuote]', 12000,
+    )
+    const records: any[] = res?.records ?? []
+    if (!records.length) return null
+    const best = records.reduce((a, b) => (Number(b.destination_amount) > Number(a.destination_amount) ? b : a))
+    return {
+      receive: best.destination_amount,
+      path: (best.path ?? []).map((p: any) => (p.asset_type === 'native' ? 'native' : { code: p.asset_code, issuer: p.asset_issuer })),
+    }
+  }
+
+  /**
+   * Swap exactly `sendAmount` of `from` into at least `minReceive` of `to`,
+   * paid to the wallet itself. If the wallet doesn't hold `to` yet, the same
+   * transaction adds its trustline (0.5 XLM reserve). Signed on this device;
+   * all or nothing.
+   */
+  async submitSwap(params: {
+    sourceSecret: string; from: SwapAsset; to: SwapAsset; sendAmount: string; minReceive: string; path: SwapAsset[]
+  }): Promise<{ hash: string; received?: string } | { error: string; unconfirmedHash?: string }> {
+    try {
+      const kp = Keypair.fromSecret(params.sourceSecret)
+      const account: any = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[submitSwap]', 12000)
+      const builder = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase, timebounds: await this.timebounds() })
+      const to = params.to
+      if (to !== 'native' && to.issuer !== kp.publicKey()) {
+        const held = (account.balances as any[]).some((b) => b.asset_code === to.code && b.asset_issuer === to.issuer)
+        if (!held) builder.addOperation(Operation.changeTrust({ asset: toSdkAsset(to) }))
+      }
+      builder.addOperation(Operation.pathPaymentStrictSend({
+        sendAsset: toSdkAsset(params.from),
+        sendAmount: params.sendAmount,
+        destination: kp.publicKey(),
+        destAsset: toSdkAsset(to),
+        destMin: params.minReceive,
+        path: params.path.map(toSdkAsset),
+      }))
+      const tx = builder.build()
+      tx.sign(kp)
+      const result: any = await withTimeout(this.horizon.submitTransaction(tx), '[submitSwap]', 20000)
+      this.invalidateBalance(kp.publicKey())
+      const received = swapReceived(result?.result_xdr)
+      return received ? { hash: result.hash, received } : { hash: result.hash }
+    } catch (err: any) {
+      return { error: swapErrorText(err) }
+    }
+  }
+
+  /**
+   * Add a token (open a trustline) or remove it (limit 0). Removing needs a
+   * zero balance. Each trustline locks 0.5 XLM of reserve while it exists.
+   */
+  async changeTrust(params: { sourceSecret: string; code: string; issuer: string; remove?: boolean }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
+    try {
+      const kp = Keypair.fromSecret(params.sourceSecret)
+      const account = await withTimeout(this.horizon.loadAccount(kp.publicKey()), '[changeTrust]', 12000)
+      const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase, timebounds: await this.timebounds() })
+        .addOperation(Operation.changeTrust({ asset: new Asset(params.code, params.issuer), ...(params.remove ? { limit: '0' } : {}) }))
+        .build()
+      tx.sign(kp)
+      const result = await withTimeout(this.horizon.submitTransaction(tx), '[changeTrust]', 20000)
+      this.invalidateBalance(kp.publicKey())
       return { hash: result.hash }
     } catch (err: any) {
       return { error: horizonErrorText(err) }
+    }
+  }
+
+  /**
+   * Whether `account` can receive `code:issuer`: it holds an authorized
+   * trustline (or is the issuer itself). 'missing' when the account doesn't
+   * exist yet.
+   */
+  async acceptsToken(account: string, code: string, issuer: string): Promise<'yes' | 'no_trustline' | 'not_authorized' | 'missing'> {
+    if (account === issuer) return 'yes'
+    try {
+      const a: any = await withTimeout(this.horizon.loadAccount(account), '[acceptsToken]', 12000)
+      const line = (a.balances as any[]).find((b) => b.asset_code === code && b.asset_issuer === issuer)
+      if (!line) return 'no_trustline'
+      return line.is_authorized === false ? 'not_authorized' : 'yes'
+    } catch (e: any) {
+      const status = e?.response?.status ?? e?.response?.statusCode
+      if (status === 404 || e?.name === 'NotFoundError') return 'missing'
+      throw e
+    }
+  }
+
+  /**
+   * The issuer account's home_domain (where it publishes stellar.toml), or
+   * null if it has none. Null too when the issuer doesn't exist; check with
+   * accountExists when that matters.
+   */
+  async issuerHomeDomain(issuer: string): Promise<string | null> {
+    try {
+      const a: any = await withTimeout(this.horizon.loadAccount(issuer), '[issuerHomeDomain]', 12000)
+      return a.home_domain || null
+    } catch {
+      return null
     }
   }
 
@@ -418,7 +713,7 @@ export class StellarService {
     sourceSecret: string
     destination: string
     amount: string
-  }): Promise<{ hash: string } | { error: string }> {
+  }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
       const sourceKp = Keypair.fromSecret(params.sourceSecret)
       const sourcePub = sourceKp.publicKey()
@@ -442,6 +737,7 @@ export class StellarService {
       const builder = new TransactionBuilder(sourceAccount, {
         fee: BASE_FEE,
         networkPassphrase: this.networkPassphrase,
+        timebounds: await this.timebounds(),
       }).addOperation(
         Operation.createAccount({
           destination: params.destination,
@@ -449,10 +745,10 @@ export class StellarService {
         }),
       )
 
-      const tx = builder.setTimeout(30).build()
+      const tx = builder.build()
       tx.sign(sourceKp)
-      const result = await withTimeout(this.horizon.submitTransaction(tx), '[submitCreateAccount]', 20000)
-      return { hash: result.hash }
+      const result = await this.submitClassic(tx, '[submitCreateAccount]')
+      return result
     } catch (err: any) {
       return { error: horizonErrorText(err) }
     }
@@ -576,9 +872,9 @@ export class StellarService {
     const tx = new TransactionBuilder(account, {
       fee: BASE_FEE,
       networkPassphrase: this.networkPassphrase,
+      timebounds: await this.timebounds(),
     })
       .addOperation(contract.call(params.method, ...params.args))
-      .setTimeout(30)
       .build()
 
     const txXdr = tx.toXDR()
@@ -679,9 +975,9 @@ export class StellarService {
           fee: assembledFee,
           networkPassphrase: this.networkPassphrase,
           sorobanData,
+          timebounds: await this.timebounds(),
         })
           .addOperation(newOp)
-          .setTimeout(30)
           .build()
         if (IS_DEV) {
           logger.debug(`[invokeContract] signed ${signed.length} auth entr${signed.length === 1 ? 'y' : 'ies'} for ${params.method}`)
@@ -708,10 +1004,14 @@ export class StellarService {
         error: errMsg,
         source: sourcePub.slice(0, 8) + '...',
       })
-      throw new Error(`Failed to submit transaction: ${errMsg}`)
+      // No answer is not a refusal: the transaction may still be applied.
+      throw unconfirmed(`Failed to submit transaction: ${errMsg}`, Buffer.from(prepared.hash()).toString('hex'))
     }
 
     const hash = sendResult.hash
+
+    // Not queued by the network, so it can't be applied.
+    if (sendResult.status === 'TRY_AGAIN_LATER') throw new Error('The Stellar network is busy. Nothing was sent. Try again in a moment.')
 
     if (sendResult.status === 'ERROR') {
       const errXdr = sendResult.errorResultXdr
@@ -719,6 +1019,11 @@ export class StellarService {
         hash,
         errorResultXdr: errXdr,
       })
+      // Refused as a whole (fee, sequence, signature): it never ran and can't be applied.
+      const txCode = sendResult.errorResult?.result?.()?.switch?.()?.name
+      if (txCode && txCode !== 'txFailed') {
+        throw Object.assign(new Error(`Transaction error: ${txCode}`), txCode === 'txInsufficientBalance' ? { feeNeededXlm: Number(prepared.fee) / 1e7 } : {})
+      }
       // Network rejected at submission stage. Decode the rejection so the
       // caller can distinguish already-registered (#3/#4) from real failures
       // instead of silently proceeding.
@@ -774,6 +1079,7 @@ export class StellarService {
 
     for (let i = 0; i < 60; i++) {
       const result: any = await withTimeout(this.soroban.getTransaction(hash), '[invokeContractAndWait getTransaction]', 15000)
+        .catch((e: any) => { throw unconfirmed(e?.message ?? String(e), hash) })
       if (result.status === 'SUCCESS') {
         return hash
       }
@@ -798,7 +1104,7 @@ export class StellarService {
       await new Promise(r => setTimeout(r, 1000))
     }
 
-    throw new Error('Transaction timed out after 60s')
+    throw unconfirmed('Transaction timed out after 60s', hash)
   }
 
   async getTransactionStatus(hash: string): Promise<{
@@ -828,9 +1134,24 @@ export class StellarService {
       if (!tx) return 'not_found'
       return tx.successful ? 'confirmed' : 'failed'
     } catch (e: any) {
-      if (e?.response?.status === 404) return 'not_found'
-      return 'not_found'
+      if (e?.response?.status === 404 || e?.name === 'NotFoundError') return 'not_found'
+      // Couldn't ask: that says nothing about the payment.
+      throw e
     }
+  }
+
+  /**
+   * The most this contract call can cost in XLM, from a simulation. Stellar
+   * refunds what isn't used, so the final fee is usually lower.
+   */
+  async estimateContractFee(params: ReadParams): Promise<number> {
+    const account = await withTimeout(this.horizon.loadAccount(params.source), '[estimateContractFee]', 10000)
+    const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.networkPassphrase, timebounds: await this.timebounds() })
+      .addOperation(new Contract(params.contractId).call(params.method, ...params.args))
+      .build()
+    const sim = await withTimeout(this.soroban.simulateTransaction(tx), `[estimateContractFee ${params.method}]`, 20000)
+    if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error)
+    return (Number(sim.minResourceFee) + Number(BASE_FEE)) / 1e7
   }
 
   async readContract(params: ReadParams): Promise<xdr.ScVal> {
@@ -848,9 +1169,9 @@ export class StellarService {
     const tx = new TransactionBuilder(account, {
       fee: BASE_FEE,
       networkPassphrase: this.networkPassphrase,
+      timebounds: await this.timebounds(),
     })
       .addOperation(contract.call(params.method, ...params.args))
-      .setTimeout(30)
       .build()
 
     const txXdr = tx.toXDR()

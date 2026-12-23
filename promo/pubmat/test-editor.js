@@ -10,7 +10,9 @@ const MIME = { '.html':'text/html', '.js':'text/javascript', '.jpg':'image/jpeg'
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
   if (p === '/') p = '/editor.html';
-  const fp = path.join(DIR, p);
+  // Serve only files inside this folder (no ../ escapes).
+  const fp = path.resolve(DIR, '.' + path.posix.normalize('/' + p));
+  if (!fp.startsWith(path.resolve(DIR) + path.sep)) { res.writeHead(403); res.end('forbidden'); return; }
   fs.readFile(fp, (err, data) => {
     if (err) { res.writeHead(404); res.end('not found'); return; }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
@@ -19,7 +21,7 @@ const server = http.createServer((req, res) => {
 });
 
 (async () => {
-  await new Promise(r => server.listen(4599, r));
+  await new Promise(r => server.listen(4599, '127.0.0.1', r));
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   const errors = [];

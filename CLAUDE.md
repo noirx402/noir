@@ -54,32 +54,56 @@ device's full escrow balance to owner.
 Build order matters: `agent_registry` + `device_registry` WASM before `payment_escrow`
 (it `contractimport!`s them). See `Noir/_Redeploy Contracts.md` for the redeploy runbook.
 
-## Current state (as of 2026-10-24)
+## Current state (as of 2026-12-22)
 
 - **Deployed Testnet Contract IDs** (current — matches `frontend/.env`):
-  - device_registry: `CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5`
-  - agent_registry: `CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV`
-  - payment_escrow: `CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS`
-  - Evidence: `deploy-evidence/deploy-testnet-20261024T131024Z.md` (redeployed
-    2026-10-24 with the Week 4 security fixes; WASM SHA-256 hashes listed there). Deployer/admin
-    unchanged. Screenshots: `docs/Evidence/week4-security/`.
+  - device_registry: `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH`
+  - agent_registry: `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ`
+  - payment_escrow: `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S`
+  - Evidence: `deploy-evidence/deploy-testnet-20261222T070907Z.md` (second 2026-12-22
+    redeploy: escrow security-review fixes; WASM SHA-256 hashes listed there). **New deployer/admin**
+    `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (local identity `deployer`; the same
+    key is the GitHub secret `STELLAR_DEPLOYER_SECRET`). The old deployer key was lost.
+    Older screenshots: `docs/Evidence/week4-security/`.
   - **Every redeploy mints brand-new IDs** (clean slate, not an upgrade). After any
     redeploy, grep the repo for the old IDs and propagate the new ones everywhere
     (README, `frontend/.env` + `.env.example`, `docs/stellar-development-guide.md`,
-    `docs/Evidence/README.md`, `Noir/DeviceRegistry.md`/`AgentRegistry.md`/`PaymentEscrow.md`,
-    `landing/lib/site.ts`, `sdk/agent-sdk/src/networks.ts`,
+    `docs/Evidence/README.md`, `docs/contracts.md`, `docs/installation.md`, `frontend/eas.json`,
+    `Noir/DeviceRegistry.md`/`AgentRegistry.md`/`PaymentEscrow.md`, `landing/lib/site.ts`,
+    `sdk/agent-sdk/src/networks.ts` + `sdk/agent-sdk/README.md`, `extension/` tests/store scripts,
     PROGRESS.md). `scripts/redeploy-contracts.sh UPDATE_ENV=1` auto-patches `frontend/.env`
     only — the docs above are manual.
-- Contract tests: 60 passing, 0 failed (`cargo test` from `backend/`, 10 + 21 + 29).
-  Week 4 security fixes (2026-10-21) are **live** since the 2026-10-24 redeploy. **Breaking:**
+- Contract tests: 88 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 52).
+  **Hardened escrow live since the second 2026-12-22 redeploy** (`docs/contracts.md#escrow-hardening-2026-12-22`):
+  escrow owner recorded at funding (only it can defund/sweep; nobody else funds/spends while it holds
+  a balance, `NotDeviceOwner`), `claim` pays at most 25 per call (queue per merchant+token, `pending_count`),
+  `pending_balance(merchant, token)`, nonce must be within a day of ledger time (`NonceTooFar = 14`,
+  `Overflow = 13`), `sweep_on_revoke(token, device_hash)` without agent arg, event data is a map with `token`.
+  **`payment_escrow.pay` live since the 2026-12-22 redeploy**: same checks as `authorize`, pays the
+  recipient directly (no claim). New cards hold USDC by default (XLM optional); default limits
+  USDC 100/payment + 500/day, XLM 250 + 1,000 (`CARD_LIMITS` in `frontend/src/domain/x402.ts`).
+  **Daily limit live since the 2026-12-21 redeploy** — `register_agent` takes 8 args
+  (`period_secs`, `period_cap`), escrow error `PeriodCapExceeded = 12`, read `period_remaining`.
+  Week 4 security fixes (2026-10-21) are live too.
+  Local `cargo test` needs `--target aarch64-apple-darwin` (backend/.cargo/config.toml pins the CI Linux target).
+  The redeploy/propagate scripts need bash 4+ (`/opt/homebrew/bin/bash`). **Breaking:**
   `agent_registry.initialize(admin, device_registry_id)`. Details: `docs/contracts.md#week-4-security-fixes`.
 - Live security matrix: `cd sdk/agent-sdk && npm run test:security-matrix` (override IDs with
-  `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`). **PASS** on 2026-10-24
-  (`deploy-evidence/week4-security-matrix-20261024T131458Z.md`).
-- Frontend: `tsc --noEmit` clean, Vitest 306/306 passing (as of 2026-10-24). SDK 18, gateway 18
+  `NOIR_DEVICE_REGISTRY`/`NOIR_AGENT_REGISTRY`/`NOIR_PAYMENT_ESCROW`; required). **PASS 19/19** on 2026-12-22
+  against the current IDs (`deploy-evidence/week4-security-matrix-20261222T071955Z.md`, incl. daily limit,
+  `pay`, and the re-registered-tag `NotDeviceOwner` case). Other live suites on the current IDs (2026-12-22,
+  `cd frontend && npm run test:testnet`): usdc-card 6/6 (`deploy-evidence/usdc-card-testnet-20261222T072521Z.md`),
+  week2 5/5 (`deploy-evidence/week2-testnet-flow-20261222T073024Z.md`), tokens 7/7
+  (`deploy-evidence/tokens-testnet-20261222T073208Z.md`).
+- Frontend: `tsc --noEmit` clean, Vitest 431/431 passing in 40 files (as of 2026-12-22). SDK 92 unit
+  (+24 live, skipped), gateway (`sdk/noir-api`) 56, extension 32 (+2 skipped)
   (gateway needs `npm run setup` first — it depends on the built SDK).
   `npm run test:testnet` (opt-in, live Testnet) runs the Week 2 path through the app's own
   `x402` code and writes tx evidence to `deploy-evidence/week2-testnet-flow-*.md` — passing.
+- Non-custodial review (2026-12-21): payment-request relay (`sdk/noir-api` `/v1/relay/*`, holds no keys;
+  app `services/paymentRelay.ts` + `ownerRelay.ts`), auto-approve per card, Freeze/Unfreeze, payment
+  alerts, NTAG 424 SUN check (`sdk/agent-sdk/src/sun.ts`). Docs: `docs/custody.md`, `docs/nfc-hardware.md`.
+  SDK 0.4.0 is not on npm yet: `frontend` installs `^0.3.0`, so its CI needs the publish first.
 - App lock: wallet password is the default unlock; phone unlock is an opt-in toggle
   (`security.deviceUnlockEnabled`, `services/appLock.ts`). No app PIN (`pinLock.ts` is gone).
 - **Play Store target:** contract IDs for EAS builds live in `frontend/eas.json`
@@ -94,7 +118,7 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
 
 | # | Deliverable | Status |
 |---|-------------|--------|
-| 1 | Soroban contracts (device/agent/escrow registry) | ✅ Week 4 fixes live; redeployed 2026-10-24, security matrix PASS |
+| 1 | Soroban contracts (device/agent/escrow registry) | ✅ Daily limit + Week 4 fixes live; redeployed 2026-12-21, security matrix PASS |
 | 2 | React Native wallet (Android) | 🟡 register+associate+auth working on Testnet; agent-policy UI, escrow fund/withdraw, safe unlink wired + unit-tested (2026-10-07), Testnet + on-device run pending |
 | 3 | Docs & MIT release | 🟡 architecture.md, AI build guide, dev guide, evidence pack started; not finalized |
 
@@ -108,8 +132,9 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
   not trust `*.stellar.org`'s Sectigo chain — use Node or hardware for anything networked.
 - NTAG213 provisioning flow still needs on-device testing (NFC write timeout,
   ownership screens, scan animation, taller policy signature sheet).
-- Escrow invariant: never call `device_registry.revoke` while escrow > 0 — it
-  strands funds. Use `x402.unlinkDevice` (see `Noir/Flow - Escrow Payment.md`).
+- Escrow invariant: don't call `device_registry.revoke` while escrow > 0. Since 2026-12-22 it no
+  longer strands funds (defund/sweep pay the recorded escrow owner), but the leftover blocks the
+  tag's next owner. Use `x402.unlinkDevice` (see `Noir/Flow - Escrow Payment.md`).
 - `authorize` (tap-to-pay) is Week 3.
 - Week 3 (full x402 flow + security test matrix) and Week 4 (final release + evidence
   package + demo video) not started.

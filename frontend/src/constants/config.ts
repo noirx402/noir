@@ -4,8 +4,6 @@ const ENV = {
   dev: {
     horizonUrl: 'https://horizon-testnet.stellar.org',
     networkPassphrase: 'Test SDF Network ; September 2015',
-    apiBaseUrl: 'http://localhost:8080',
-    pdaxApiBaseUrl: 'https://api-sandbox.pdax.ph',
     // Use Stellar's public RPC. A third-party indexer can lag Horizon or omit
     // classic-account entries, even when the account is confirmed on testnet.
     sorobanRpcUrl: 'https://soroban-testnet.stellar.org',
@@ -13,8 +11,6 @@ const ENV = {
   prod: {
     horizonUrl: 'https://horizon.stellar.org',
     networkPassphrase: 'Public Global Stellar Network ; September 2015',
-    apiBaseUrl: 'https://noir-backend-646705730224.us-central1.run.app',
-    pdaxApiBaseUrl: 'https://api.pdax.ph',
     sorobanRpcUrl: 'https://soroban.stellar.org',
   },
 }
@@ -25,7 +21,10 @@ const getEnvVars = () => {
     : __DEV__ ? ENV.dev : ENV.prod
   return {
     ...env,
-    apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || env.apiBaseUrl,
+    // Noir's hosted gateway (sdk/noir-api): payment-request relay, Gaian
+    // bridge, notifications. It holds no user keys. Empty = the app talks to
+    // Stellar only and every server feature is off.
+    apiBaseUrl: (process.env.EXPO_PUBLIC_RELAY_URL || process.env.EXPO_PUBLIC_API_BASE_URL || '').replace(/\/$/, ''),
   }
 }
 
@@ -34,7 +33,6 @@ export const Config = getEnvVars()
 export const stellarNetwork: 'testnet' | 'mainnet' =
   process.env.EXPO_PUBLIC_STELLAR_NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
 
-export const apiKey = process.env.EXPO_PUBLIC_API_KEY ?? ''
 
 /**
  * Contract IDs per network.
@@ -107,6 +105,12 @@ export const AppConfig = {
       return CONTRACTS[activeNetwork].paymentEscrowContract
     },
   },
+  /**
+   * Payment-request relay (sdk/noir-api): carries a merchant's signed tap
+   * request to the card owner's phone. Stores and forwards only; it never
+   * holds a key. Empty = cards pay only on the phone that holds their agent.
+   */
+  relayUrl: (process.env.EXPO_PUBLIC_RELAY_URL || process.env.EXPO_PUBLIC_API_BASE_URL || '').replace(/\/$/, ''),
   nfc: {
     readTimeout: 5000,
     writeTimeout: 10000,

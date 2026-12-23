@@ -16,7 +16,6 @@ vi.mock('@/services/stellar-service', () => ({
     fundAccount: vi.fn().mockResolvedValue(true),
     submitPayment: vi.fn().mockResolvedValue({ hash: 'test-mock-hash' }),
     submitCreateAccount: vi.fn().mockResolvedValue({ hash: 'test-create-hash' }),
-    getBalance: vi.fn().mockResolvedValue({ xlm: 500 }),
     getBalanceStrict: vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 }),
     invokeContract: vi.fn().mockResolvedValue('mock-invoke-hash'),
     readContract: vi.fn().mockResolvedValue('0'),
@@ -175,7 +174,6 @@ describe('x402 multi-agent logic', () => {
     walletMod.walletService.__reset?.()
     const { stellarService } = await import('@/services/stellar-service')
     ;(stellarService.accountExists as ReturnType<typeof vi.fn>).mockResolvedValue(true)
-    ;(stellarService.getBalance as ReturnType<typeof vi.fn>).mockResolvedValue({ xlm: 500 })
     ;(stellarService.getBalanceStrict as ReturnType<typeof vi.fn>).mockResolvedValue({ xlm: 500, subentryCount: 0 })
   })
 
@@ -581,13 +579,16 @@ describe('x402 registerDeviceAndAgentOnChain sequence handling', () => {
     expect(seqAtCall['register_agent']).toBe('2001')
 
     // register_agent must match the on-chain signature:
-    // (wallet, device_hash, agent, max_amount: i128, asset: Address, expires_at: u64)
+    // (wallet, device_hash, agent, max_amount: i128, asset: Address, expires_at: u64,
+    //  period_secs: u64, period_cap: i128)
     const agentCall = (stellarService.invokeContractAndWait as any).mock.calls
       .find(([p]: any) => p.method === 'register_agent')[0]
-    expect(agentCall.args).toHaveLength(6)
+    expect(agentCall.args).toHaveLength(8)
     expect(agentCall.args[3].switch().name).toBe('scvI128')
     expect(agentCall.args[4].switch().name).toBe('scvAddress')
     expect(agentCall.args[5].switch().name).toBe('scvU64')
+    expect(agentCall.args[6].switch().name).toBe('scvU64')
+    expect(agentCall.args[7].switch().name).toBe('scvI128')
   })
 })
 
@@ -659,10 +660,11 @@ describe('x402 agent policy (constrained delegation)', () => {
 
   it('buildAgentPolicy converts XLM cap + expiry days into contract units', async () => {
     const { buildAgentPolicy } = await import('@/domain/x402')
-    expect(buildAgentPolicy({})).toEqual({ maxAmountStroops: 0n, expiresAt: 0n })
+    expect(buildAgentPolicy({})).toEqual({ maxAmountStroops: 0n, expiresAt: 0n, dailyCapStroops: 0n })
     expect(buildAgentPolicy({ maxAmountXlm: 25, expiryDays: 30, nowSec: 1_000 })).toEqual({
       maxAmountStroops: 250_000_000n,
       expiresAt: BigInt(1_000 + 30 * 86_400),
+      dailyCapStroops: 0n,
     })
     expect(buildAgentPolicy({ maxAmountXlm: 0.1234567 }).maxAmountStroops).toBe(1_234_567n)
   })
@@ -749,10 +751,13 @@ describe('x402 agent policy (constrained delegation)', () => {
       asset: new Address(sac).toScVal(),
       expires_at: nativeToScVal(1_800_000_000n, { type: 'u64' }),
       max_amount: nativeToScVal(250_000_000n, { type: 'i128' }),
+      period_cap: nativeToScVal(1_000_000_000n, { type: 'i128' }),
+      period_secs: nativeToScVal(86_400n, { type: 'u64' }),
     })
     ;(stellarService.readContract as any) = vi.fn().mockResolvedValue(val)
     expect(await x402.getAgentPolicy('a'.repeat(64), agent)).toEqual({
       agent, asset: sac, maxAmountStroops: 250_000_000n, expiresAt: 1_800_000_000n,
+      dailyCapStroops: 1_000_000_000n, periodSecs: 86_400,
     })
 
     ;(stellarService.readContract as any) = vi.fn().mockRejectedValue(new Error('HostError: Error(Contract, #2)'))
@@ -771,12 +776,12 @@ describe('x402 escrow funding (payment_escrow)', () => {
     vi.spyOn(AppConfig.stellar, 'paymentEscrowContract', 'get').mockReturnValue('CESCROW')
     ;(stellarService.walletAddressScVal as any) = vi.fn().mockReturnValue({})
     ;(stellarService.deviceHashScVal as any) = vi.fn().mockReturnValue({})
-    ;(stellarService.getBalance as any) = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
+    ;(stellarService.getBalanceStrict as any) = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
     ;(stellarService.invokeContractAndWait as any) = vi.fn().mockResolvedValue('fund-hash')
 
     const wallet = Keypair.random()
     vi.spyOn(x402, 'getDeviceOwnership').mockResolvedValueOnce({ status: 'mine', owner: wallet.publicKey(), agent: '', createdAt: null, active: true })
-    const hash = await x402.fundEscrow({ walletSecret: wallet.secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25 })
+    const hash = await x402.fundEscrow({ walletSecret: wallet.secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25, token: x402.xlmToken() })
 
     expect(hash).toBe('fund-hash')
     // Must wait for finality, not fire-and-forget.
@@ -839,18 +844,18 @@ describe('x402 escrow safety (production paths)', () => {
 
   it('fundEscrow refuses before signing when the wallet cannot keep its reserve', async () => {
     const { sdk, stellarService, x402, InsufficientFundsError } = await setup()
-    stellarService.getBalance = vi.fn().mockResolvedValue({ xlm: 20, subentryCount: 0 })
+    stellarService.getBalanceStrict = vi.fn().mockResolvedValue({ xlm: 20, subentryCount: 0 })
     stellarService.invokeContractAndWait = vi.fn()
     vi.spyOn(x402, 'getDeviceOwnership').mockResolvedValueOnce({ status: 'mine', owner: 'G', agent: '', createdAt: null, active: true })
     await expect(x402.fundEscrow({
-      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25,
+      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountXlm: 25, token: x402.xlmToken(),
     })).rejects.toBeInstanceOf(InsufficientFundsError)
     expect(stellarService.invokeContractAndWait).not.toHaveBeenCalled()
   })
 
   it('fundEscrow refuses a tag that is not registered to this wallet (funds would be stranded)', async () => {
     const { sdk, stellarService, x402, DeviceNotLinkedError, DeviceOwnedByOtherWalletError } = await setup()
-    stellarService.getBalance = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
+    stellarService.getBalanceStrict = vi.fn().mockResolvedValue({ xlm: 500, subentryCount: 0 })
     stellarService.invokeContractAndWait = vi.fn()
     const secret = sdk.Keypair.random().secret()
 
@@ -869,7 +874,7 @@ describe('x402 escrow safety (production paths)', () => {
     const { sdk, stellarService, x402 } = await setup()
     stellarService.invokeContractAndWait = vi.fn().mockResolvedValue('defund-hash')
     await x402.withdrawEscrow({
-      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountStroops: 50_000_000n,
+      walletSecret: sdk.Keypair.random().secret(), deviceHashHex: 'f'.repeat(64), amountStroops: 50_000_000n, token: x402.xlmToken(),
     })
     const call = stellarService.invokeContractAndWait.mock.calls[0][0]
     expect(call.method).toBe('defund_escrow')
@@ -920,9 +925,9 @@ describe('x402 escrow safety (production paths)', () => {
 
     expect(order).toEqual(['revoke_agent', 'sweep_on_revoke', 'revoke'])
     expect(res).toEqual({ agentRevoked: true, sweptStroops: 70_000_000n, deviceRevoked: true })
-    // sweep must name the agent that was just revoked
+    // the sweep takes (token, device): the contract checks agent_registry itself
     const sweep = (stellarService.invokeContractAndWait as any).mock.calls.find(([p]: any) => p.method === 'sweep_on_revoke')[0]
-    expect(sdk.scValToNative(sweep.args[2])).toBe(agent)
+    expect(sweep.args).toHaveLength(2)
   })
 
   it('unlinkDevice skips steps already done and never sweeps an empty escrow', async () => {

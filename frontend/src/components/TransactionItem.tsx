@@ -5,8 +5,9 @@ import { PressableScale } from '@/components/brand/PressableScale'
 import * as Haptics from 'expo-haptics'
 import { useRouter } from 'expo-router'
 import { Transaction } from '@/types'
-import { isIncomingTx, formatAmount, formatSignedAmount } from '@/lib/txFormat'
-import { Colors, Spacing, FontSize, FontWeight, Gradient } from '@/constants/theme'
+import { isIncomingTx, isSwapTx, formatAmount, formatSignedAmount, formatSwapPair, formatSwapSpent, txTitle } from '@/lib/txFormat'
+import { txCounterparty } from '@/components/ui/format'
+import { Colors, Spacing, Type, Layout, FontScaleCap } from '@/constants/theme'
 
 interface TransactionItemProps {
   transaction: Transaction
@@ -26,8 +27,9 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
   const FALLBACK_CONFIG = { color: Colors.mutedWhite, icon: 'help-circle-outline' as const, label: 'Unknown' }
 
   const config = statusConfig[transaction.status] ?? FALLBACK_CONFIG
-  const amountStr = `${formatAmount(transaction.amountCents)} ${transaction.assetCode}`
-  const isIncoming = isIncomingTx(transaction)
+  const swap = isSwapTx(transaction)
+  const amountStr = swap ? formatSwapPair(transaction) : `${formatAmount(transaction.amountCents)} ${transaction.assetCode}`
+  const isIncoming = !swap && isIncomingTx(transaction)
 
   const handlePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
@@ -39,49 +41,54 @@ export const TransactionItem = memo(function TransactionItem({ transaction, onPr
   }
 
   const failed = transaction.status === 'failed'
-  const time = new Date(transaction.createdAt).toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })
-  const amountColor = failed ? Colors.mutedWhite : isIncoming ? Colors.success : Colors.white
+  const time = new Date(transaction.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const title = txTitle(transaction)
+  const direction = swap ? 'Swapped' : isIncoming ? 'Received' : 'Sent'
+  const amountColor = failed ? Colors.labelSecondary : isIncoming ? Colors.success : Colors.white
 
   return (
     <PressableScale
       style={styles.container}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`Transaction ${transaction.merchantName}, ${amountStr}, ${config.label}`}
+      accessibilityLabel={`${title}, ${direction} ${amountStr}, ${time}, ${config.label}`}
       accessibilityHint="Opens the transaction"
       testID={testID}
     >
-      <View style={styles.iconWrap}>
-        <Ionicons name={failed ? 'close' : isIncoming ? 'arrow-down' : 'arrow-up'} size={20} color={failed ? Colors.danger : isIncoming ? Colors.success : Colors.mutedWhite} />
+      <View style={[styles.iconWrap, { backgroundColor: failed ? Colors.fillTertiary : isIncoming ? `${Colors.success}26` : Colors.groupedBg }]}>
+        <Ionicons name={failed ? 'close' : swap ? 'swap-horizontal' : isIncoming ? 'arrow-down' : 'arrow-up'} size={18} color={failed ? Colors.danger : isIncoming ? Colors.success : Colors.white} />
       </View>
       <View style={styles.info}>
-        <Text style={styles.merchant} numberOfLines={1}>{transaction.merchantName}</Text>
-        <Text style={styles.meta} numberOfLines={1}>{isIncoming ? 'Received' : 'Sent'} · {time}</Text>
+        <Text style={styles.merchant} numberOfLines={1}>{title}</Text>
+        <Text style={styles.meta} numberOfLines={1}>{txCounterparty(transaction) || direction} · {time}</Text>
       </View>
       <View style={styles.amountSection}>
-        <Text style={[styles.amount, { color: amountColor }, failed && styles.struck]}>{formatSignedAmount(transaction)}</Text>
+        <Text style={[styles.amount, { color: amountColor }, failed && styles.struck]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={FontScaleCap.row}>{formatSignedAmount(transaction)}</Text>
+        {swap ? <Text style={styles.status} numberOfLines={1} maxFontSizeMultiplier={FontScaleCap.row}>{formatSwapSpent(transaction)}</Text> : null}
         {transaction.status !== 'confirmed' && <Text style={[styles.status, { color: config.color }]}>{config.label}</Text>}
       </View>
+      <View style={styles.separator} />
     </PressableScale>
   )
 })
 
 const styles = StyleSheet.create({
+  // Plain list row (iOS): circular glyph tile, title/subtitle, trailing amount,
+  // hairline separator inset to the text.
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    minHeight: 64,
+    gap: 12,
+    minHeight: Layout.rowHeightTall,
     paddingVertical: Spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: Gradient.panel,
   },
-  iconWrap: { width: 28, alignItems: 'center' },
+  iconWrap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   info: { flex: 1, minWidth: 0 },
-  merchant: { fontSize: FontSize.md - 1, color: Colors.white, fontWeight: FontWeight.medium },
-  meta: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, marginTop: 2 },
-  amountSection: { alignItems: 'flex-end' },
-  amount: { fontSize: FontSize.md - 1, fontWeight: FontWeight.medium, fontVariant: ['tabular-nums'] },
+  merchant: { ...Type.body },
+  meta: { ...Type.footnote, marginTop: 1 },
+  amountSection: { alignItems: 'flex-end', flexShrink: 1, maxWidth: '50%' },
+  amount: { ...Type.amount },
   struck: { textDecorationLine: 'line-through' },
-  status: { fontSize: FontSize.xs, fontWeight: FontWeight.medium, marginTop: 2 },
+  status: { ...Type.caption1, fontWeight: '500', marginTop: 2 },
+  separator: { position: 'absolute', left: 48, right: 0, bottom: 0, height: Layout.hairline, backgroundColor: Colors.separator },
 })

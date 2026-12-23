@@ -1,8 +1,7 @@
 import { View, Text, StyleSheet } from 'react-native'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { NumericKeypad } from '@/components/NumericKeypad'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Type, Layout, FontScaleCap, Fonts } from '@/constants/theme'
 import { formatAmount } from '@/lib/txFormat'
 import { Button } from '@/components/Button'
 
@@ -37,10 +36,10 @@ export function AmountEntry({
     <View style={styles.container}>
       <View style={styles.amountBlock}>
         <View style={styles.amountRow}>
-          <Text style={[styles.amount, value === '' && styles.amountEmpty]} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={[styles.amount, value === '' && styles.amountEmpty]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={FontScaleCap.display}>
             {display}
           </Text>
-          <Text style={styles.asset}>{assetCode}</Text>
+          <Text style={styles.asset} maxFontSizeMultiplier={FontScaleCap.display}>{assetCode}</Text>
         </View>
         {error ? (
           <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text>
@@ -61,7 +60,7 @@ export function AmountEntry({
                 accessibilityRole="button"
                 accessibilityLabel={`${a} ${assetCode}`}
               >
-                <Text style={[styles.chipLabel, active && styles.chipLabelActive]}>{formatAmount(a * 100).replace(/\.00$/, '')}</Text>
+                <Text style={[styles.chipLabel, active && styles.chipLabelActive]} maxFontSizeMultiplier={FontScaleCap.row}>{formatAmount(a * 100).replace(/\.00$/, '')}</Text>
               </PressableScale>
             )
           })}
@@ -78,18 +77,19 @@ export function AmountEntry({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'flex-end', paddingBottom: Spacing.md },
-  amountBlock: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.lg },
-  amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: Spacing.sm, maxWidth: '100%' },
-  amount: { fontFamily: Fonts.display, fontSize: 52, color: Colors.white, letterSpacing: -0.5, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  amountEmpty: { color: Colors.mutedWhite },
-  asset: { fontFamily: Fonts.displayMd, fontSize: FontSize.lg - 2, color: Colors.mutedWhite },
-  caption: { marginTop: Spacing.sm, fontSize: FontSize.sm, color: Colors.mutedWhite, textAlign: 'center' },
-  error: { marginTop: Spacing.sm, fontSize: FontSize.sm, color: Colors.danger, textAlign: 'center' },
-  chips: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.sm, marginBottom: Spacing.lg, paddingHorizontal: Spacing.md },
-  chip: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: 999, backgroundColor: Colors.midGrey, minWidth: 56, alignItems: 'center' },
-  chipActive: { backgroundColor: Colors.cream },
-  chipLabel: { fontSize: FontSize.sm, color: Colors.white, fontWeight: FontWeight.medium },
-  chipLabelActive: { color: Colors.surfaceBg },
-  footer: { paddingHorizontal: 20, paddingTop: Spacing.sm },
+  container: { flex: 1, justifyContent: 'flex-end', paddingBottom: Spacing.sm },
+  amountBlock: { flex: 1, minHeight: 96, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter },
+  amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, maxWidth: '100%' },
+  // Large, like the Apple Cash amount entry.
+  amount: { ...Type.display, fontSize: 56, lineHeight: 68, flexShrink: 1 },
+  amountEmpty: { color: Colors.labelTertiary },
+  asset: { ...Type.title3, fontFamily: Fonts.displayRg, color: Colors.labelSecondary },
+  caption: { ...Type.subhead, marginTop: 4, textAlign: 'center' },
+  error: { ...Type.subhead, marginTop: 4, color: Colors.danger, textAlign: 'center' },
+  chips: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.sm, marginBottom: Spacing.sm, paddingHorizontal: Layout.gutter },
+  chip: { flex: 1, maxWidth: 76, minHeight: 36, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 999, backgroundColor: Colors.fillTertiary, alignItems: 'center' },
+  chipActive: { backgroundColor: Colors.goldTint },
+  chipLabel: { ...Type.subhead, color: Colors.white, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  chipLabelActive: { color: Colors.goldText, fontWeight: '600' },
+  footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.xs },
 })

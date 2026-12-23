@@ -1,141 +1,45 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-describe('API Service', () => {
-  beforeEach(() => {
-    vi.resetAllMocks()
-    global.fetch = vi.fn()
+// The gateway client only handles notifications: nothing that moves funds,
+// no login, no app-embedded API key.
+async function client(url: string) {
+  vi.resetModules()
+  vi.stubEnv('EXPO_PUBLIC_RELAY_URL', url)
+  return (await import('@/services/api')).apiService
+}
+
+describe('API Service (Noir gateway client)', () => {
+  beforeEach(() => { global.fetch = vi.fn() })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('registers the push token with the configured gateway, without credentials', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) })
+    const api = await client('https://gw.example/')
+    await api.registerPushToken('ExponentPushToken[x]')
+    const [url, init] = (global.fetch as any).mock.calls[0]
+    expect(url).toBe('https://gw.example/notifications/register')
+    expect(JSON.parse(init.body)).toEqual({ token: 'ExponentPushToken[x]', platform: 'expo' })
+    expect(init.headers['x-api-key']).toBeUndefined()
+    expect(init.headers.Authorization).toBeUndefined()
   })
 
-  it('setToken persists token', async () => {
-    const { apiService } = await import('@/services/api')
-    apiService.setToken('test-token')
-    // Token is used in Authorization header on next request
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ user: { id: '1' }, token: 'new-token' }),
-    })
-    const { apiService: api2 } = await import('@/services/api')
-    // Can't easily test private token, just verify the method exists
-    expect(typeof apiService.setToken).toBe('function')
+  it('exposes the HTTP status on errors (404 = the gateway keeps no such record)', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce({ ok: false, status: 404, text: () => Promise.resolve('') })
+    const api = await client('https://gw.example')
+    await expect(api.request('/auth/account', { method: 'DELETE' })).rejects.toMatchObject({ status: 404 })
   })
 
-  it('signup sends correct payload', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ user: { id: '1' }, token: 'abc' }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.signup('test@test.com', '+639123456789', 'GABC123')
-    expect(result.user.id).toBe('1')
-    expect(result.token).toBe('abc')
+  it('makes no network call when no gateway is configured', async () => {
+    const api = await client('')
+    expect(api.configured).toBe(false)
+    await expect(api.getNotifications()).rejects.toMatchObject({ status: 0 })
+    expect(global.fetch).not.toHaveBeenCalled()
   })
 
-  it('login returns token', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ user: { id: '1', email: 'test@test.com' }, token: 'abc123' }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.login('test@test.com', 'password')
-    expect(result.token).toBe('abc123')
-    expect(result.user.email).toBe('test@test.com')
-  })
-
-  it('getDevices returns device list', async () => {
-    const devices = [{ id: 'd1', label: 'My Card' }]
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ devices }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.getDevices()
-    expect(result.devices).toHaveLength(1)
-    expect(result.devices[0].id).toBe('d1')
-  })
-
-  it('initiatePayment sends terminalId from config', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ status: 'accepted', message: 'ok' }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.initiatePayment({
-      rawDeviceUid: 'uid-123',
-      merchantPublicKey: 'GABC',
-      amountCents: 5000,
-      assetCode: 'XLM',
-    })
-    expect(result.status).toBe('accepted')
-  })
-
-  it('getTransactions returns transactions', async () => {
-    const txs = [{ id: 'tx1', amountCents: 1000 }]
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ transactions: txs }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.getTransactions()
-    expect(result.transactions).toHaveLength(1)
-  })
-
-  it('getBalance returns balance', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ balance: { xlm: 50 } }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.getBalance()
-    expect(result.balance.xlm).toBe(50)
-  })
-
-  it('throws on non-ok response', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: false,
-      status: 401,
-      text: () => Promise.resolve('Unauthorized'),
-    })
-    const { apiService } = await import('@/services/api')
-    await expect(apiService.getDevices()).rejects.toThrow()
-  })
-
-  it('registerDevice posts device data', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ device: { id: 'd1', label: 'Card' } }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.registerDevice('hash123', 'My Card')
-    expect(result.device.id).toBe('d1')
-  })
-
-  it('updateDeviceStatus sends PATCH', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ device: { id: 'd1', status: 'frozen' } }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.updateDeviceStatus('d1', 'frozen')
-    expect(result.device.status).toBe('frozen')
-  })
-
-  it('batchPayments sends array of payments', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ processed: 3 }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.batchPayments([{ amount: 100 }, { amount: 200 }])
-    expect(result.processed).toBe(3)
-  })
-
-  it('pdaxQuote fetches quote', async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ quote: { rate: 58.5 } }),
-    })
-    const { apiService } = await import('@/services/api')
-    const result = await apiService.pdaxQuote(10000, 'XLM', 'XLM')
-    expect(result.quote.rate).toBe(58.5)
+  it('has no methods that log in, hold balances or submit payments', async () => {
+    const api: any = await client('https://gw.example')
+    for (const m of ['signup', 'login', 'setToken', 'payViaBackend', 'getBalance', 'getTransactions', 'tapPay', 'provisionCard']) {
+      expect(api[m]).toBeUndefined()
+    }
   })
 })

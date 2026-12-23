@@ -4,6 +4,8 @@ import type { PendingApproval } from '../shared/protocol'
 import { busy, h, send, short, topBar } from '../shared/ui'
 
 const root = document.getElementById('app')!
+// The approval window is its own window: fill it rather than keep the popup's fixed width.
+document.body.classList.add('window')
 const id = new URLSearchParams(location.search).get('id') ?? ''
 
 const TITLES: Record<PendingApproval['kind'], string> = {
@@ -24,7 +26,7 @@ function details(p: PendingApproval & { address: string }): Described {
     case 'signTransaction':
       return describeTransaction(p.payload ?? '', p.networkPassphrase, p.address)
     case 'signAuthEntry':
-      return describeAuthEntry(p.payload ?? '')
+      return describeAuthEntry(p.payload ?? '', p.address)
     case 'signMessage':
       return { title: TITLES.signMessage, rows: [{ label: 'Message', value: p.payload ?? '' }], warnings: [] }
   }
@@ -50,7 +52,15 @@ async function main() {
     window.close()
   }
   const approve = h('button', { class: 'btn gold', type: 'button' }, p.kind === 'connect' ? 'Connect' : 'Approve') as HTMLButtonElement
-  approve.addEventListener('click', () => busy(approve, err, () => respond(true)))
+  // Click-jacking guard: a page can open this window right under the
+  // pointer, so Approve ignores clicks for a moment after the window shows
+  // or regains focus.
+  let armedAt = Date.now() + 800
+  const rearm = () => { armedAt = Date.now() + 800; approve.disabled = true; setTimeout(() => { approve.disabled = false }, 800) }
+  rearm()
+  window.addEventListener('focus', rearm)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) rearm() })
+  approve.addEventListener('click', () => { if (Date.now() < armedAt) return; busy(approve, err, () => respond(true)) })
   const reject = h('button', { class: 'btn', type: 'button', onclick: () => void respond(false) }, 'Reject')
   pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') approve.click() })
 

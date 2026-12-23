@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { View, Text, StyleSheet } from 'react-native'
+import { View, Text, StyleSheet, ScrollView } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { Keypair } from '@stellar/stellar-sdk/axios'
-import { PressableScale } from '@/components/brand/PressableScale'
 import { AmountEntry } from '@/components/flow/AmountEntry'
 import { ProcessingOverlay, stepsAt, type ProcessingStep } from '@/components/flow/ProcessingOverlay'
 import { useAppStore } from '@/store/useAppStore'
-import { x402, InsufficientFundsError, DeviceNotLinkedError, DeviceOwnedByOtherWalletError } from '@/domain/x402'
+import { x402, InsufficientFundsError, DeviceNotLinkedError, DeviceOwnedByOtherWalletError, assetOfToken, tokenLabel } from '@/domain/x402'
 import { stellarService } from '@/services/stellar-service'
 import { spendableBalance } from '@/lib/stellarAccount'
 import { keypadValueToNumber } from '@/lib/keypadInput'
@@ -17,12 +15,12 @@ import { formatAmount, shortAddress } from '@/lib/txFormat'
 import { openReceipt } from '@/lib/receipt'
 import { startLocalTx, settleLocalTx, dropLocalTx } from '@/lib/localTx'
 import { describeContractError } from '@/domain/contractErrors'
-import { Colors, Spacing, FontSize, FontWeight, BorderRadius, Fonts } from '@/constants/theme'
-import { colorWithOpacity } from '@/constants/designTokens'
+import { Colors, Spacing, Layout, Type } from '@/constants/theme'
+import { Group, GroupValueRow, TextAction } from '@/components/ui/List'
 import { logger } from '@/lib/logger'
+import { settleFailure } from '@/lib/sendPayment'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { KeyValueRow } from '@/components/ui/List'
 import { Button } from '@/components/Button'
 import { AmountText } from '@/screens/SendScreen'
 import { ErrorState } from '@/components/ui/ErrorState'
@@ -35,22 +33,22 @@ interface AgentLookup {
   pub: string | null
 }
 
-/** Stellar needs 1 XLM (2 × 0.5 base reserve) to open a brand-new account. */
-const MIN_CREATE_ACCOUNT_XLM = 1
+/** A new account locks 1 XLM (2 × 0.5 base reserve), so 1 more is left for fees. */
+const MIN_CREATE_ACCOUNT_XLM = 2
 
 const COPY: Record<Mode, { title: string; explainer: string; cta: string; receiptTitle: string; note: string }> = {
-  // "Top up" — the one funding action in the UI. It funds the card's
-  // agent wallet, which is what a tap pays from.
+  // XLM for the card's agent wallet. It only pays network fees: a tap never spends it.
   topup: {
-    title: 'Top up',
-    explainer: 'Moves XLM from your main wallet onto this card. Taps on this card pay from this balance. Revoking the card returns what’s left to your main wallet.',
+    title: 'Add XLM for fees',
+    explainer: 'Pays Stellar’s network fees when this card is tapped. The payments themselves come from the tap balance. If you revoke the card, what’s left returns to your main wallet, except the 1 XLM Stellar keeps in its account.',
     cta: 'Review',
-    receiptTitle: 'Card top-up',
-    note: 'Balance for',
+    receiptTitle: 'XLM for card fees',
+    note: 'Network fees for',
   },
+  // The main funding action and the default: taps pay from this.
   escrow: {
     title: 'Add to tap balance',
-    explainer: 'Locks XLM in the payment escrow contract for this card. Taps are paid from it instantly, within the card’s spending policy. You can withdraw what’s left at any time.',
+    explainer: 'Holds funds in a Stellar contract for this card. Taps are paid from it, within the card’s limits. You can withdraw what’s left at any time.',
     cta: 'Review deposit',
     receiptTitle: 'Tap balance deposit',
     note: 'Prepaid tap balance for',
@@ -60,7 +58,7 @@ const COPY: Record<Mode, { title: string; explainer: string; cta: string; receip
 export function AgentFundScreen() {
   const router = useRouter()
   const { id, mode: modeParam } = useLocalSearchParams<{ id: string; mode?: string }>()
-  const mode: Mode = modeParam === 'escrow' ? 'escrow' : 'topup'
+  const mode: Mode = modeParam === 'topup' ? 'topup' : 'escrow'
   const copy = COPY[mode]
   const { devices, user, balance } = useAppStore()
   const device = devices.find((d) => d.id === id) ?? null
@@ -69,7 +67,7 @@ export function AgentFundScreen() {
   const [step, setStep] = useState<'amount' | 'review'>('amount')
   // Seed from the cached dashboard balance so the screen is usable instantly; refreshed below.
   const [spendable, setSpendable] = useState<number | null>(
-    balance.xlm > 0 ? spendableBalance(balance.xlm, balance.subentryCount ?? 0) : null,
+    mode === 'topup' && balance.xlm > 0 ? spendableBalance(balance.xlm, balance.subentryCount ?? 0) : null,
   )
   const [balanceFailed, setBalanceFailed] = useState(false)
   const [agentPub, setAgentPub] = useState<string | null>(null)
@@ -85,18 +83,36 @@ export function AgentFundScreen() {
   const [processing, setProcessing] = useState<ProcessingStep[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Main-wallet balance, refreshed in the background.
+  // The tap balance is held in the card's token (USDC by default); a top-up
+  // of the card's agent wallet is always XLM, which pays its network fees.
+  const [token, setToken] = useState<string | null>(null)
+  const [tokenFailed, setTokenFailed] = useState(false)
+  // Until the card's token is known, no unit is shown and nothing can be sent.
+  const unit = mode === 'topup' ? 'XLM' : token ? tokenLabel(token) : ''
+  useEffect(() => {
+    if (mode !== 'escrow' || !device || !user?.stellarPublicKey) return
+    x402.cardToken(device.deviceUidHash, user.stellarPublicKey).then(setToken).catch(() => setTokenFailed(true))
+  }, [mode, device?.id, user?.stellarPublicKey])
+
+  // Main-wallet balance in that unit, refreshed in the background.
   useEffect(() => {
     let cancelled = false
     if (!user?.stellarPublicKey) return
-    stellarService.getBalance(user.stellarPublicKey)
-      .then((bal) => { if (!cancelled) setSpendable(spendableBalance(bal.xlm, bal.subentryCount ?? 0)) })
+    if (mode === 'escrow' && !token) return
+    stellarService.getBalanceStrict(user.stellarPublicKey)
+      .then((bal) => {
+        if (cancelled) return
+        const a = mode === 'escrow' && token ? assetOfToken(token, bal.tokens ?? []) : 'native'
+        if (a === 'native' || a === null) { setSpendable(a === null ? 0 : spendableBalance(bal.xlm, bal.subentryCount ?? 0)); return }
+        const held = bal.tokens?.find((t) => t.code === a.code && t.issuer === a.issuer)
+        setSpendable(held ? Math.max(0, Number(held.balance) - Number(held.sellingLiabilities ?? 0)) : 0)
+      })
       .catch((e: any) => {
         logger.warn('fund: balance read failed', e?.message)
         if (!cancelled) setBalanceFailed(true)
       })
     return () => { cancelled = true }
-  }, [user?.stellarPublicKey])
+  }, [user?.stellarPublicKey, token, mode])
 
   const startLookup = (): Promise<AgentLookup> => {
     if (!device) return Promise.resolve({ index: null, pub: null })
@@ -128,31 +144,52 @@ export function AgentFundScreen() {
   const value = keypadValueToNumber(amount)
   const validation = (() => {
     if (value <= 0) return null
-    if (spendable != null && value > spendable) return `Only ${formatAmount(Math.floor(spendable * 100))} XLM available after the network reserve`
+    if (spendable != null && value > spendable) return unit === 'XLM' ? `Only ${formatAmount(Math.floor(spendable * 100))} XLM available after the network reserve` : `Only ${formatAmount(Math.floor(spendable * 100))} ${unit} in your wallet. Swap some XLM to ${unit} first.`
     if (mode === 'topup' && !agentExists && value < MIN_CREATE_ACCOUNT_XLM) {
       return `The first deposit to a card must be at least ${MIN_CREATE_ACCOUNT_XLM} XLM to open its wallet on Stellar`
     }
     return null
   })()
 
-  const caption = spendable != null
-    ? `Available ${formatAmount(Math.floor(spendable * 100))} XLM in your main wallet`
-    : balanceFailed ? 'Couldn’t check your balance' : 'Checking your balance…'
+  const caption = tokenFailed
+    ? 'Couldn’t check which token this card uses. Check your connection and open this screen again.'
+    : spendable != null
+    ? `Available ${formatAmount(Math.floor(spendable * 100))} ${unit} in your main wallet`
+    : balanceFailed ? 'Couldn’t check your balance. Check your connection.' : 'Checking your balance…'
   const cardLabel = device?.label ?? 'this card'
 
+  // A plain payment costs almost nothing; a contract deposit can cost whole
+  // XLM the first time, so ask Stellar before the user confirms.
+  const [fee, setFee] = useState<number | 'failed' | null>(null)
+  useEffect(() => {
+    if (step !== 'review' || mode !== 'escrow' || !token || !device || !user?.stellarPublicKey) return
+    let live = true
+    setFee(null)
+    x402.fundEscrowFee({ owner: user.stellarPublicKey, deviceHashHex: device.deviceUidHash, amount: value, token })
+      .then((f) => { if (live) setFee(f) }, (e: any) => { logger.warn('fund: fee estimate failed', e?.message); if (live) setFee('failed') })
+    return () => { live = false }
+  }, [step, mode, token, device?.id, user?.stellarPublicKey, value])
+  const xlmLeft = spendableBalance(balance.xlm, balance.subentryCount ?? 0) - (unit === 'XLM' ? value : 0)
+  const feeShort = typeof fee === 'number' && balance.xlm > 0 && fee > xlmLeft
+  const feeText = mode === 'topup' ? '~0.00001 XLM'
+    : fee === null ? 'Checking…'
+    : fee === 'failed' ? 'Couldn’t check'
+    : `Up to ${fee < 0.01 ? '0.01' : (Math.ceil(fee * 100) / 100).toFixed(2)} XLM`
+
   const submit = async () => {
-    if (!device || processing) return
+    if (!device || processing || !unit) return
     setError(null)
     const steps = (active: number) => stepsAt(
-      ['Finding your card', 'Signing with your wallet', mode === 'topup' ? 'Sending to your card' : 'Depositing to escrow contract', 'Confirming on Stellar'],
+      ['Finding your card', 'Signing with your wallet', mode === 'topup' ? 'Sending to your card' : 'Adding to the tap balance', 'Confirming on Stellar'],
       active,
     )
     // Progress screen first, immediately — everything slow happens under it.
     setProcessing(steps(0))
     // Shows in Activity (wallet and this card) as Pending straight away.
     const localId = startLocalTx({
-      merchantName: `Top up · ${cardLabel}`,
+      merchantName: `${mode === 'topup' ? 'Card fees' : 'Top up'} · ${cardLabel}`,
       amountCents: Math.round(value * 100),
+      assetCode: unit,
       direction: 'out',
       deviceId: device.deviceUidHash,
     })
@@ -161,10 +198,10 @@ export function AgentFundScreen() {
       const { walletService } = await import('@/services/wallet')
       const keysP = walletService.loadKeys()
       const lookup = await (lookupRef.current ?? startLookup())
-      if (mode === 'topup' && lookup.index == null) throw new Error('This card’s agent key isn’t on this phone, so it can’t be topped up from here.')
+      if (mode === 'topup' && lookup.index == null) throw new Error('This card’s agent key isn’t on this phone, so it can’t get XLM for fees from here.')
       setProcessing(steps(1))
       const keys = await keysP
-      if (!keys?.stellarSecret) throw new Error('No wallet keys found on this device')
+      if (!keys?.stellarSecret) throw new Error('This phone has no keys for your wallet. Import it again, then retry.')
       setProcessing(steps(2))
       reachedNetwork = true
 
@@ -172,7 +209,7 @@ export function AgentFundScreen() {
       if (mode === 'topup') {
         hash = await x402.topUpAgent(value, keys.stellarSecret, lookup.index!)
       } else {
-        hash = await x402.fundEscrow({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, amountXlm: value })
+        hash = await x402.fundEscrow({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, amountXlm: value, token: token ?? undefined })
       }
       setProcessing(steps(4))
       settleLocalTx(localId, { stellarTxHash: hash, status: 'confirmed' })
@@ -181,7 +218,7 @@ export function AgentFundScreen() {
       openReceipt(router, {
         title: copy.receiptTitle,
         amountCents: Math.round(value * 100),
-        assetCode: 'XLM',
+        assetCode: unit,
         direction: 'out',
         status: 'confirmed',
         createdAt: new Date().toISOString(),
@@ -191,14 +228,15 @@ export function AgentFundScreen() {
         note: `${copy.note} ${cardLabel}`,
       })
     } catch (e: any) {
-      // Failed before anything was sent → no activity entry; after → a failed one.
-      if (reachedNetwork) settleLocalTx(localId, { status: 'failed', errorMessage: e?.message ?? 'Transaction failed' })
+      // Failed before anything was sent → no activity entry; after → a failed one,
+      // or still pending when Stellar never answered.
+      if (reachedNetwork) settleFailure(localId, e)
       else dropLocalTx(localId)
       setProcessing(null)
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {})
       if (e instanceof InsufficientFundsError || e instanceof DeviceNotLinkedError || e instanceof DeviceOwnedByOtherWalletError) setError(e.message)
       // Escrow failures carry payment_escrow error codes; a top-up is a plain payment.
-      else setError(mode === 'escrow' ? describeContractError('payment_escrow', e) : humanizeStellarError(e))
+      else setError(mode === 'escrow' || e?.unconfirmedHash ? describeContractError('payment_escrow', e) : humanizeStellarError(e))
       setStep('amount')
     }
   }
@@ -222,43 +260,57 @@ export function AgentFundScreen() {
             value={amount}
             onChangeValue={(v) => { setError(null); setAmount(v) }}
             caption={caption}
+            assetCode={unit}
             error={error ?? validation}
-            quickAmounts={[10, 25, 50, 100]}
+            quickAmounts={mode === 'topup' ? [5, 10, 25, 50] : [10, 25, 50, 100]}
             ctaLabel="Review"
             onSubmit={() => setStep('review')}
-            ctaDisabled={value <= 0 || !!validation}
+            ctaDisabled={value <= 0 || !!validation || !unit}
           />
+          {mode === 'escrow' && unit && unit !== 'XLM' && spendable != null && (spendable <= 0 || value > spendable) ? (
+            <TextAction label={`Swap XLM to ${unit}`} icon="swap-horizontal-outline" onPress={() => router.push('/swap')} />
+          ) : null}
         </>
       ) : (
-        <View style={styles.review}>
-          <View style={styles.reviewHero}>
-            <Text style={styles.reviewLabel}>You’re adding</Text>
-            <AmountText value={formatAmount(Math.round(value * 100))} size={44} />
+        <View style={styles.flex}>
+          {/* Scrolls on a small phone / large font; the Confirm button stays pinned below. */}
+          <ScrollView style={styles.flex} contentContainerStyle={styles.reviewContent} showsVerticalScrollIndicator={false}>
+            <View style={styles.reviewHero}>
+              <Text style={styles.reviewLabel}>You’re adding</Text>
+              <AmountText value={formatAmount(Math.round(value * 100))} size={44} asset={unit} />
+            </View>
+            <Group footer={copy.explainer} style={styles.reviewGroup}>
+              <GroupValueRow label="From" value="Main wallet" />
+              <GroupValueRow label="To" value={mode === 'topup' ? `${cardLabel} network fees` : `${cardLabel} tap balance`} />
+              <GroupValueRow label="Network fee" value={feeText} last />
+            </Group>
+          </ScrollView>
+          <View style={styles.reviewFooter}>
+            {lookupMissing ? (
+              <Text style={styles.lookupError} accessibilityLiveRegion="polite">
+                This card’s agent key isn’t on this phone, so it can’t get XLM for fees from here.
+              </Text>
+            ) : null}
+            {feeShort ? (
+              <Text style={styles.lookupError} accessibilityLiveRegion="polite">
+                You need up to {(Math.ceil((fee as number) * 100) / 100).toFixed(2)} XLM for the network fee. Stellar returns what it doesn’t use.
+              </Text>
+            ) : null}
+            <Button
+              label="Confirm"
+              icon="checkmark"
+              onPress={submit}
+              disabled={lookupMissing || feeShort || (mode === 'escrow' && fee === null)}
+              fullWidth
+            />
           </View>
-          <KeyValueRow label="From" value="Main wallet" />
-          <KeyValueRow label="To" value={mode === 'topup' ? cardLabel : `${cardLabel} tap balance`} />
-          <KeyValueRow label="Network fee" value="~0.00001 XLM" last />
-          <Text style={styles.explainer}>{copy.explainer}</Text>
-          <View style={styles.flex} />
-          {lookupMissing ? (
-            <Text style={styles.lookupError} accessibilityLiveRegion="polite">
-              This card’s agent key isn’t on this phone, so it can’t be topped up from here.
-            </Text>
-          ) : null}
-          <Button
-            label="Confirm"
-            icon="finger-print-outline"
-            onPress={submit}
-            disabled={lookupMissing}
-            fullWidth
-          />
         </View>
       )}
 
       <ProcessingOverlay
         visible={!!processing}
-        title={mode === 'topup' ? 'Topping up' : 'Adding to tap balance'}
-        subtitle={`${formatAmount(Math.round(value * 100))} XLM for ${cardLabel}`}
+        title={mode === 'topup' ? 'Adding XLM for fees' : 'Adding to tap balance'}
+        subtitle={`${formatAmount(Math.round(value * 100))} ${unit} for ${cardLabel}`}
         steps={processing ?? undefined}
       />
     </SafeAreaView>
@@ -268,10 +320,10 @@ export function AgentFundScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   flex: { flex: 1 },
-  missing: { color: Colors.mutedWhite, textAlign: 'center', marginTop: Spacing.xxl },
-  review: { flex: 1, paddingHorizontal: 20, paddingBottom: Spacing.lg },
-  reviewHero: { alignItems: 'center', gap: 6, paddingTop: Spacing.lg, paddingBottom: Spacing.xl },
-  reviewLabel: { fontSize: FontSize.sm, color: Colors.mutedWhite },
-  lookupError: { fontSize: FontSize.sm, color: Colors.danger, textAlign: 'center', paddingBottom: Spacing.md },
-  explainer: { fontSize: FontSize.sm - 1, color: Colors.mutedWhite, lineHeight: 19, paddingTop: Spacing.md },
+  reviewContent: { paddingHorizontal: Layout.gutter, paddingBottom: Spacing.md },
+  reviewGroup: { marginTop: 0 },
+  reviewFooter: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
+  reviewHero: { alignItems: 'center', gap: Spacing.xs, paddingTop: Spacing.lg, paddingBottom: Spacing.xl },
+  reviewLabel: { ...Type.subhead },
+  lookupError: { ...Type.footnote, color: Colors.danger, textAlign: 'center', paddingBottom: Spacing.sm },
 })

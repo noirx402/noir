@@ -24,6 +24,9 @@ export const RELEASE_TAG = 'Beta-Testing'
 export const RELEASE_LABEL = 'Beta 1.0.0'
 export const RELEASE_URL = `${REPO}/releases/tag/${RELEASE_TAG}`
 export const APK_URL = `${REPO}/releases/download/${RELEASE_TAG}/app-release.apk`
+/** iPhone beta: an unsigned IPA on the same release, re-signed by the tester (see IOS_BETA_NOTE). */
+export const IPA_URL = `${REPO}/releases/download/${RELEASE_TAG}/noir-ios-beta-unsigned.ipa`
+export const IOS_BETA_NOTE = 'iPhone beta: unsigned IPA, install by re-signing it with your own Apple developer account (Xcode, Sideloadly or AltStore). TestFlight coming soon.'
 /** Noir browser extension on the Chrome Web Store (item gikfhchijjljpbhokmdmaadgmpbchmjl). */
 export const EXTENSION_STORE_URL = 'https://chromewebstore.google.com/detail/noir/gikfhchijjljpbhokmdmaadgmpbchmjl'
 export const DEMO_ON_X = 'https://x.com/Noirx402/status/2109282993588334632'
@@ -35,17 +38,17 @@ export const BETA_POST_ON_X = 'https://x.com/Noirx402/status/2109813001289380199
 export const CONTRACTS = [
   {
     name: 'device_registry',
-    id: 'CAC4KOLHDLDYDWBOKXNKRN5KVHO56PLOIFXDLTBUWGVN6GVDEB7FQHU5',
+    id: 'CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH',
     role: 'Binds the SHA-256 hash of an NFC tag to the wallet that owns it.',
   },
   {
     name: 'agent_registry',
-    id: 'CCMZDSPTLX7IIJWCYEUM5DJUHOSOYSTHGK777S2TXZWEMC5ZZGPJ3EBV',
+    id: 'CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ',
     role: 'Stores each device’s agent policy: which key may spend, which asset, how much per payment, until when.',
   },
   {
     name: 'payment_escrow',
-    id: 'CC7EAW5FNJEDBS7THM5IT6XIOHO4AOYMLXT3KSZ3HWUIKEACTW7E5BFS',
+    id: 'CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S',
     role: 'Holds each device’s pre-funded balance; authorizes taps within policy and lets merchants claim in batch.',
   },
 ] as const

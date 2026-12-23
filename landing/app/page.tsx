@@ -4,7 +4,7 @@ import { Icon } from '@/components/Icons'
 import { CodeBlock } from '@/components/CodeBlock'
 import { JsonLd } from '@/components/JsonLd'
 import {
-  APK_URL, BETA_FORM_URL, EXTENSION_STORE_URL, BETA_POST_ON_X, CONTRACTS, DEMO_ON_X, DESCRIPTION, RELEASE_LABEL, RELEASE_URL, REPO, REPO_BLOB, SITE_NAME, SITE_URL, asset,
+  APK_URL, IPA_URL, IOS_BETA_NOTE, BETA_FORM_URL, EXTENSION_STORE_URL, BETA_POST_ON_X, CONTRACTS, DEMO_ON_X, DESCRIPTION, RELEASE_LABEL, RELEASE_URL, REPO, REPO_BLOB, SITE_NAME, SITE_URL, asset,
 } from '@/lib/site'
 
 export const metadata: Metadata = { alternates: { canonical: `${SITE_URL}/` } }
@@ -21,6 +21,10 @@ const FAQ = [
   {
     q: 'Can other apps accept Noir payments?',
     a: 'Yes. The TypeScript SDK (@noirx402/agent-sdk) and the self-hostable REST API with API keys let any app read card policies, check a payment, run tap-to-pay, and receive signed webhooks.',
+  },
+  {
+    q: 'Is there an iPhone version?',
+    a: 'Yes, in beta. The iPhone build is an unsigned IPA on the same GitHub release as the Android APK: re-sign it with your own Apple developer account (Xcode, Sideloadly or AltStore) to install it. Tapping cards needs a real iPhone with NFC; TestFlight is coming soon.',
   },
   {
     q: 'Is Noir on mainnet?',
@@ -76,11 +80,12 @@ export default function Home() {
             </p>
             <div className="hero-actions">
               <a className="btn btn-gold" href={APK_URL} download>Download for Android</a>
+              <a className="btn btn-ghost" href={IPA_URL} download title={IOS_BETA_NOTE}>iPhone (beta)</a>
               <a className="btn btn-ghost" href={EXTENSION_STORE_URL} target="_blank" rel="noopener">Add to Chrome</a>
               <Link className="btn btn-ghost" href="/docs/">Build with Noir</Link>
             </div>
             <p className="dl-note">
-              {RELEASE_LABEL} · Stellar Testnet · Android APK · <a href={RELEASE_URL} target="_blank" rel="noopener">Release notes</a> · Google Play coming soon ·{' '}
+              {RELEASE_LABEL} · Stellar Testnet · Android APK · iPhone IPA (beta, unsigned) · <a href={RELEASE_URL} target="_blank" rel="noopener">Release notes</a> · Google Play coming soon ·{' '}
               <a href={BETA_FORM_URL} target="_blank" rel="noopener">Become a beta tester</a>
             </p>
             <dl className="hero-facts">
@@ -444,11 +449,13 @@ export default function Home() {
           <p>Your wallet is your identity. Payments happen without friction. Settlement is instant.</p>
           <div className="hero-actions">
             <a className="btn btn-gold" href={APK_URL} download>Download for Android</a>
+            <a className="btn btn-ghost" href={IPA_URL} download title={IOS_BETA_NOTE}>Download for iPhone (beta)</a>
             <a className="btn btn-ghost" href={BETA_FORM_URL} target="_blank" rel="noopener"><Icon name="play" size="xs" />Join the Google Play beta</a>
             <a className="btn btn-ghost" href={EXTENSION_STORE_URL} target="_blank" rel="noopener">Add Noir to Chrome</a>
             <a className="btn btn-ghost" href={REPO} target="_blank" rel="noopener">Explore the repo</a>
           </div>
           <p className="dl-note">{RELEASE_LABEL} · Stellar Testnet · Android APK · <a href={RELEASE_URL} target="_blank" rel="noopener">Release notes</a></p>
+          <p className="dl-note">{IOS_BETA_NOTE}</p>
           <a className="text-link" href={`${REPO}/raw/main/ppt/Noir-Wallet-Pitch.pptx`} target="_blank" rel="noopener">View the pitch deck <Icon name="arrow" size="xs" /></a>
         </div>
       </section>

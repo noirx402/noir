@@ -37,7 +37,7 @@ export function useNfc() {
     }
   }, [])
 
-  const scanTag = useCallback(async (timeout = 5000): Promise<NFCTag | null> => {
+  const scanTag = useCallback(async (timeout = 15_000): Promise<NFCTag | null> => {
     setIsScanning(true)
     setError(null)
     try {

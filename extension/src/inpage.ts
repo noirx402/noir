@@ -27,7 +27,7 @@ function call<T>(method: DappMethod, params?: Record<string, unknown>): Promise<
 
 const stellar = Object.freeze({
   isNoir: true as const,
-  version: '0.1.0',
+  version: '0.2.0',
   isConnected: () => call<{ isConnected: boolean }>('isConnected'),
   isAllowed: () => call<{ isAllowed: boolean }>('isAllowed'),
   requestAccess: () => call<{ address: string }>('requestAccess'),

@@ -3098,10 +3098,10 @@ expo-glass-effect@^57.0.5:
   resolved "https://registry.npmjs.org/expo-glass-effect/-/expo-glass-effect-57.0.5.tgz"
   integrity sha512-eVKCW0l+RmkyVMoeSd46NR1KWIE9FL/h91tO10Qvd4RLIpK1FgLpH65z3AWPrDLjssDt3mJEBNde31HznJnf0A==
 
-expo-haptics@~57.0.3:
-  version "57.0.3"
-  resolved "https://registry.npmjs.org/expo-haptics/-/expo-haptics-57.0.3.tgz"
-  integrity sha512-qucUXtwtJdtECKSQK5D6TQBc/0SxKj7s5wQ4mrfSxhZsHrS9a4rcxINl/gbruMaY9spTXStco32ST4pV0vXmxw==
+expo-haptics@~58.0.8:
+  version "58.0.8"
+  resolved "https://registry.yarnpkg.com/expo-haptics/-/expo-haptics-58.0.8.tgz#f884ca7951b44414858f2c913095c2a9fb36f69c"
+  integrity sha512-hxW9LoJQhAJ4hRlGx0DZ10ncs2NFqC/0nfKSnGy1PcpH6e8dJ4/oJO9eOcAG/vFg8k5oonbZkWL7RK9G3729Tg==
 
 expo-image-loader@~57.0.1:
   version "57.0.1"

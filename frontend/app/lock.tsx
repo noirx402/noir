@@ -54,6 +54,7 @@ export default function LockScreen() {
   const [now, setNow] = useState(Date.now())
   const autoPrompted = useRef(false)
   const checking = useRef(false)
+  const pwInput = useRef<TextInput>(null)
 
   const remainingMs = Math.max(0, lockedUntil - now)
   const isLockedOut = remainingMs > 0
@@ -123,14 +124,19 @@ export default function LockScreen() {
       if (result.reason === 'no-device-lock') resolveOptions()
       // A cancel is a deliberate choice to use the password instead — not an error.
       else if (result.reason !== 'cancelled') setError(result.message)
+      // Hand the user straight back to the password once the system sheet is gone.
+      setTimeout(() => pwInput.current?.focus(), 350)
     } finally {
       setBusy(false)
     }
   }, [busy, finishUnlock, resolveOptions])
 
-  // Offer phone unlock by itself once, when it is on and available.
+  // Offer phone unlock by itself once, but only Face ID / Touch ID / fingerprint:
+  // a glance or a touch. A phone that only has a passcode would get a full-screen
+  // passcode sheet over the password field on every launch, so there the password
+  // is in front and the passcode is one tap away ("Use iPhone passcode").
   useEffect(() => {
-    if (!options?.device || autoPrompted.current) return
+    if (!options?.device || !options.deviceBiometric || autoPrompted.current) return
     autoPrompted.current = true
     unlockWithDevice()
   }, [options, unlockWithDevice])
@@ -180,14 +186,14 @@ export default function LockScreen() {
 
           <View style={[styles.field, compact && styles.fieldCompact, !!error && styles.fieldError]}>
             <Ionicons name="lock-closed-outline" size={18} color={Colors.mutedWhite} />
-            <TextInput selectionColor={Colors.gold} cursorColor={Colors.gold}
+            <TextInput ref={pwInput} selectionColor={Colors.gold} cursorColor={Colors.gold}
               style={styles.input}
               value={pw}
               onChangeText={(v) => { setError(''); setPw(v) }}
               placeholder="Password"
               placeholderTextColor={Colors.labelTertiary}
               secureTextEntry={!showPw}
-              autoFocus={!options.device}
+              autoFocus={!(options.device && options.deviceBiometric)}
               autoCapitalize="none"
               autoCorrect={false}
               textContentType="password"

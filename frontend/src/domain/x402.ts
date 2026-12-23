@@ -1516,7 +1516,8 @@ export const x402 = {
       args: [addressScVal(merchantAddress), addressScVal(token)],
       source,
     })
-    return Number(result)
+    // readContract returns the raw ScVal (an i128): decode it, or Number() gives NaN.
+    return Number(scValToNative(result))
   },
 
   /**

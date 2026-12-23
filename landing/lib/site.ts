@@ -24,6 +24,9 @@ export const RELEASE_TAG = 'Beta-Testing'
 export const RELEASE_LABEL = 'Beta 1.0.0'
 export const RELEASE_URL = `${REPO}/releases/tag/${RELEASE_TAG}`
 export const APK_URL = `${REPO}/releases/download/${RELEASE_TAG}/app-release.apk`
+/** iPhone beta: an unsigned IPA on the same release, re-signed by the tester (see IOS_BETA_NOTE). */
+export const IPA_URL = `${REPO}/releases/download/${RELEASE_TAG}/noir-ios-beta-unsigned.ipa`
+export const IOS_BETA_NOTE = 'iPhone beta: unsigned IPA, install by re-signing it with your own Apple developer account (Xcode, Sideloadly or AltStore). TestFlight coming soon.'
 /** Noir browser extension on the Chrome Web Store (item gikfhchijjljpbhokmdmaadgmpbchmjl). */
 export const EXTENSION_STORE_URL = 'https://chromewebstore.google.com/detail/noir/gikfhchijjljpbhokmdmaadgmpbchmjl'
 export const DEMO_ON_X = 'https://x.com/Noirx402/status/2109282993588334632'

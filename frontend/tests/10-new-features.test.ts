@@ -384,6 +384,14 @@ describe('7 — App lock screen (phone screen lock)', () => {
     expect(src).toContain('authenticateWithDevice')
     expect(src).not.toContain('pinLock')
   })
+
+  it('auto-prompts only Face ID / Touch ID, never a bare passcode sheet over the password', async () => {
+    const fs = await import('node:fs/promises')
+    const src = await fs.readFile(new URL('../app/lock.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/if \(!options\?\.device \|\| !options\.deviceBiometric \|\| autoPrompted\.current\) return/)
+    expect(src).toContain('autoFocus={!(options.device && options.deviceBiometric)}')
+    expect(src).toContain('pwInput.current?.focus()')
+  })
 })
 
 describe('8 — Deep linking', () => {

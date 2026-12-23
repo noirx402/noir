@@ -4,7 +4,7 @@
 //   POST /api/play   { roundId, txHash } → PlayResult
 // With NODE_ENV=production it also serves the built page from dist/.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,9 +21,14 @@ const PORT = Number(process.env.PORT ?? 8787)
 /** The house key: HOUSE_SECRET, else .house-secret, else a new Testnet account. */
 function loadHouseKey(): Keypair {
   if (process.env.HOUSE_SECRET) return Keypair.fromSecret(process.env.HOUSE_SECRET)
-  if (existsSync(SECRET_FILE)) return Keypair.fromSecret(readFileSync(SECRET_FILE, 'utf8').trim())
+  try {
+    return Keypair.fromSecret(readFileSync(SECRET_FILE, 'utf8').trim())
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
   const kp = Keypair.random()
-  writeFileSync(SECRET_FILE, kp.secret() + '\n', { mode: 0o600 })
+  // 'wx' fails if another process created the file meanwhile, instead of overwriting its key.
+  writeFileSync(SECRET_FILE, kp.secret() + '\n', { mode: 0o600, flag: 'wx' })
   console.log(`New house account saved to ${SECRET_FILE}`)
   return kp
 }

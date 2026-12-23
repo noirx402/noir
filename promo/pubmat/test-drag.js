@@ -6,7 +6,9 @@ const fs = require('fs');
 const server = http.createServer((req, res) => {
   let f = decodeURIComponent(req.url.split('?')[0]);
   if (f === '/') f = '/announcement-editor.html';
-  const p = path.join(__dirname, f);
+  // Serve only files inside this folder (no ../ escapes).
+  const p = path.resolve(__dirname, '.' + path.posix.normalize('/' + f));
+  if (!p.startsWith(path.resolve(__dirname) + path.sep)) { res.writeHead(403); res.end('forbidden'); return; }
   fs.readFile(p, (err, data) => {
     if (err) { res.writeHead(404); res.end('not found'); return; }
     const ext = path.extname(p);
@@ -17,7 +19,7 @@ const server = http.createServer((req, res) => {
 });
 
 (async () => {
-  await new Promise(r => server.listen(4613, r));
+  await new Promise(r => server.listen(4613, '127.0.0.1', r));
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
   const errors = [];

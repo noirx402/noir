@@ -7,10 +7,19 @@ import { back, btn, chips, field, mount, page, spacer } from './kit'
 let enter: () => void = () => {}
 export const onEntered = (fn: () => void) => { enter = fn }
 
+/** Uniform random integer in [0, n): rejection sampling, so no modulo bias. */
+const randomBelow = (n: number) => {
+  const limit = Math.floor(0x1_0000_0000 / n) * n
+  for (;;) {
+    const x = crypto.getRandomValues(new Uint32Array(1))[0]
+    if (x < limit) return x % n
+  }
+}
+
 const shuffle = <T>(a: T[]) => {
   const out = [...a]
   for (let i = out.length - 1; i > 0; i--) {
-    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1)
+    const j = randomBelow(i + 1)
     ;[out[i], out[j]] = [out[j], out[i]]
   }
   return out

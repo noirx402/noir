@@ -295,7 +295,7 @@ Noir Wallet notifies you when money **arrives** at your main wallet or at any ca
 # Clone and install
 git clone https://github.com/noirx402/noir.git
 cd noir/frontend
-npm install
+yarn install --frozen-lockfile
 ```
 
 ### Environment

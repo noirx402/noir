@@ -67,7 +67,7 @@ Expected result: `10 passed` (device_registry), `17 passed` (agent_registry), `1
 
 ```bash
 cd frontend
-npm install          # CI uses `yarn install --frozen-lockfile`; either works
+yarn install --frozen-lockfile   # the app uses yarn.lock (same as CI)
 cp .env.example .env
 ```
 

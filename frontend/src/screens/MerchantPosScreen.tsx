@@ -9,7 +9,7 @@ import { useAppStore } from '@/store/useAppStore'
 import { NFCTag } from '@/types'
 import { nfcService } from '@/services/nfc'
 import { x402 } from '@/domain/x402'
-import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, assertCardPaysIn, ensureCanReceive, payFromLinkedCard, pendingToClaim, requestAsset, toStroops, walletAccepts, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
+import { CARD_FIX_LABEL, CHARGE_UNITS, CardRefusedError, assertCardPaysIn, ensureCanReceive, payFromLinkedCard, pendingToClaim, requestAsset, toStroops, type CardFix, type ChargeUnit } from '@/lib/linkedCardPayment'
 import { keypadValueToNumber } from '@/lib/keypadInput'
 import { useBackTo } from '@/hooks/useBackTo'
 import { NumericKeypad } from '@/components/NumericKeypad'
@@ -22,23 +22,19 @@ import { logger } from '@/lib/logger'
 import { openReceipt } from '@/lib/receipt'
 import { startLocalTx, settleLocalTx, dropLocalTx } from '@/lib/localTx'
 import { ScreenHeader } from '@/components/ScreenHeader'
-import { AmountText } from '@/screens/SendScreen'
-import { Segmented } from '@/components/ui/Segmented'
-import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
-import { PaymentRequestQr } from '@/components/flow/PaymentRequestQr'
-import { TextAction } from '@/components/ui/List'
+import { AmountText, AssetChip } from '@/screens/SendScreen'
+import { ListRow, ListSection, TextAction } from '@/components/ui/List'
 import { popup } from '@/components/popup/Popup'
-import { readCardHash, resolveCardRecipient } from '@/lib/cardTap'
-import { sendToken, sendXlm } from '@/lib/sendPayment'
 import { humanizeStellarError } from '@/lib/stellarErrors'
-import { spendableBalance, toStellarAmount, BASE_FEE_XLM } from '@/lib/stellarAccount'
-import { formatAmount } from '@/lib/txFormat'
+import { Ionicons } from '@expo/vector-icons'
+import { TokenIcon } from '@/components/TokenIcon'
 import { parseSunUrl } from '@noirx402/agent-sdk'
 import { relayConfigured, requestPayment, waitForPayment } from '@/services/paymentRelay'
 import { verifyTapPayment, tapRefusalMessage, rpcGetTransaction } from '@/services/tapPaymentCheck'
 import { AppConfig } from '@/constants/config'
 
-type TapMode = 'receive' | 'send' | 'qr'
+/** How long the phone listens for a card before giving up. */
+const READ_TIMEOUT_MS = 10_000
 
 export function MerchantPosScreen() {
   const router = useRouter()
@@ -61,14 +57,12 @@ export function MerchantPosScreen() {
   const [unit, setUnit] = useState<ChargeUnit>('USDC')
   // Set when a card linked here is short of money or fee XLM: offers the screen that fixes it.
   const [cardFix, setCardFix] = useState<{ id: string; mode: CardFix } | null>(null)
-  // Receive = tap the payer's card; Send = tap the recipient's card;
-  // QR = show a payment-request QR for the amount.
-  const [mode, setMode] = useState<TapMode>('receive')
-  const [showQr, setShowQr] = useState(false)
-  const [sendState, setSendState] = useState<'idle' | 'scanning' | 'resolving' | 'sending'>('idle')
-  const sendCancelled = useRef(false)
-  const cancelSendScan = () => { sendCancelled.current = true; void nfcService.cancelRead(); setSendState('idle') }
-  const balance = useAppStore((st) => st.balance)
+  const [pickUnit, setPickUnit] = useState(false)
+  // Waiting for a card: cancellable until one is read; seconds left to show.
+  const readCancelled = useRef(false)
+  const [cardRead, setCardRead] = useState(false)
+  const [secondsLeft, setSecondsLeft] = useState(0)
+  const cancelRead = () => { readCancelled.current = true; void nfcService.cancelRead(); setPaymentState('idle') }
 
   const value = keypadValueToNumber(amount)
   const amountCents = value * 100 // unrounded: amounts can have 7 decimals
@@ -84,6 +78,9 @@ export function MerchantPosScreen() {
       return
     }
 
+    readCancelled.current = false
+    setCardRead(false)
+    setSecondsLeft(READ_TIMEOUT_MS / 1000)
     setPaymentState('processing')
     setLastError(null)
     setCardFix(null)
@@ -96,7 +93,9 @@ export function MerchantPosScreen() {
     let localId: string | null = null
     try {
       // Read NFC tag
-      tag = await nfcService.readTag(10000) // 10 second timeout
+      tag = await nfcService.readTag(READ_TIMEOUT_MS)
+      // Cancelled while waiting: back to the amount, no error.
+      if (readCancelled.current) return
 
       if (!tag) {
         logger.debug('No NFC tag detected')
@@ -109,6 +108,7 @@ export function MerchantPosScreen() {
       }
 
       logger.debug('NFC tag detected:', tag.uid)
+      setCardRead(true)
       const scanned = tag
 
       // Hash the UID
@@ -256,192 +256,100 @@ export function MerchantPosScreen() {
     }
   }, [claiming, claimable, refreshClaimable])
 
-  /** Send mode: tap the recipient's card, sign in a sheet, pay its owner. */
-  const handleTapSend = async () => {
-    if (value <= 0 || !user?.stellarPublicKey) return
-    const asset = requestAsset(unit)
-    const held = asset.issuer ? balance.tokens?.find((t) => t.code === asset.code && t.issuer === asset.issuer) : undefined
-    const spendable = asset.issuer
-      ? Math.max(0, Number(held?.balance ?? 0) - Number(held?.sellingLiabilities ?? 0))
-      : spendableBalance(balance.xlm, balance.subentryCount ?? 0)
-    if (value > spendable) {
-      setLastError(asset.issuer
-        ? `You have ${toStellarAmount(spendable)} ${unit}. Swap or add more first.`
-        : `You can send at most ${toStellarAmount(spendable)} XLM after the network reserve.`)
-      return
-    }
-    setLastError(null)
-    sendCancelled.current = false
-    setSendState('scanning')
-    try {
-      const card = await readCardHash()
-      if (sendCancelled.current) return
-      if (!card) {
-        setLastError(await nfcService.noCardMessage())
-        return
-      }
-      setSendState('resolving')
-      const to = await resolveCardRecipient(card.hash, devices, user.stellarPublicKey)
-      setSendState('idle')
-      const ok = await popup.sign({
-        title: `Send ${toStellarAmount(value)} ${unit}?`,
-        message: 'Stellar payments are final.',
-        details: [
-          { label: 'To', value: to.label },
-          { label: 'Address', value: to.address, mono: true },
-          { label: 'Total', value: asset.issuer ? `${toStellarAmount(value)} ${unit} + ${toStellarAmount(BASE_FEE_XLM)} XLM fee` : `${toStellarAmount(value + BASE_FEE_XLM)} XLM`, emphasis: true },
-        ],
-        confirmLabel: 'Sign & send',
-      })
-      if (!ok) return
-      setSendState('sending')
-      const label = `Sent · ${to.label}`
-      const hash = asset.issuer
-        ? await sendToken({ destination: to.address, code: asset.code, issuer: asset.issuer, amount: toStellarAmount(value), label })
-        : await sendXlm({ destination: to.address, amountXlm: value, label })
-      if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-      setAmount('')
-      openReceipt(router, {
-        title: `Sent ${unit}`,
-        amountCents: value * 100,
-        assetCode: unit,
-        direction: 'out',
-        status: 'confirmed',
-        createdAt: new Date().toISOString(),
-        counterpartyLabel: 'To',
-        counterparty: to.address,
-        hash,
-        note: `Paid by tapping ${to.label === 'Card owner' ? 'their card' : to.label}`,
-      }, 'push')
-    } catch (e: any) {
-      if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
-      setLastError(humanizeStellarError(e))
-    } finally {
-      setSendState('idle')
-    }
-  }
-
-  const switchMode = (m: TapMode) => {
-    setMode(m)
-    setShowQr(false)
-    setLastError(null)
-    setCardFix(null)
-  }
-
   const { width: screenW, height: screenH } = useWindowDimensions()
-  // Fits between the amount and the keypad on a 360×785 phone; bigger phones get up to 160.
-  const pulseSize = Math.round(Math.min(160, screenW * 0.4, screenH * 0.18))
-  const qrReady = walletAccepts(unit, balance.tokens)
-  // The QR is a step after the amount: Back returns to the amount, still typed in.
-  const onQr = mode === 'qr' && showQr
-  useBackTo(onQr, () => setShowQr(false))
-  const waitingForCard = mode === 'receive' && paymentState === 'processing'
-  const hint = mode === 'receive'
-    ? 'Tap the payer’s card to take this amount from its tap balance.'
-    : mode === 'send'
-      ? 'Tap the recipient’s card to pay its owner.'
-      : 'Show a QR code the payer scans with any Stellar wallet.'
+  const pulseSize = Math.round(Math.min(220, screenW * 0.56, screenH * 0.28))
+  const waitingForCard = paymentState === 'processing'
+  const canCancel = waitingForCard && !cardRead
+  // The phone's Back cancels a wait for the card instead of leaving the screen.
+  useBackTo(canCancel, cancelRead)
+  useEffect(() => {
+    if (!canCancel) return
+    const t = setInterval(() => setSecondsLeft((n) => Math.max(0, n - 1)), 1000)
+    return () => clearInterval(t)
+  }, [canCancel])
+  const unitLabel = `${keypadValueToNumber(amount) ? amount : '0'} ${unit}`
+
+  if (waitingForCard) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ScreenHeader title="Charge" onBackPress={canCancel ? cancelRead : undefined} />
+        <View style={styles.waitArea}>
+          <AmountText value={amount} size={40} asset={unit} />
+          <NfcScanPulse size={pulseSize} />
+          <Text style={styles.waitTitle} accessibilityRole="header" accessibilityLiveRegion="polite">
+            {awaitingOwner
+              ? 'Waiting for the card’s owner to approve'
+              : cardRead
+                ? (agentMode ? 'Card read. Signing the payment…' : 'Card read. Checking it…')
+                : 'Ask them to hold their card to the top of your phone'}
+          </Text>
+          <Text style={styles.hint}>
+            {canCancel
+              ? `Keep this screen open. Stops waiting in 0:${String(secondsLeft).padStart(2, '0')}.`
+              : awaitingOwner ? 'They approve on their own phone. This takes up to a minute.' : 'Don’t move the card yet.'}
+          </Text>
+        </View>
+        <View style={styles.footer}>
+          {canCancel ? <Button label="Cancel" variant="gray" onPress={cancelRead} fullWidth /> : null}
+        </View>
+      </SafeAreaView>
+    )
+  }
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScreenHeader title="Tap to pay" onBackPress={() => (onQr ? setShowQr(false) : router.back())} />
-      <Segmented
-        value={mode}
-        onChange={switchMode}
-        options={[{ value: 'receive', label: 'Receive' }, { value: 'send', label: 'Send' }, { value: 'qr', label: 'QR' }]}
-        style={styles.segment}
-      />
-
-      {onQr && user?.stellarPublicKey ? (
-        <ScrollView contentContainerStyle={styles.qrArea}>
-          <PaymentRequestQr
-            address={user.stellarPublicKey}
-            amount={value}
-            asset={requestAsset(unit)}
-            onPaid={(p) => {
-              if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-              setShowQr(false)
-              setAmount('')
-              openReceipt(router, {
-                title: 'QR payment received',
-                amountCents: p.amount * 100,
-                assetCode: unit,
-                direction: 'in',
-                status: 'confirmed',
-                createdAt: new Date().toISOString(),
-                counterpartyLabel: 'From',
-                counterparty: p.from,
-                hash: p.hash,
-                note: 'Paid by QR',
-              }, 'push')
-            }}
+      <ScreenHeader title="Charge" onBackPress={() => (pickUnit ? setPickUnit(false) : router.back())} />
+      <View style={styles.amountArea}>
+        <AssetChip code={unit} asset={unit === 'XLM' ? 'native' : requestAsset(unit)} onPress={() => setPickUnit((v) => !v)} />
+        {pickUnit ? (
+          <ListSection first style={styles.unitList}>
+            {CHARGE_UNITS.map((o, i) => (
+              <ListRow
+                key={o.value}
+                iconNode={<TokenIcon asset={o.value === 'XLM' ? 'native' : requestAsset(o.value)} size={30} />}
+                title={o.label}
+                subtitle="Charged from the card’s tap balance"
+                right={o.value === unit ? <Ionicons name="checkmark" size={20} color={Colors.gold} /> : undefined}
+                last={i === CHARGE_UNITS.length - 1}
+                onPress={() => { setLastError(null); setCardFix(null); setUnit(o.value); setPickUnit(false) }}
+                accessibilityLabel={`Charge in ${o.label}${o.value === unit ? ', selected' : ''}`}
+              />
+            ))}
+          </ListSection>
+        ) : (
+          <>
+            <AmountText value={amount} size={56} asset={unit} />
+            <Text style={styles.hint}>Paid from the card’s tap balance</Text>
+          </>
+        )}
+        {lastError ? <ErrorMessage message={lastError} variant="inline" /> : null}
+        {cardFix ? (
+          <TextAction label={CARD_FIX_LABEL[cardFix.mode]} icon="add" onPress={() => router.push({ pathname: '/agent-fund/[id]', params: cardFix })} />
+        ) : null}
+      </View>
+      {claimable ? (
+        <Group style={styles.claim}>
+          <GroupRow
+            icon="download-outline"
+            title={`${claimable} to claim`}
+            subtitle={claiming ? 'Claiming…' : 'Card payments held in the payment escrow'}
+            chevron
+            last
+            onPress={handleClaim}
           />
-          <TextAction label="Change amount" icon="create-outline" onPress={() => setShowQr(false)} />
-        </ScrollView>
-      ) : (
-        <>
-          <View style={styles.amountArea}>
-            {/* While the phone waits for the card, the radar sits centred above the amount. */}
-            {waitingForCard ? <NfcScanPulse size={pulseSize} /> : null}
-            <AmountText value={amount} size={waitingForCard ? 40 : 52} asset={unit} />
-            {!waitingForCard ? (
-              <Segmented value={unit} onChange={(u) => { setLastError(null); setCardFix(null); setUnit(u) }} options={CHARGE_UNITS} style={styles.unit} />
-            ) : null}
-            <Text style={styles.hint} accessibilityLiveRegion="polite">{waitingForCard ? (awaitingOwner ? 'Waiting for the card’s owner to approve' : 'Hold the card to the back of the phone') : hint}</Text>
-            {lastError ? <ErrorMessage message={lastError} variant="inline" /> : null}
-            {mode === 'qr' && !qrReady ? (
-              <TextAction label={`Add ${unit} to receive it`} icon="add" onPress={() => router.push('/token/add')} />
-            ) : null}
-            {cardFix ? (
-              <TextAction label={CARD_FIX_LABEL[cardFix.mode]} icon="add" onPress={() => router.push({ pathname: '/agent-fund/[id]', params: cardFix })} />
-            ) : null}
-          </View>
-          {claimable ? (
-            <Group style={styles.claim}>
-              <GroupRow
-                icon="download-outline"
-                title={`${claimable} to claim`}
-                subtitle={claiming ? 'Claiming…' : 'Card payments held in the payment escrow'}
-                chevron
-                last
-                onPress={handleClaim}
-              />
-            </Group>
-          ) : null}
-          <NumericKeypad value={amount} // The amount can't change once the card is being charged.
-            onChangeValue={(v) => { if (waitingForCard) return; setLastError(null); setCardFix(null); setAmount(v) }} maxDigits={8} allowDecimal />
-          <View style={styles.footer}>
-            {mode === 'receive' ? (
-              <Button
-                label={paymentState === 'processing' ? (awaitingOwner ? 'Waiting for the card’s owner…' : agentMode ? 'Agent signing…' : 'Processing…') : 'Tap card to charge'}
-                onPress={handleTap}
-                disabled={!isActive || paymentState === 'processing'}
-                loading={paymentState === 'processing'}
-                icon="radio"
-                fullWidth
-                accessibilityLabel="Tap NFC card to take payment"
-              />
-            ) : mode === 'send' ? (
-              <Button label="Tap card to pay" icon="radio" onPress={handleTapSend} disabled={!isActive || sendState !== 'idle'} fullWidth />
-            ) : (
-              <Button label="Show QR code" icon="qr-code-outline" onPress={() => setShowQr(true)} disabled={!isActive || !qrReady} fullWidth />
-            )}
-          </View>
-        </>
-      )}
-
-      <ProcessingOverlay
-        visible={sendState !== 'idle'}
-        variant={sendState === 'scanning' ? 'nfc' : 'verify'}
-        title={sendState === 'scanning' ? 'Hold their card to your phone' : sendState === 'resolving' ? 'Finding the card’s owner' : `Sending ${toStellarAmount(value)} ${unit}`}
-        subtitle={sendState === 'sending' ? 'Submitting to Stellar' : `Sending ${toStellarAmount(value)} ${unit}`}
-        steps={[
-          { label: sendState === 'scanning' ? 'Waiting for card' : 'Card detected', state: sendState === 'scanning' ? 'active' : 'done' },
-          { label: 'Looking up the owner on Stellar', state: sendState === 'resolving' ? 'active' : sendState === 'sending' ? 'done' : 'pending' },
-          { label: 'Signed & sent', state: sendState === 'sending' ? 'active' : 'pending' },
-        ]}
-        onCancel={sendState === 'scanning' ? cancelSendScan : undefined}
-      />
+        </Group>
+      ) : null}
+      <NumericKeypad value={amount} onChangeValue={(v) => { setPickUnit(false); setLastError(null); setCardFix(null); setAmount(v) }} maxDigits={8} allowDecimal />
+      <View style={styles.footer}>
+        <Button
+          label={isActive ? `Charge ${unitLabel}` : 'Enter an amount'}
+          onPress={handleTap}
+          disabled={!isActive}
+          icon="radio"
+          fullWidth
+          accessibilityLabel="Tap NFC card to take payment"
+        />
+      </View>
     </SafeAreaView>
   )
 }
@@ -449,10 +357,10 @@ export function MerchantPosScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   amountArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter },
-  segment: { marginHorizontal: Layout.gutter, marginTop: Spacing.xs },
-  qrArea: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingVertical: Spacing.lg, paddingHorizontal: Layout.gutter },
-  unit: { alignSelf: 'stretch' },
+  unitList: { alignSelf: 'stretch' },
   hint: { ...Type.subhead, textAlign: 'center', maxWidth: 320 },
+  waitArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.md, paddingHorizontal: Layout.gutter },
+  waitTitle: { ...Type.title2, textAlign: 'center', maxWidth: 320 },
   claim: { marginTop: 0, marginHorizontal: Layout.gutter, marginBottom: Spacing.sm },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
 })

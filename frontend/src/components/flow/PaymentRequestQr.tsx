@@ -8,7 +8,7 @@ import { toStellarAmount } from '@/lib/stellarAccount'
 import { formatFullAmount } from '@/components/ui/format'
 import { useHorizonPayments } from '@/hooks/useHorizonPayments'
 import { VerifyingPulse } from '@/components/brand/VerifyingPulse'
-import { TextAction } from '@/components/ui/List'
+import { Button } from '@/components/Button'
 
 export interface IncomingPayment {
   hash: string
@@ -57,25 +57,26 @@ export function PaymentRequestQr({ address, amount, asset, onPaid }: PaymentRequ
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.qrCard}>
-        <QRCode value={uri} size={208} backgroundColor={Colors.white} color={Colors.black} />
-      </View>
       {amount ? (
         <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={FontScaleCap.display}>{formatFullAmount(toStellarAmount(amount))} <Text style={styles.asset}>{asset.code}</Text></Text>
       ) : null}
+      <View style={styles.qrCard}>
+        <QRCode value={uri} size={208} backgroundColor={Colors.white} color={Colors.black} />
+      </View>
       <View style={styles.statusRow} accessibilityLiveRegion="polite">
         {status === 'live' ? <VerifyingPulse size={16} /> : null}
         <Text style={styles.status}>
           {status === 'live' ? 'Waiting for payment…' : status === 'connecting' ? 'Connecting to Stellar…' : 'Offline — the payment will still arrive'}
         </Text>
       </View>
-      <Text style={styles.hint}>Scan with Noir or any Stellar wallet</Text>
-      <TextAction label="Share request" icon="share-outline" onPress={share} />
+      <Text style={styles.hint}>Any Stellar wallet can scan this. You’ll see it here the moment it’s paid.</Text>
+      <View style={styles.share}><Button label="Share request" icon="share-outline" onPress={share} fullWidth /></View>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
+  share: { alignSelf: 'stretch', marginTop: 8 },
   wrap: { alignItems: 'center', gap: Spacing.md },
   qrCard: { padding: Spacing.md, backgroundColor: Colors.white, borderRadius: 20 },
   amount: { ...Type.display, fontSize: 34, lineHeight: 42 },

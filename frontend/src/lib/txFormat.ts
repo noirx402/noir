@@ -81,3 +81,30 @@ export function shortAddress(value: string | null | undefined): string {
   if (!value) return ''
   return /^[GC][A-Z2-7]{55}$/.test(value) ? `${value.slice(0, 5)}…${value.slice(-5)}` : value
 }
+
+export interface RecentRecipient {
+  address: string
+  /** The last payment to them, e.g. "5.00 XLM". */
+  lastAmount: string
+  lastAt: string
+}
+
+/**
+ * People this account paid most recently, newest first, one row each: for the
+ * first Send screen. Swaps, failed payments, incoming ones, contract calls and
+ * this account itself are left out.
+ */
+export function recentRecipients(transactions: Transaction[], own: string | undefined, max = 4): RecentRecipient[] {
+  const seen = new Set<string>()
+  const out: RecentRecipient[] = []
+  const sorted = [...transactions].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  for (const tx of sorted) {
+    const to = tx.merchantId
+    if (tx.direction !== 'out' || tx.swapFrom || tx.status === 'failed') continue
+    if (!/^G[A-Z2-7]{55}$/.test(to) || to === own || seen.has(to)) continue
+    seen.add(to)
+    out.push({ address: to, lastAmount: `${formatAmount(tx.amountCents)} ${tx.assetCode}`, lastAt: tx.createdAt })
+    if (out.length >= max) break
+  }
+  return out
+}

@@ -130,6 +130,17 @@ or title down, or by the backdrop. A popup opened from inside a sheet is a
   gold-tinted icon tiles, destructive action alone in the last section.
 - **Money screens**: asset chip (with `TokenIcon`) → big amount → Available/Max
   → chips → keypad → one button. **Review**: grouped `KeyValueRow`s → Confirm.
+- **Send** (who → amount → review): the first screen picks *who* — address
+  field with Paste, two tiles (Scan QR, Tap a card), Recent, Your accounts,
+  card top-ups. The amount screen shows a "To …" pill (tap to change). A
+  payment request with an amount skips straight to Review.
+- **Receive**: one screen — name + network dot, QR, address, Copy/Share, then
+  rows "Request an amount" and "Take a card payment". No tabs.
+- **Charge** (`/tap`): token chip, amount, keypad, "Charge 12.50 USDC"; while
+  waiting for the card the whole screen is the wait (amount, radar, countdown,
+  Cancel). Sending by card is in Send, requesting by QR is in Receive.
+- **Scan**: corner viewfinder, "Scan to pay", round Paste / Photos / Light.
+- Figma reference: "Noir — Send, Receive, Tap & QR redesign" (2026-12-23).
 - **History rows**: what happened (`txTitle`) · who with + when · signed amount.
 - **Errors** (`ErrorState`): glyph · title · one sentence · one primary · plain
   secondary · "Technical details".

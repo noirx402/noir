@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import * as ImagePicker from 'expo-image-picker'
+import * as Clipboard from 'expo-clipboard'
 import { scanFromURLAsync } from 'expo-camera'
 import { parseQrPh } from '@/lib/qrph'
 import { readPaymentQr } from '@/lib/paymentQr'
@@ -20,6 +21,7 @@ export default function ScanQrRoute() {
   const { mode } = useLocalSearchParams<{ mode?: string }>()
   const [scanned, setScanned] = useState(false)
   const [photoError, setPhotoError] = useState<string | null>(null)
+  const [torch, setTorch] = useState(false)
   const insets = useSafeAreaInsets()
   const { width } = useWindowDimensions()
   // Square viewfinder that leaves 48dp either side on a 360dp phone.
@@ -71,6 +73,14 @@ export default function ScanQrRoute() {
     }
   }
 
+  /** A copied address or payment link, read the same way as a scanned code. */
+  const fromClipboard = async () => {
+    setPhotoError(null)
+    const text = (await Clipboard.getStringAsync().catch(() => '')).trim()
+    if (!text) { setPhotoError('Nothing to paste. Copy an address or a payment link first.'); return }
+    handleData(text)
+  }
+
   if (!permission) return <View style={styles.container} />
   if (!permission.granted) {
     // Once denied for good, the system won't ask again: only Settings can turn it on.
@@ -104,6 +114,7 @@ export default function ScanQrRoute() {
       <CameraView
         style={StyleSheet.absoluteFill}
         facing="back"
+        enableTorch={torch}
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={handleBarcodeScanned}
       />
@@ -112,22 +123,44 @@ export default function ScanQrRoute() {
           <PressableScale style={styles.close} onPress={() => router.back()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
             <Ionicons name="close" size={26} color={Colors.white} />
           </PressableScale>
-          <Text style={styles.headerTitle} accessibilityRole="header">Scan QR code</Text>
+          <Text style={styles.headerTitle} accessibilityRole="header">Scan to pay</Text>
           <View style={styles.closeSpacer} />
         </View>
         <View style={styles.scanArea}>
-          <View style={[styles.scanFrame, { width: frame, height: frame }]} />
-          <Text style={styles.hint}>Point the camera at a QR Ph code, a Stellar address or a payment request</Text>
+          <View style={{ width: frame, height: frame }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <View style={[styles.corner, styles.cornerTL]} />
+            <View style={[styles.corner, styles.cornerTR]} />
+            <View style={[styles.corner, styles.cornerBL]} />
+            <View style={[styles.corner, styles.cornerBR]} />
+          </View>
+          <Text style={styles.hint}>Point at a Stellar address, payment request or QR Ph code</Text>
         </View>
         <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, Spacing.md) }]}>
           {photoError ? <Text style={styles.photoError} accessibilityLiveRegion="polite">{photoError}</Text> : null}
-          <Button label="Choose from photos" icon="images-outline" variant="secondary" onPress={fromPhotos} accessibilityLabel="Choose a QR code from Photos" fullWidth />
+          <View style={styles.tools}>
+            <ScanTool icon="clipboard-outline" label="Paste" onPress={fromClipboard} accessibilityLabel="Paste a copied address or payment link" />
+            <ScanTool icon="images-outline" label="Photos" onPress={fromPhotos} accessibilityLabel="Choose a QR code from Photos" />
+            <ScanTool icon={torch ? 'flash' : 'flash-outline'} label="Light" active={torch} onPress={() => setTorch((t) => !t)} accessibilityLabel={torch ? 'Turn the light off' : 'Turn the light on'} />
+          </View>
         </View>
       </View>
     </View>
   )
 }
 
+/** A round tool under the viewfinder: Paste, Photos, Light. */
+function ScanTool({ icon, label, onPress, active, accessibilityLabel }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; active?: boolean; accessibilityLabel: string }) {
+  return (
+    <PressableScale style={styles.tool} onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={active === undefined ? undefined : { selected: active }}>
+      <View style={[styles.toolDisc, active && styles.toolDiscActive]}>
+        <Ionicons name={icon} size={24} color={active ? Colors.onGold : Colors.white} />
+      </View>
+      <Text style={styles.toolLabel}>{label}</Text>
+    </PressableScale>
+  )
+}
+
+const CORNER = 36
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surfaceBg },
   permissionScreen: { flex: 1, backgroundColor: Colors.surfaceBg },
@@ -142,8 +175,17 @@ const styles = StyleSheet.create({
   closeSpacer: { width: 44 },
   headerTitle: { ...Type.headline, paddingHorizontal: 12, paddingVertical: 6, borderRadius: Layout.groupRadius, overflow: 'hidden', backgroundColor: Colors.overlay },
   scanArea: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Layout.gutter },
-  scanFrame: { borderWidth: 3, borderColor: Colors.gold, borderRadius: 24 },
-  bottom: { alignItems: 'center', gap: Spacing.sm, paddingHorizontal: Layout.gutter, paddingTop: Spacing.md, backgroundColor: Colors.surfaceBg },
+  corner: { position: 'absolute', width: CORNER, height: CORNER, borderColor: Colors.gold },
+  cornerTL: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 20 },
+  cornerTR: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 20 },
+  cornerBL: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 20 },
+  cornerBR: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 20 },
+  bottom: { alignItems: 'center', gap: Spacing.md, paddingHorizontal: Layout.gutter, paddingTop: Spacing.md },
+  tools: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.xl },
+  tool: { alignItems: 'center', gap: Spacing.sm, minWidth: 64 },
+  toolDisc: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.overlay },
+  toolDiscActive: { backgroundColor: Colors.gold },
+  toolLabel: { ...Type.caption1, color: Colors.white },
   photoError: { ...Type.footnote, color: Colors.warning, textAlign: 'center' },
   hint: { ...Type.subhead, color: Colors.white, marginTop: Spacing.lg, maxWidth: 320, textAlign: 'center', paddingHorizontal: 12, paddingVertical: Spacing.sm, borderRadius: Layout.groupRadius, overflow: 'hidden', backgroundColor: Colors.overlay },
 })

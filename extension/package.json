@@ -1,6 +1,6 @@
 {
   "name": "noir-wallet-extension",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Noir browser extension: a Stellar wallet with a SEP-43 provider (window.noir.stellar) for dApps and Stellar Wallets Kit.",
   "license": "MIT",
@@ -9,11 +9,12 @@
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "zip": "node build.mjs && rm -f noir-wallet-extension-$npm_package_version.zip && cd dist && zip -qr ../noir-wallet-extension-$npm_package_version.zip .",
-    "release": "npm run typecheck && npm test && npm run test:e2e && npm run zip",
+    "release": "npm run typecheck && npm test && npm run test:e2e && node tests/responsive.mjs && npm run zip",
     "publish:cws": "node scripts/publish-cws.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run build && node tests/e2e.mjs",
+    "test:responsive": "npm run build && node tests/responsive.mjs",
     "test:testnet": "NOIR_TESTNET=1 vitest run tests/testnet.test.ts"
   },
   "dependencies": {

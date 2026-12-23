@@ -69,5 +69,8 @@
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0"
+  },
+  "overrides": {
+    "axios": "^1.21.0"
   }
 }

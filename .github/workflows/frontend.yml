@@ -12,6 +12,11 @@ on:
   # PR outside frontend/ (e.g. landing-only), which blocks the merge forever.
   pull_request:
 
+# Least privilege: these jobs only read the repo (cache/artifacts use their own
+# scopes). Jobs that need more must ask for it themselves.
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: frontend

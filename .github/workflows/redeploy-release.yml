@@ -105,7 +105,7 @@ jobs:
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-23
         with:
           # Must match backend/rust-toolchain.toml (see contracts.yml).
           toolchain: '1.98.1'
@@ -546,7 +546,7 @@ jobs:
           cache: yarn
           cache-dependency-path: frontend/yarn.lock
 
-      - uses: expo/expo-github-action@v8
+      - uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8
         with:
           eas-version: 20.x   # eas.json requires >= 20.5.0
           token: ${{ secrets.EXPO_TOKEN }}

@@ -1,0 +1,59 @@
+name: CodeQL
+
+# Static analysis for the TypeScript/JavaScript (app, SDK, gateway, extension,
+# landing) and for the GitHub Actions workflows themselves. Results show up
+# under Security -> Code scanning. If "default setup" is switched on in
+# Settings -> Code security, switch it off: it conflicts with this workflow.
+
+on:
+  push:
+    branches: [main, instaward, instaward-staging, instaward-development]
+  pull_request:
+    branches: [main, instaward, instaward-staging, instaward-development]
+  schedule:
+    - cron: '23 4 * * 1'   # weekly, Monday 04:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write   # upload SARIF results
+      actions: read            # read workflow run info (needed on private repos)
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - '**/node_modules/**'
+              - '**/dist/**'
+              - '**/build/**'
+              - 'landing/.next/**'
+              - 'unused/**'
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: '/language:${{ matrix.language }}'

@@ -21,6 +21,11 @@ on:
         options: ['no', 'upload-only', 'submit-for-review']
         default: 'no'
 
+# Least privilege: these jobs only read the repo (cache/artifacts use their own
+# scopes). Jobs that need more must ask for it themselves.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Typecheck, test, package

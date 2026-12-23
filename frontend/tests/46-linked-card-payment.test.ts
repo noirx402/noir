@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const svc = vi.hoisted(() => ({
   networkName: 'testnet', getBalanceStrict: vi.fn(), changeTrust: vi.fn(), fundAccount: vi.fn(),
-  invalidateBalance: vi.fn(), submitPayment: vi.fn(), setNetwork: vi.fn(),
+  invalidateBalance: vi.fn(), submitPayment: vi.fn(), setNetwork: vi.fn(), readContract: vi.fn(),
 }))
 vi.mock('@/services/stellar-service', () => ({ stellarService: svc }))
 vi.mock('@/services/wallet', () => ({ walletService: { loadKeys: async () => ({ stellarSecret: 'SOWNER', stellarPublic: 'GOWNER' }) } }))
@@ -192,6 +192,18 @@ describe('payments waiting to be claimed', () => {
   it('is null when nothing is waiting', async () => {
     vi.spyOn(x402, 'getPendingBalance').mockResolvedValue(0)
     expect(await pendingToClaim('GSHOP')).toBeNull()
+  })
+  it('decodes the contract’s i128, so a waiting payment is never NaN (and never hidden)', async () => {
+    vi.restoreAllMocks()
+    const { nativeToScVal } = await import('@stellar/stellar-sdk')
+    const { AppConfig } = await import('@/constants/config')
+    vi.spyOn(AppConfig.stellar, 'paymentEscrowContract', 'get').mockReturnValue('CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S')
+    svc.readContract.mockResolvedValueOnce(nativeToScVal(25_0000000n, { type: 'i128' }))
+    const shop = 'GCKALDC3ID3CZ5OMS445IMSHXM2JLK6QGUESLKBWDO4GLDFA2J55MQUW'
+    expect(await x402.getPendingBalance(shop, undefined, USDC)).toBe(25_0000000)
+    svc.readContract.mockResolvedValueOnce(nativeToScVal(0n, { type: 'i128' }))
+    expect(await x402.getPendingBalance(shop, undefined, USDC)).toBe(0)
+    vi.restoreAllMocks()
   })
 })
 

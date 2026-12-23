@@ -9,10 +9,10 @@
   "keywords": [],
   "type": "commonjs",
   "dependencies": {
-    "impeccable": "^4.1.0",
+    "impeccable": "^4.13.19",
     "taste-skill": "^1.0.0"
   },
   "devDependencies": {
-    "playwright": "^1.63.0"
+    "playwright": "^1.66.1"
   }
 }

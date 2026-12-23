@@ -98,6 +98,7 @@
     "cross-spawn": "^7.1.1",
     "minimatch": "^11.0.8",
     "plist": "^5.0.1",
+    "domutils": "^4.1.0",
     "css-what": "^8.1.0"
   },
   "resolutions": {
@@ -109,6 +110,7 @@
     "cross-spawn": "^7.1.1",
     "minimatch": "^11.0.8",
     "plist": "^5.0.1",
+    "domutils": "^4.1.0",
     "css-what": "^8.1.0"
   }
 }

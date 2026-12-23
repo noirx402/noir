@@ -65,6 +65,8 @@ describe('secureStorage on web', () => {
   it('classifies secret keys', async () => {
     const { isSecretKey } = await loadWebStorage()
     expect(['wallet_keys', 'x402.agent.secret', 'x402.agent.12.secret'].every(isSecretKey)).toBe(true)
-    expect(['wallet_list', 'x402.agent.1.public', 'app_password_hash', 'noir-wallet'].some(isSecretKey)).toBe(false)
+    // Card tap-proof keys can forge a tap; the password hash can be brute-forced offline.
+    expect(['x402.sun.0a1b2c3d4e5f', 'app_password_hash'].every(isSecretKey)).toBe(true)
+    expect(['wallet_list', 'x402.agent.1.public', 'app_password_attempts', 'x402.sun.', 'noir-wallet'].some(isSecretKey)).toBe(false)
   })
 })

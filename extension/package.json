@@ -18,17 +18,17 @@
     "test:testnet": "NOIR_TESTNET=1 vitest run tests/testnet.test.ts"
   },
   "dependencies": {
-    "@scure/bip39": "2.4.0",
+    "@scure/bip39": "2.5.0",
     "@stellar/stellar-sdk": "^16.4.1",
     "buffer": "^6.0.3",
     "jsqr": "1.4.0",
     "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
-    "@types/chrome": "^0.3.5",
+    "@types/chrome": "^0.3.10",
     "@types/node": "^22.10.0",
     "esbuild": "0.28.2",
-    "playwright": "1.63.0",
+    "playwright": "1.66.1",
     "typescript": "~5.9.3",
     "vitest": "^4.1.9"
   },

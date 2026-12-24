@@ -82,7 +82,8 @@ try {
       await page.waitForLoadState('domcontentloaded')
       if (s.click) {
         const b = page.getByRole('button', { name: s.click, exact: true }).first()
-        if (!(await b.count())) { problems.push(`${size.name}/${s.name}: no "${s.click}" button`); continue }
+        // The wallet screen renders after its first reads; wait for it, don't sample once.
+        if (!(await b.waitFor({ timeout: 10_000 }).then(() => true, () => false))) { problems.push(`${size.name}/${s.name}: no "${s.click}" button`); continue }
         await b.click()
       }
       await page.waitForTimeout(900)

@@ -62,10 +62,14 @@ already covers the full cost. Live run:
 (`cd frontend && npm run test:testnet`). Unit tests:
 `frontend/tests/49-contract-recipient.test.ts`.
 
+The Chrome extension's Send does the same (Testnet; on Mainnet it says the
+smart-wallet path is Testnet-only for now, because the extension's Soroban RPC
+is Testnet). History labels a token `transfer` as "Sent"/"Received" instead of
+"Contract payment", so a smart wallet paid with Send shows in "Recent", while
+Noir's own contract calls (card funding, claims) never do.
+
 Not changed on purpose: token issuers, the Gaian sign-in and merchant payment
-requests stay `G...`-only, because they are Ed25519 keys by design. "Recent"
-on the Send screen still lists only `G...` recipients, so Noir's own contract
-calls (card funding) never show there.
+requests stay `G...`-only, because they are Ed25519 keys by design.
 
 ## What is not quantum-safe, and why we wait
 

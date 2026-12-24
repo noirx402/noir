@@ -147,6 +147,18 @@ function noAnswer(err: any): boolean {
 }
 
 /** An error for a submitted transaction whose outcome isn't known: callers keep it pending, not failed. */
+/** Horizon's invoke_host_function record called a contract's `transfer` (a token payment). */
+function isTransferCall(r: any): boolean {
+  try {
+    const fn = r?.parameters?.[1]
+    if (!fn?.value) return false
+    const v = xdr.ScVal.fromXDR(fn.value, 'base64')
+    return v.switch().name === 'scvSymbol' && v.sym().toString() === 'transfer'
+  } catch {
+    return false
+  }
+}
+
 /** The Stellar Asset Contract that moves XLM or a classic token to a contract account. */
 function contractTransferToken(code: string | undefined, issuer: string | undefined, passphrase: string): string {
   return code && code !== 'XLM' && issuer ? new Asset(code, issuer).contractId(passphrase) : Asset.native().contractId(passphrase)
@@ -475,7 +487,11 @@ export class StellarService {
             assetCode = change.asset_type === 'native' ? 'XLM' : change.asset_code
             direction = change.to === publicKey ? 'in' : 'out'
             counterparty = direction === 'in' ? change.from : change.to
-            label = direction === 'in' ? 'Contract payout' : 'Contract payment'
+            // A token contract's transfer is a plain payment (Send to a smart
+            // wallet, C...); any other call (card funding, claims) is a contract payment.
+            label = direction === 'in'
+              ? (isTransferCall(r) ? 'Received' : 'Contract payout')
+              : (isTransferCall(r) ? 'Sent' : 'Contract payment')
             break
           }
           default:

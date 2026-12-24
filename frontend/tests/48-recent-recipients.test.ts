@@ -27,10 +27,19 @@ describe('recentRecipients', () => {
       tx({ direction: 'in' }),
       tx({ swapFrom: { amountCents: 1, assetCode: 'XLM' } }),
       tx({ status: 'failed' }),
-      tx({ merchantId: 'CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S' }),
+      tx({ merchantId: 'CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S', merchantName: 'Contract payment · CDGW…RH5S' }),
       tx({ merchantId: ME }),
     ], ME)
     expect(r).toEqual([])
+  })
+
+  it('lists a smart wallet (C...) paid with Send, never a contract call', () => {
+    const C = 'CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH'
+    const r = recentRecipients([
+      tx({ merchantId: C, merchantName: 'Sent · CBL6…NWQH' }),
+      tx({ merchantId: 'CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S', merchantName: 'Contract payment · CDGW…RH5S' }),
+    ], ME)
+    expect(r.map((x) => x.address)).toEqual([C])
   })
 
   it('stops at the limit', () => {

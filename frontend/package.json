@@ -26,7 +26,7 @@
     "buffer": "^6.0.3",
     "ed25519-hd-key": "^2.0.0",
     "expo": "~57.0.2",
-    "expo-asset": "~57.0.22",
+    "expo-asset": "~58.0.21",
     "expo-background-task": "~57.0.24",
     "expo-build-properties": "~57.0.24",
     "expo-camera": "~57.0.6",

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fix: `getEvents()` and `watch()` with no `startLedger` or cursor failed on Testnet with
+  `XDR Read Error: unknown StellarValueType member for value 3`. The current ledger now comes from
+  `getHealth` instead of `getLatestLedger`, which decodes the full ledger header. Apps should still run
+  `@stellar/stellar-sdk` 16.4.1 or later, since 16.3.x and earlier cannot decode the new header value.
+
 ## 0.4.0
 
 Targets the hardened contracts redeployed to Testnet on 2026-12-22 (`device_registry` `CBL6…NWQH`,

@@ -1,0 +1,82 @@
+# Publishes @noirx402/agent-sdk to npm with trusted publishing (OIDC):
+# GitHub proves to npm that this workflow in noirx402/noir is publishing, so
+# there is no npm token in the repo and no one-time code to type.
+#
+# One-time setup on npmjs.com: @noirx402/agent-sdk → Settings → Trusted
+# Publisher → GitHub Actions, organization/user "noirx402", repository
+# "noir", workflow filename "publish-sdk.yml" (environment left empty).
+#
+# Run it either way:
+#   - push a tag sdk-v<version>, e.g. `git tag sdk-v0.4.0 && git push origin sdk-v0.4.0`
+#     (the tag must match sdk/agent-sdk/package.json), or
+#   - Actions → Publish SDK → Run workflow (once this file is on main).
+name: Publish SDK
+
+on:
+  push:
+    tags: ['sdk-v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Pack and check everything, but don't publish
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and provenance
+    defaults:
+      run:
+        working-directory: sdk/agent-sdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.4
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11
+      - run: npm --version
+
+      - name: Version checks
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "sdk-v$VERSION" ]; then
+            echo "::error::Tag $REF_NAME does not match package.json version $VERSION (expected sdk-v$VERSION)"
+            exit 1
+          fi
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "::notice::$NAME@$VERSION is already on npm; nothing to publish"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm pack --dry-run
+
+      - name: Publish
+        if: steps.version.outputs.published != 'true' && !inputs.dry_run
+        run: npm publish --provenance --access public

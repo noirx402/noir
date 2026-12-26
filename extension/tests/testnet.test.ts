@@ -184,3 +184,21 @@ describe.skipIf(!live)('Testnet card lifecycle', () => {
     expect((await noir.ownership(deviceHash, me)).status).toBe('free')
   }, 400_000)
 })
+
+describe.skipIf(!live)('Testnet: Send to a smart wallet (C…)', () => {
+  it('quotes the fee, pays a contract account through the XLM contract and refuses a memo', async () => {
+    const noir = new Noir('TESTNET')
+    const me = Keypair.random()
+    await friendbot(me.publicKey())
+    const to = noir.client.contracts.deviceRegistry // any contract address; this one certainly exists
+    const fee = await noir.contractFeeXlm(me.publicKey(), to, 0.0000001)
+    expect(fee).not.toBeNull()
+    expect(fee!).toBeGreaterThan(0.00001)
+    log('smart-wallet fee', `${fee} XLM`)
+    const hash = await noir.pay(me, to, 0.0000001)
+    expect(hash).toMatch(/^[0-9a-f]{64}$/)
+    log('paid a contract account', hash)
+    await expect(noir.pay(me, to, 0.0000001, 'invoice 42')).rejects.toThrow(/don’t use memos/)
+    await expect(new Noir('PUBLIC').payContract(me, to, 1)).rejects.toThrow(/Testnet for now/)
+  }, 180_000)
+})

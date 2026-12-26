@@ -110,6 +110,9 @@ spend up to 2 × `period_cap` in a short time. Defaults: 500 USDC a day for a US
 - A plain NTAG213/215/216 card can't prove a tap is fresh. Only NTAG 424 DNA gives auto-approve.
 - The relay sees request metadata (device hash, payee, amount). It holds no keys, but it is a
   single operator; self-hosting `sdk/noir-api` removes that dependency.
+- Wallet and agent keys are Ed25519 (`G...`), which a large quantum computer could break. Noir's
+  contracts and Send already work with post-quantum smart wallets; the keys move at Stellar's
+  Stage 2. See [quantum-readiness.md](quantum-readiness.md).
 - A card that signs payments itself (JavaCard, P-256 via a Soroban account contract) would remove
   the need for the owner's phone to be online. That is planned as hardware outside this grant.
 

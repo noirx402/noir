@@ -120,6 +120,12 @@ input.switch:checked::after { transform: translateX(18px); }
 .list li .chev { color: var(--faint); }
 .list li .right { display: flex; flex-direction: column; align-items: flex-end; text-align: right; font: 600 15px var(--display); color: var(--white); font-variant-numeric: tabular-nums; }
 .list li .right .small { font: 12.5px var(--body); }
+/* Narrow side panel: the title keeps its line and the secondary text on the
+   right gives way (ellipsis), never the amount. */
+.list li .right { min-width: 0; max-width: 42%; flex-shrink: 1; }
+.list li .grow { flex-shrink: 0; flex-basis: auto; max-width: 100%; }
+.list li .right .small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list li .grow .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list { position: relative; z-index: 0; }
 .list li { position: relative; }
 .list li.tap { cursor: pointer; }

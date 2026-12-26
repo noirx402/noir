@@ -91,7 +91,8 @@ export interface RecentRecipient {
 
 /**
  * People this account paid most recently, newest first, one row each: for the
- * first Send screen. Swaps, failed payments, incoming ones, contract calls and
+ * first Send screen. Swaps, failed payments, incoming ones, contract calls (but
+ * not smart wallets paid with Send) and
  * this account itself are left out.
  */
 export function recentRecipients(transactions: Transaction[], own: string | undefined, max = 4): RecentRecipient[] {
@@ -101,7 +102,10 @@ export function recentRecipients(transactions: Transaction[], own: string | unde
   for (const tx of sorted) {
     const to = tx.merchantId
     if (tx.direction !== 'out' || tx.swapFrom || tx.status === 'failed') continue
-    if (!/^G[A-Z2-7]{55}$/.test(to) || to === own || seen.has(to)) continue
+    // A smart wallet (C...) counts only when it was paid with Send, never a
+    // contract Noir called (card funding and the like).
+    const person = /^G[A-Z2-7]{55}$/.test(to) || (/^C[A-Z2-7]{55}$/.test(to) && /^Sent\b/.test(tx.merchantName))
+    if (!person || to === own || seen.has(to)) continue
     seen.add(to)
     out.push({ address: to, lastAmount: `${formatAmount(tx.amountCents)} ${tx.assetCode}`, lastAt: tx.createdAt })
     if (out.length >= max) break

@@ -21,6 +21,27 @@ export function isValidStellarAddress(address: string): boolean {
 }
 
 /**
+ * A contract account (`C...`): a smart wallet whose own contract decides who
+ * may spend from it. Post-quantum wallets on Stellar are contract accounts
+ * (ML-DSA signers, CAP-87, Protocol 30), and so are passkey and embedded wallets.
+ */
+export function isContractAddress(address: string): boolean {
+  return StrKey.isValidContract(address.trim())
+}
+
+/** Who Send can pay: a classic account (`G...`) or a contract account (`C...`). */
+export function isValidRecipient(address: string): boolean {
+  return isValidStellarAddress(address) || isContractAddress(address)
+}
+
+/** "12.5" -> 125000000n. At most 7 decimal places, like Stellar amounts; throws otherwise. */
+export function decimalToStroops(amount: string): bigint {
+  const m = /^(\d+)(?:\.(\d{1,7}))?$/.exec(amount.trim())
+  if (!m) throw new Error(`Not a Stellar amount: ${amount}`)
+  return BigInt(m[1]) * 10_000_000n + BigInt((m[2] ?? '').padEnd(7, '0'))
+}
+
+/**
  * XLM that can never be spent: two base reserves for the account, plus one for
  * every subentry (trustlines, offers, signers, data entries).
  */

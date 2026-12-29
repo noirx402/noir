@@ -1,6 +1,6 @@
 import { NETWORKS, type NetworkId } from '../shared/networks'
 import {
-  FEE_XLM, MEMO_MAX_BYTES, fromStroops, MIN_CREATE_XLM, Noir, isAddress, memoOk, parsePaymentRequest, parseAmount, paymentUri, spendable, toAmount,
+  FEE_XLM, MEMO_MAX_BYTES, fromStroops, MIN_CREATE_XLM, Noir, isAddress, isContractAccount, isPayee, memoOk, parsePaymentRequest, parseAmount, paymentUri, spendable, toAmount,
 } from '../shared/noir'
 import { amountText, moneyList } from '../shared/tokens'
 import { busy, h, send, short } from '../shared/ui'
@@ -153,12 +153,22 @@ export function sendForm(prefill: { destination?: string; amount?: string; memo?
   const maxBtn = btn('Max', 'sm', async () => { const m = await maxP; if (m > 0 && m < Infinity) amount.value = toAmount(Math.floor(m * 1e7) / 1e7) })
   const review = btn('Review', 'gold', async () => busy(review, err, async () => {
     const destination = to.value.trim()
-    if (!isAddress(destination)) throw new Error('Enter a Stellar address that starts with G.')
+    if (!isPayee(destination)) throw new Error('Enter a Stellar address: G… for an account, C… for a smart wallet.')
+    const toContract = isContractAccount(destination)
     if (destination === ctx.s.address) throw new Error('That is this wallet’s own address.')
     const n = parseAmount(amount.value)
     const max = await maxP
     if (n > max) throw new Error(`Only ${xlm(max, 2)} is available after the network reserve.`)
     if (memo.value && !memoOk(memo.value)) throw new Error(`A memo is at most ${MEMO_MAX_BYTES} bytes.`)
+    if (toContract) {
+      if (ctx.s.network !== 'TESTNET') throw new Error('Paying a smart wallet (C…) works on Testnet for now.')
+      if (memo.value.trim()) throw new Error('Smart wallets (C…) don’t use memos. Remove the memo to send.')
+      const fee = await noir().contractFeeXlm(ctx.s.address ?? "", destination, n)
+      if (fee == null) throw new Error('Couldn’t work out the network fee for this smart wallet. Try again.')
+      if (n + fee > max + FEE_XLM) throw new Error(`Paying a smart wallet costs about ${xlm(fee)} in fees. Enter a smaller amount.`)
+      sendReview({ destination, amount: n, memo: '', opensAccount: false, contractFee: fee }, () => sendForm({ destination, amount: amount.value, memo: '' }))
+      return
+    }
     const dest = await balanceOf(destination, ctx.s.network)
     if (!dest.exists && n < MIN_CREATE_XLM) throw new Error(`That account isn’t on the network yet. Send at least ${MIN_CREATE_XLM} XLM to open it.`)
     sendReview({ destination, amount: n, memo: memo.value.trim(), opensAccount: !dest.exists }, () => sendForm({ destination, amount: amount.value, memo: memo.value }))
@@ -178,7 +188,7 @@ export function sendForm(prefill: { destination?: string; amount?: string; memo?
   ;(prefill.destination ? amount : to).focus()
 }
 
-function sendReview(p: { destination: string; amount: number; memo: string; opensAccount: boolean }, edit: () => void) {
+function sendReview(p: { destination: string; amount: number; memo: string; opensAccount: boolean; contractFee?: number }, edit: () => void) {
   page({
     left: back(edit),
     body: [
@@ -186,9 +196,10 @@ function sendReview(p: { destination: string; amount: number; memo: string; open
       h('div', { class: 'balance' }, p.amount.toLocaleString(undefined, { maximumFractionDigits: 7 }), h('small', {}, 'XLM')),
       kv([
         ['To', p.destination, true],
+        p.contractFee != null ? ['Recipient', 'Smart wallet (contract account)'] : null,
         p.memo ? ['Memo', p.memo] : null,
         ['Network', net().id === 'PUBLIC' ? 'Stellar Mainnet' : 'Stellar Testnet'],
-        ['Fee', `about ${xlm(FEE_XLM)}`],
+        ['Fee', `about ${xlm(p.contractFee ?? FEE_XLM)}`],
       ]),
       p.opensAccount ? h('p', { class: 'warning' }, 'This account doesn’t exist yet. Sending opens it on Stellar.') : null,
       net().id === 'PUBLIC' ? h('p', { class: 'warning' }, 'This is Mainnet: real XLM. Payments can’t be reversed.') : null,

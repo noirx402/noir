@@ -34,7 +34,8 @@ import { useBackTo } from '@/hooks/useBackTo'
 import { formatListAmount } from '@/components/ui/format'
 import { stellarService } from '@/services/stellar-service'
 import {
-  isValidStellarAddress,
+  isValidRecipient,
+  isContractAddress,
   isValidMemoText,
   memoByteLength,
   spendableBalance,
@@ -49,6 +50,10 @@ import { openReceipt } from '@/lib/receipt'
 import { ScreenHeader } from '@/components/ScreenHeader'
 import { TapGlyph } from '@/components/brand/BrandGlyph'
 import { ErrorState } from '@/components/ui/ErrorState'
+
+
+/** Fee budget for paying a contract account until the simulated fee arrives. Soroban transfers usually cost well under this. */
+const CONTRACT_FEE_ALLOWANCE_XLM = 0.05
 
 export function SendScreen() {
   const router = useRouter()
@@ -132,40 +137,59 @@ export function SendScreen() {
   // The network holds back two base reserves plus one per subentry, and the fee
   // comes out on top. Checking against the raw balance is what made "send max"
   // fail on chain *after* the user had already confirmed.
+  const trimmedRecipient = recipient.trim()
+  // Paying a contract account (C...: a smart, passkey or post-quantum wallet)
+  // goes through the token's contract, a Soroban call with a resource fee on
+  // top of the base fee. Until the quote arrives, budget a safe allowance.
+  const toContract = isContractAddress(trimmedRecipient)
+  const [contractFee, setContractFee] = useState<number | null>(null)
+  useEffect(() => {
+    if (!toContract) { setContractFee(null); return }
+    setNote('') // a contract account takes no memo, and the note field is hidden for it
+    if (step !== 'review' || !user?.stellarPublicKey || amountNum <= 0) return
+    let live = true
+    stellarService.contractTransferFeeXlm({
+      source: user.stellarPublicKey, destination: trimmedRecipient, amount: toStellarAmount(amountNum),
+      assetCode: token?.code, assetIssuer: token?.issuer,
+    }).then((fee) => { if (live) setContractFee(fee) })
+    return () => { live = false }
+  }, [toContract, step, trimmedRecipient, amountNum, token?.code, token?.issuer, user?.stellarPublicKey])
+  const feeXlm = toContract ? contractFee ?? CONTRACT_FEE_ALLOWANCE_XLM : BASE_FEE_XLM
+  const feeText = toContract && contractFee == null ? `up to ${toStellarAmount(CONTRACT_FEE_ALLOWANCE_XLM)} XLM` : `${toStellarAmount(feeXlm)} XLM`
   const xlmSpendable = useMemo(
-    () => spendableBalance(balance.xlm, balance.subentryCount ?? 0),
-    [balance.xlm, balance.subentryCount]
+    () => spendableBalance(balance.xlm, balance.subentryCount ?? 0, feeXlm),
+    [balance.xlm, balance.subentryCount, feeXlm]
   )
   const reserve = minimumBalance(balance.subentryCount ?? 0)
   // A token payment still pays its fee in XLM.
-  const noFeeXlm = balance.xlm - reserve < BASE_FEE_XLM
+  const noFeeXlm = balance.xlm - reserve < feeXlm
   const spendable = token ? Math.max(0, Number(token.balance) - Number(token.sellingLiabilities ?? 0)) : xlmSpendable
   const insufficientFunds = amountNum > spendable || (!!token && noFeeXlm)
 
-  const trimmedRecipient = recipient.trim()
   const ownAddress = !!user?.stellarPublicKey && trimmedRecipient === user.stellarPublicKey
-  const recipientValid = isValidStellarAddress(trimmedRecipient) && !ownAddress
+  const recipientValid = isValidRecipient(trimmedRecipient) && !ownAddress
   // Say why as soon as a full-length address is wrong, not only after the field loses focus.
   const recipientError =
     ownAddress
       ? 'That’s your own address. Sending to yourself only costs a fee. Choose another recipient.'
       : (recipientTouched || trimmedRecipient.length >= 56) && trimmedRecipient.length > 0 && !recipientValid
-        ? 'That is not a valid Stellar address. It should start with G and be 56 characters.'
+        ? 'That is not a valid Stellar address. It should start with G (an account) or C (a smart wallet) and be 56 characters.'
         : null
   // Paying a token back to its issuer destroys it: the issuer doesn't hold its own token.
   const toIssuer = !!token && trimmedRecipient === token.issuer
   const issuerWarning = toIssuer ? `This address is the issuer of ${code}. Sending ${code} to its issuer burns it: it leaves circulation and you won’t get it back.` : null
 
-  const memoValid = !!qrMemo || isValidMemoText(note)
+  // Contract accounts don't read memos; a payment to one carries none.
+  const memoValid = toContract ? !qrMemo && !note.trim() : !!qrMemo || isValidMemoText(note)
   /** What goes in the memo field: the scanned non-text memo, or the typed note. */
   const memoValue = qrMemo ? qrMemo.value : note
-  const total = amountNum + BASE_FEE_XLM
-  const totalText = token ? `${amountText} + ${toStellarAmount(BASE_FEE_XLM)} XLM fee` : `${exactAmount(total)} XLM`
+  const total = amountNum + feeXlm
+  const totalText = token ? `${amountText} + ${feeText} fee` : toContract && contractFee == null ? `${amountText} + fee` : `${exactAmount(total)} XLM`
   /** Why this amount can't be sent, and what to do about it. */
   const limitText = !insufficientFunds ? null
     : token
       ? noFeeXlm
-        ? `You need a little XLM (${toStellarAmount(BASE_FEE_XLM)}) for the network fee. Add XLM first.`
+        ? `You need a little XLM (${feeText}) for the network fee. Add XLM first.`
         : `You have ${exactAmount(spendable)} ${code}. Enter a smaller amount.`
       : `You can send up to ${exactAmount(spendable)} XLM. The rest covers the reserve and the network fee.`
 
@@ -378,7 +402,7 @@ export function SendScreen() {
                   <Text style={styles.maxText}>Max</Text>
                 </PressableScale>
               </View>
-              <Text style={styles.reserve}>{token ? `Network fee ${toStellarAmount(BASE_FEE_XLM)} XLM` : `${toStellarAmount(reserve)} XLM stays reserved by Stellar`}</Text>
+              <Text style={styles.reserve}>{token || toContract ? `Network fee ${feeText}` : `${toStellarAmount(reserve)} XLM stays reserved by Stellar`}</Text>
               {error ? <View style={styles.stretch}><ErrorMessage message={error} variant="inline" /></View> : limitText ? <Text style={styles.warn} accessibilityLiveRegion="polite">{limitText}</Text> : null}
             </>
           )}
@@ -529,12 +553,15 @@ export function SendScreen() {
           {recipientLabel ? <GroupedRow label="To" value={recipientLabel} /> : null}
           <FullAddress label={recipientLabel ? 'Address' : 'To'} address={trimmedRecipient} />
           {token ? <GroupedRow label="Token issuer" value={shortAddr(token.issuer)} copy={token.issuer} mono /> : null}
-          <GroupedRow label="Network fee" value={`${toStellarAmount(BASE_FEE_XLM)} XLM`} />
+          <GroupedRow label="Network fee" value={feeText} />
+          {toContract ? <GroupedRow label="Recipient type" value="Smart wallet (contract account)" /> : null}
         </GroupedSection>
         <GroupedSection style={styles.totalGroup}>
           <GroupedRow label="Total" value={totalText} emphasis />
         </GroupedSection>
-        {qrMemo ? (
+        {toContract ? (
+          <Text style={styles.contractNote}>This is a smart wallet: a contract account, like passkey and post-quantum wallets. It doesn’t use memos, so none is sent.</Text>
+        ) : qrMemo ? (
           <GroupedSection header="Memo" footer="From the payment request. The recipient needs it to credit this payment, so it’s sent exactly as scanned.">
             <GroupedRow label={memoTypeLabel(qrMemo.type)} value={qrMemo.value} copy={qrMemo.value} mono />
           </GroupedSection>
@@ -555,7 +582,8 @@ export function SendScreen() {
           </View>
         </GroupedSection>
         )}
-        {!memoValid ? <ErrorMessage message={`That note is too long. Keep it under ${MEMO_TEXT_MAX_BYTES} characters (emoji and accents count as more than one).`} variant="inline" /> : null}
+        {!memoValid && !toContract ? <ErrorMessage message={`That note is too long. Keep it under ${MEMO_TEXT_MAX_BYTES} characters (emoji and accents count as more than one).`} variant="inline" /> : null}
+        {toContract && qrMemo ? <ErrorMessage message="This payment request asks for a memo, but the address is a smart wallet, which can’t receive one. Ask the recipient for a G… address." variant="inline" /> : null}
         {issuerWarning ? <PopupWarning text={issuerWarning} tone="danger" /> : null}
         {recipientError ? <ErrorMessage message={recipientError} variant="inline" /> : null}
         {limitText ? <ErrorMessage message={limitText} variant="inline" /> : null}
@@ -574,7 +602,7 @@ export function SendScreen() {
         tone={issuerWarning ? 'danger' : undefined}
         details={[
           ...(recipientLabel ? [{ label: 'Recipient', value: recipientLabel }] : []),
-          { label: 'Network fee', value: `${toStellarAmount(BASE_FEE_XLM)} XLM` },
+          { label: 'Network fee', value: feeText },
           ...(token ? [{ label: 'Token issuer', value: `${token.issuer.slice(0, 6)}…${token.issuer.slice(-6)}`, mono: true }] : []),
           ...(qrMemo ? [{ label: memoTypeLabel(qrMemo.type), value: qrMemo.value, mono: true }] : note.trim() ? [{ label: 'Public note', value: note.trim() }] : []),
           { label: 'Total', value: totalText, emphasis: true },
@@ -744,6 +772,7 @@ const styles = StyleSheet.create({
   avail: { ...Type.subhead, flexShrink: 1, color: Colors.labelSecondary, fontVariant: ['tabular-nums'] },
   maxPill: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 16, backgroundColor: Colors.groupedBg },
   maxText: { ...Type.subhead, fontWeight: '600', color: Colors.goldText },
+  contractNote: { ...Type.footnote, color: Colors.labelSecondary, marginTop: 12, marginHorizontal: 4 },
   reserve: { ...Type.footnote, alignSelf: 'stretch', color: Colors.labelTertiary, textAlign: 'center' },
   warn: { ...Type.footnote, alignSelf: 'stretch', color: Colors.warning, textAlign: 'center' },
 

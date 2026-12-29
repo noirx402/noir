@@ -63,7 +63,7 @@ export function openActivity(i: ActivityItem, onBack: () => void) {
         ['Transaction', i.hash, true],
       ]),
       h('div', { class: 'row' }, copyBtn(i.hash, 'Copy hash'), explorerLink(explorer, `tx/${i.hash}`)),
-      i.counterparty && i.counterparty.startsWith('G') ? btn('Send to this address', 'block', () => sendForm({ destination: i.counterparty! })) : null,
+      i.counterparty && /^[GC]/.test(i.counterparty) ? btn('Send to this address', 'block', () => sendForm({ destination: i.counterparty! })) : null,
     ],
   })
 }

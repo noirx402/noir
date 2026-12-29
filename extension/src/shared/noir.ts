@@ -11,7 +11,7 @@
  */
 import {
   Account, Address, Asset, BASE_FEE, Contract, Horizon, Keypair, Memo, Operation, StrKey, TransactionBuilder,
-  rpc, scValToNative, xdr,
+  nativeToScVal, rpc, scValToNative, xdr,
 } from '@stellar/stellar-sdk'
 import {
   NoirAgentClient, deviceHashScVal, parseContractError, toCall, toHex,
@@ -35,6 +35,13 @@ export const TRUSTLINE_XLM = 0.5
 export const minimumBalance = (subentries = 0) => (2 + Math.max(0, subentries)) * BASE_RESERVE_XLM
 export const spendable = (xlm: number, subentries = 0, fee = FEE_XLM) => Math.max(0, xlm - minimumBalance(subentries) - fee)
 export const isAddress = (a: string) => StrKey.isValidEd25519PublicKey(a.trim())
+/**
+ * A contract account (C…): a smart wallet whose own contract decides who may
+ * spend from it, like passkey and post-quantum (ML-DSA, CAP-87) wallets.
+ */
+export const isContractAccount = (a: string) => StrKey.isValidContract(a.trim())
+/** Who Send can pay: a classic account (G…) or a smart wallet (C…). */
+export const isPayee = (a: string) => isAddress(a) || isContractAccount(a)
 export const memoOk = (m: string) => new TextEncoder().encode(m).length <= MEMO_MAX_BYTES
 
 /** 12.5 → '12.5'; never more than the 7 decimals Stellar stores. */
@@ -649,6 +656,7 @@ export class Noir {
 
   /** Payment, or createAccount when the destination isn't on the network yet. */
   async pay(from: Keypair, destination: string, xlm: number, memo?: string): Promise<string> {
+    if (isContractAccount(destination)) return this.payContract(from, destination, xlm, memo)
     if (!isAddress(destination)) throw new Error('That is not a Stellar address (G…).')
     if (destination === from.publicKey()) throw new Error('That is this wallet’s own address.')
     if (memo && !memoOk(memo)) throw new Error(`A memo is at most ${MEMO_MAX_BYTES} bytes.`)
@@ -660,6 +668,43 @@ export class Noir {
     return this.submitClassic(from, [dest.exists
       ? Operation.payment({ destination, asset: Asset.native(), amount: toAmount(xlm) })
       : Operation.createAccount({ destination, startingBalance: toAmount(xlm) })], memo)
+  }
+
+  /**
+   * XLM to a contract account. A classic Payment can't reach one, so this
+   * calls the XLM contract's transfer(from, to, amount). Our account is the
+   * only authorizer (it is the source), so the recipient's __check_auth never
+   * runs and one simulation covers the fee. Contract accounts take no memo.
+   */
+  async payContract(from: Keypair, destination: string, xlm: number, memo?: string): Promise<string> {
+    if (this.network !== 'TESTNET') throw new Error('Paying a smart wallet (C…) works on Testnet for now.')
+    if (memo) throw new Error('Smart wallets (addresses starting with C) don’t use memos. Remove the memo to send.')
+    const prepared = await this.prepareTransfer(from.publicKey(), destination, xlm)
+    const lacking = await this.feeShortfall(from.publicKey(), Number(prepared.fee) / 1e7, 'Your wallet', xlm)
+    if (lacking) throw new Error(lacking)
+    prepared.sign(from)
+    try {
+      return await this.client.submit(prepared.toXDR())
+    } catch (e) {
+      if (/rejected by the network|failed on-chain/.test(String((e as Error)?.message))) throw e
+      throw unconfirmed(prepared.hash().toString('hex'))
+    }
+  }
+
+  /** The network fee, in XLM, for paying `xlm` to a contract account; null when it can't be quoted. */
+  async contractFeeXlm(source: string, destination: string, xlm: number): Promise<number | null> {
+    if (this.network !== 'TESTNET') return null
+    try { return Number((await this.prepareTransfer(source, destination, xlm)).fee) / 1e7 } catch { return null }
+  }
+
+  private async prepareTransfer(source: string, destination: string, xlm: number) {
+    const account = await this.client.server.getAccount(source)
+    const stroops = BigInt(Math.round(xlm * 1e7))
+    const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.passphrase })
+      .addOperation(new Contract(Asset.native().contractId(this.passphrase)).call('transfer',
+        Address.fromString(source).toScVal(), Address.fromString(destination).toScVal(), nativeToScVal(stroops, { type: 'i128' })))
+      .setTimeout(300).build()
+    return this.client.server.prepareTransaction(tx)
   }
 
   private async submitClassic(from: Keypair, ops: xdr.Operation[], memo?: string): Promise<string> {

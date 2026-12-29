@@ -165,7 +165,7 @@ try {
   await popup.getByLabel('Recipient').fill('not-an-address')
   await popup.getByLabel('Amount in XLM').fill('1')
   await popup.getByRole('button', { name: 'Review' }).click()
-  await popup.getByText('Enter a Stellar address that starts with G.').waitFor()
+  await popup.getByText('Enter a Stellar address: G… for an account, C… for a smart wallet.').waitFor()
   await popup.getByLabel('Recipient').fill(`web+stellar:pay?destination=${Keypair.random().publicKey()}&amount=3&memo=lunch`)
   assert.equal(await popup.getByLabel('Amount in XLM').inputValue(), '3')
   assert.equal(await popup.getByLabel('Memo').inputValue(), 'lunch')

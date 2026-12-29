@@ -4,7 +4,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { deriveAgent, deriveKeypair, seedOf } from '../src/shared/hd'
 import {
-  buildPolicy, deviceHashOf, matchIncoming, normalizeUid, parsePaymentRequest, uidFromReader, parseAmount, paymentUri, spendable, toActivity, toAmount,
+  buildPolicy, deviceHashOf, isContractAccount, isPayee, matchIncoming, normalizeUid, parsePaymentRequest, uidFromReader, parseAmount, paymentUri, spendable, toActivity, toAmount,
 } from '../src/shared/noir'
 import { open, seal } from '../src/shared/vault'
 import { messageHash, signAuthEntry, signMessage, signTransaction, SigningError } from '../src/shared/signing'
@@ -296,5 +296,19 @@ describe('describing transactions', () => {
     const d = describeTransaction(build(Operation.payment({ destination: to, asset: Asset.native(), amount: '1' }), { fee: '50000000', timeout: 0 }), Networks.TESTNET, me)
     expect(d.warnings.some((w) => w.includes('5 XLM'))).toBe(true)
     expect(d.warnings.some((w) => w.includes('never expires'))).toBe(true)
+  })
+})
+
+describe('smart-wallet recipients', () => {
+  const G = 'GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6'
+  const C = 'CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH'
+  it('Send pays G and C addresses, and nothing else', () => {
+    expect(isPayee(G)).toBe(true)
+    expect(isPayee(` ${C} `)).toBe(true)
+    expect(isContractAccount(C)).toBe(true)
+    expect(isContractAccount(G)).toBe(false)
+    expect(isPayee(C.slice(0, 55) + 'A')).toBe(false)
+    expect(isPayee('S' + G.slice(1))).toBe(false)
+    expect(isPayee('')).toBe(false)
   })
 })

@@ -72,6 +72,7 @@ A world where:
 - **Soroban Smart Contracts**: `device_registry` for hardware-to-wallet mapping
 - **Wallet-Authorized Registration**: Device owners sign their own registration via `wallet.require_auth()`
 - **Non-custodial**: Keys are created and held on the user's device; Noir's server never signs a payment ([custody model](docs/custody.md))
+- **Pays post-quantum wallets**: Send pays smart wallets (`C...`), including ML-DSA wallets, and the contracts work with them as card owners, agents and merchants ([quantum readiness](docs/quantum-readiness.md))
 - **Custom Agents**: Per-device agent wallets with independent balances
 - **Spending limits**: Per-payment cap, daily limit and expiry per card, enforced by the contracts; freeze a card in one tap
 - **Taps on any phone**: A card tapped on a merchant's phone is paid by the owner's phone through a signed payment request; the relay holds no keys ([custody model](docs/custody.md#a-card-tapped-on-someone-elses-phone))

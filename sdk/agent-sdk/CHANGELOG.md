@@ -1,10 +1,35 @@
 # Changelog
 
+## Unreleased
+
+- Fix: `getEvents()` and `watch()` with no `startLedger` or cursor failed on Testnet with
+  `XDR Read Error: unknown StellarValueType member for value 3`. The current ledger now comes from
+  `getHealth` instead of `getLatestLedger`, which decodes the full ledger header. Apps should still run
+  `@stellar/stellar-sdk` 16.4.1 or later, since 16.3.x and earlier cannot decode the new header value.
+
 ## 0.4.0
 
-Targets the contracts redeployed to Testnet with the daily limit (see `networks.ts` for the IDs).
-**Breaking:** `register_agent` takes two more arguments, so 0.3.0 cannot register agents on the
-new contracts and 0.4.0 cannot on the old ones.
+Targets the hardened contracts redeployed to Testnet on 2026-12-22 (`device_registry` `CBL6…NWQH`,
+`agent_registry` `CAVZ…EBOQ`, `payment_escrow` `CDGW…RH5S`; full IDs in `networks.ts`).
+**Breaking:** `register_agent` takes two more arguments and `sweep_on_revoke` one fewer, so 0.3.0
+cannot register agents or sweep on the new contracts and 0.4.0 cannot on the old ones.
+
+**Direct payments.**
+- New operation `{ kind: 'pay', deviceHash, recipient, asset, amount, nonce }` and
+  `NoirAgentClient.pay()`: `payment_escrow.pay` runs the same checks as `authorize` and pays the
+  recipient straight away, with nothing left to claim.
+- `decodeEvent` maps the escrow's `pay` topic to `payment.paid { deviceHash, recipient, amount }`.
+
+**Hardened escrow.**
+- `sweepOnRevoke(token, deviceHash)` no longer takes an agent; `unlinkDevice` no longer looks one up.
+  Funds go back to the escrow owner recorded at funding.
+- `getPendingBalance(merchant, token)` and new `getPendingCount(merchant, token)`. `claim` repeats
+  while payments are left, because the contract pays at most 25 per call.
+- `decodeEvent` reads both the old bare-amount event data and the new map, and surfaces `token`
+  and `owner`.
+- Error names `Overflow` (13) and `NonceTooFar` (14); `NotDeviceOwner` (4) now also covers anyone
+  but the escrow owner funding or spending while it holds a balance.
+- Amount strings over 64 characters are refused before parsing.
 
 **Daily limit (issue D).**
 - `registerAgent` takes optional `periodSecs` and `periodCap`: the most the agent can pay in each

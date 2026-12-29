@@ -11,6 +11,7 @@ Everything a developer needs to reproduce, verify and extend Noir: NFC device re
 | Follow the whole payment flow, with Testnet transactions | [Walkthrough](walkthrough.md) |
 | Understand the design | [Architecture](architecture.md) (Mermaid diagrams) |
 | Know who holds which key (non-custodial) | [Custody model](custody.md) |
+| Know what is quantum-safe and what waits for Stellar's Stage 2 | [Quantum readiness](quantum-readiness.md) |
 | Call the contracts | [Smart contract reference](contracts.md) |
 | Integrate from my own app (SDK, REST, app module) | [API reference](api-reference.md) |
 | Know which NFC tags work and how they are hashed | [Supported NFC hardware](nfc-hardware.md) |

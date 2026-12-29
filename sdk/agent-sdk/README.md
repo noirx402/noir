@@ -207,8 +207,10 @@ refused with `InvalidAsset`.
 **Unlinking a card.** Never send `revokeDevice` while the escrow holds funds:
 the escrow finds its owner through `device_registry`, so the funds would be
 stranded. `unlinkDevice` runs the safe order (revoke the agent, then
-`sweepOnRevoke` returns the whole escrow, then revoke the device) and picks up
-where it left off if a step failed:
+`sweepOnRevoke` returns the whole escrow, then revoke the device). If a step
+fails, call it again to continue from that step. A step that ends in
+`PreparedMismatchError` stops there each time until its prepared transaction
+matches, and the device stays registered:
 
 ```ts
 const { escrowReturned } = await noir.unlinkDevice({ owner: ownerWallet, deviceHash })
@@ -221,6 +223,48 @@ transaction pipeline): split it in two.
 const unsignedXdr = await noir.prepare(ownerAddress, op) // simulated, fees set
 const hash = await noir.submit(signedXdr)                 // waits for confirmation
 ```
+
+On the signing side, check the XDR against the operation first. This applies to
+`prepare()`, to the REST gateway's `POST /v1/transactions/prepare`, and to any
+outside signer:
+
+```ts
+import { checkPrepared, TESTNET } from '@noirx402/agent-sdk'
+
+const { networkPassphrase, contracts } = TESTNET // your own settings, not the response's
+const tx = checkPrepared(unsignedXdr, { source: ownerAddress, op, networkPassphrase, contracts })
+// throws PreparedMismatchError when it differs; otherwise sign `tx` (or the same XDR)
+```
+
+- `op` is your own operation, in SDK types: amounts and `nonce` are `bigint`, and
+  `expiresAt` is a `Date`.
+- Send your own `nonce`. If you left it out, copy only that value (example below).
+  Never pass the returned `operation` itself.
+- Use your own network passphrase, here and when signing. The XDR doesn't name a network.
+- The transaction must hold that one call and at most one authorization, by the
+  source account and for the same call. `fundEscrow` may also contain its own
+  transfer into the escrow. `execute` applies the same rule.
+- `checkPrepared` also needs an expiry at most 15 minutes ahead of your clock, no
+  other precondition (ledger bounds, minimum sequence, extra signers) and no memo.
+  The SDK sets 5 minutes, so check and sign soon after preparing.
+- **Not checked:** the fee and the sequence number. Look at `tx.fee` (in stroops)
+  before signing.
+- If a submit is reported as failed, look up the hash or wait for the expiry before
+  signing again, and reuse the same `nonce`.
+
+```ts
+// The gateway chose the nonce: write out your own operation and copy only that value.
+const tx = checkPrepared(response.xdr, {
+  source: agentAddress, networkPassphrase, contracts,
+  op: {
+    kind: 'authorize', deviceHash, merchant, asset, amount: 10_000_000n,
+    nonce: BigInt(response.operation.nonce),
+  },
+})
+```
+
+Tokens whose `transfer` needs another approval from the signer are not supported
+by `execute` or `prepare`. Use `toCall` to build such a transaction yourself.
 
 Or just take the contract call and build the transaction yourself:
 

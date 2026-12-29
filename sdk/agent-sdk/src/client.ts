@@ -1,5 +1,5 @@
 import {
-  Account, Address, Contract, Keypair, TransactionBuilder, BASE_FEE, nativeToScVal, scValToNative, rpc, xdr,
+  Account, Address, Contract, Keypair, TransactionBuilder, BASE_FEE, nativeToScVal, scValToNative, rpc, xdr, type Transaction,
 } from '@stellar/stellar-sdk'
 import { TESTNET, type NoirContracts, type NoirNetworkConfig } from './networks.js'
 import { deviceHashScVal, normalizeDeviceHash } from './hash.js'
@@ -9,6 +9,7 @@ import { parseTagProfile, tagProfileScVal, type NoirTagProfile } from './tagProf
 export { TAG_MODELS, parseTagProfile, tagProfileScVal, type NoirTagModel, type NoirTagProfile } from './tagProfile.js'
 import { NoirContractError, parseContractError } from './errors.js'
 import { toHex } from './bytes.js'
+import { assertSourceEntries, assertPrepared, readPrepared, type ContractCall } from './prepared.js'
 
 /** The constrained authorization a wallet owner gave one agent key for one device. */
 export interface NoirAgentPolicy {
@@ -159,6 +160,31 @@ export function toCall(source: string, op: NoirOperation): { contract: keyof Noi
     }
   })()
   return { contract: OP_CONTRACT[op.kind], method: OP_METHOD[op.kind], args }
+}
+
+function requestedCall(source: string, op: NoirOperation, contracts: NoirContracts): ContractCall {
+  const { contract, method, args } = toCall(source, op)
+  return { contractId: contracts[contract], method, args }
+}
+
+/**
+ * Checks a prepared, unsigned transaction before it is signed somewhere else.
+ * It must be one contract call, the one `toCall(source, op)` builds, with at
+ * most one authorization entry: the source account's, for that same call. Only
+ * `fundEscrow` may have a nested call, its own transfer into the escrow. It
+ * must also expire, at most 15 minutes ahead of this machine's clock, with no
+ * other precondition and no memo. The fee and the sequence number are not checked: see `tx.fee`.
+ *
+ * `op` is your own operation, in SDK types: amounts and `nonce` are `bigint`,
+ * `expiresAt` is a `Date`. Throws PreparedMismatchError when it differs. Returns the transaction for
+ * `networkPassphrase`; pass your own network's, since the XDR doesn't name one.
+ */
+export function checkPrepared(preparedXdr: string, p: {
+  source: string; op: NoirOperation; networkPassphrase: string; contracts: NoirContracts
+}): Transaction {
+  const tx = readPrepared(preparedXdr, p.networkPassphrase)
+  assertPrepared(tx, requestedCall(p.source, p.op, p.contracts), p.source)
+  return tx
 }
 
 const TX_POLL_MS = 1000
@@ -373,11 +399,13 @@ export class NoirAgentClient {
 
   /**
    * Runs any Noir operation: builds it with the signer as the acting account,
-   * simulates, signs, submits and waits for confirmation.
+   * simulates, signs, submits and waits for confirmation. The prepared
+   * transaction must match the requested operation (see `checkPrepared`).
    */
   async execute(signer: NoirSigner, op: NoirOperation): Promise<{ hash: string }> {
-    const unsigned = await this.prepare(signer.publicKey, op)
-    const signed = await signWith(signer, unsigned, this.config.networkPassphrase)
+    const unsigned = await this.build(signer.publicKey, op)
+    assertPrepared(unsigned, requestedCall(signer.publicKey, op, this.contracts), signer.publicKey)
+    const signed = await signWith(signer, unsigned.toXDR(), this.config.networkPassphrase)
     return { hash: await this.submit(signed, op) }
   }
 
@@ -386,8 +414,19 @@ export class NoirAgentClient {
    * contract checks) and returns the unsigned transaction XDR. Use this when
    * signing happens somewhere else (a browser wallet, a hardware key, or the
    * other side of the Noir API), then pass the signed XDR to `submit`.
+   *
+   * The check here is partial: source-account entries must be for this
+   * operation, and entries with address credentials are returned as they are.
+   * The signing side should use `checkPrepared`.
    */
   async prepare(source: string, op: NoirOperation): Promise<string> {
+    const tx = await this.build(source, op)
+    assertSourceEntries(tx, requestedCall(source, op, this.contracts), source)
+    return tx.toXDR()
+  }
+
+  /** The simulated transaction for `op`, unsigned. */
+  private async build(source: string, op: NoirOperation): Promise<Transaction> {
     const { contract, method, args } = toCall(source, op)
     const account = await this.server.getAccount(source)
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.config.networkPassphrase })
@@ -395,7 +434,7 @@ export class NoirAgentClient {
       .setTimeout(300)
       .build()
     try {
-      return (await this.server.prepareTransaction(tx)).toXDR()
+      return await this.server.prepareTransaction(tx)
     } catch (e) {
       throw parseContractError(contract, method, String((e as Error)?.message ?? e)) ?? e
     }

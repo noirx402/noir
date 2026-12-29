@@ -103,8 +103,10 @@ export function signPaymentRequest(request: NoirPaymentRequest, merchantSecret: 
   return { request, signature: toB64(new Uint8Array(kp.sign(paymentRequestBytes(request) as Bin))) }
 }
 
+/** `test()` turns its argument into text, so the types are checked first. An amount may also be a plain number. */
 function wellFormed(r: NoirPaymentRequest): boolean {
   return r?.v === 1
+    && typeof r.deviceHash === 'string' && typeof r.nonce === 'string' && typeof r.amount !== 'object'
     && /^[0-9a-f]{64}$/.test(r.deviceHash)
     && StrKey.isValidEd25519PublicKey(r.merchant)
     && StrKey.isValidContract(r.asset)
@@ -112,7 +114,8 @@ function wellFormed(r: NoirPaymentRequest): boolean {
     && /^[0-9a-f]{32}$/.test(r.nonce)
     && Number.isInteger(r.createdAt) && Number.isInteger(r.expiresAt)
     && (r.label === undefined || (typeof r.label === 'string' && r.label.length <= MAX_LABEL))
-    && (r.sun === undefined || (/^[0-9a-f]{32}$/.test(r.sun.picc) && /^[0-9a-f]{16}$/.test(r.sun.cmac)))
+    && (r.sun === undefined || (typeof r.sun?.picc === 'string' && typeof r.sun.cmac === 'string'
+      && /^[0-9a-f]{32}$/.test(r.sun.picc) && /^[0-9a-f]{16}$/.test(r.sun.cmac)))
 }
 
 /**

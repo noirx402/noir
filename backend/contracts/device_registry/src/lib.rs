@@ -14,6 +14,28 @@ pub enum DataKey {
     WalletDeviceCount(Address),
     WalletDeviceByIndex(Address, u32),
     Device(BytesN<32>),
+    /// The tag's hardware profile (Sprint 2). Kept apart from DeviceInfo so
+    /// the record payment_escrow and agent_registry read is unchanged.
+    Profile(BytesN<32>),
+}
+
+/// Tag models the registry knows (`TagProfile.model`).
+pub const TAG_UNKNOWN: u32 = 0;
+pub const TAG_NTAG213: u32 = 1;
+pub const TAG_NTAG215: u32 = 2;
+pub const TAG_NTAG216: u32 = 3;
+pub const TAG_NTAG424_DNA: u32 = 4;
+
+/// What kind of tag a device hash belongs to, recorded at registration.
+/// `sun` is true when the tag was set up to prove every tap with an NTAG 424
+/// DNA Secure Unique NFC (SUN) message; only an NTAG 424 DNA can do that.
+/// The registry only records this: the SUN check itself runs off-chain, on
+/// the owner's phone, which holds the tag keys.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TagProfile {
+    pub model: u32,
+    pub sun: bool,
 }
 
 #[contracttype]
@@ -32,6 +54,15 @@ pub struct RegisterEvent {
     pub agent: Address,
 }
 
+/// Emitted when a device's hardware profile is recorded or changed.
+/// Topics: ("profile", device_hash).
+#[contractevent(topics = ["profile"], data_format = "single-value")]
+pub struct ProfileEvent {
+    #[topic]
+    pub device_hash: BytesN<32>,
+    pub profile: TagProfile,
+}
+
 /// Emitted when a device is revoked. Topics: ("revoke", device_hash).
 #[contractevent(topics = ["revoke"])]
 pub struct RevokeEvent {
@@ -47,6 +78,8 @@ pub enum Error {
     DeviceNotFound = 2,
     NotOwner = 3,
     AlreadyRegistered = 4,
+    /// Unknown tag model, or `sun` set on a tag that isn't an NTAG 424 DNA.
+    InvalidProfile = 5,
 }
 
 #[contract]
@@ -66,34 +99,74 @@ impl DeviceRegistry {
 
     pub fn register(env: Env, wallet: Address, device_hash: BytesN<32>, agent: Address) {
         wallet.require_auth();
-
-        let device_key = DataKey::Device(device_hash.clone());
-        if env.storage().persistent().has(&device_key) {
-            panic_with_error!(&env, Error::AlreadyRegistered);
-        }
-
-        let ledger = env.ledger();
-        let info = DeviceInfo {
-            owner: wallet.clone(),
-            agent: agent.clone(),
-            status: 0,
-            created_at: ledger.timestamp(),
-        };
-        env.storage().persistent().set(&device_key, &info);
-        bump(&env, &device_key);
-
-        let count_key = DataKey::WalletDeviceCount(wallet.clone());
-        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
-        let slot_key = DataKey::WalletDeviceByIndex(wallet.clone(), count);
-        env.storage().persistent().set(&slot_key, &device_hash.clone());
-        bump(&env, &slot_key);
-        env.storage().persistent().set(&count_key, &(count + 1));
-        bump(&env, &count_key);
-        bump_instance(&env);
-
-        RegisterEvent { device_hash, agent }.publish(&env);
+        register_device(&env, &wallet, &device_hash, &agent);
     }
 
+    /// `register` plus the tag's hardware profile, in one transaction.
+    pub fn register_with_profile(env: Env, wallet: Address, device_hash: BytesN<32>, agent: Address, profile: TagProfile) {
+        wallet.require_auth();
+        check_profile(&env, &profile);
+        register_device(&env, &wallet, &device_hash, &agent);
+        store_profile(&env, &device_hash, &profile);
+    }
+
+    /// Records or changes the profile of a device the wallet owns, e.g. after
+    /// setting an NTAG 424 DNA up for SUN, or for a tag registered before
+    /// profiles existed.
+    pub fn set_profile(env: Env, wallet: Address, device_hash: BytesN<32>, profile: TagProfile) {
+        wallet.require_auth();
+        check_profile(&env, &profile);
+        let info: DeviceInfo = env.storage().persistent()
+            .get(&DataKey::Device(device_hash.clone()))
+            .unwrap_or_else(|| panic_with_error!(&env, Error::DeviceNotFound));
+        if info.owner != wallet {
+            panic_with_error!(&env, Error::NotOwner);
+        }
+        store_profile(&env, &device_hash, &profile);
+        bump_instance(&env);
+    }
+
+    /// The device's profile. A registered device with none recorded reads as
+    /// unknown, without SUN. Panics with DeviceNotFound when unregistered.
+    pub fn get_profile(env: Env, device_hash: BytesN<32>) -> TagProfile {
+        if !env.storage().persistent().has(&DataKey::Device(device_hash.clone())) {
+            panic_with_error!(&env, Error::DeviceNotFound);
+        }
+        env.storage().persistent()
+            .get(&DataKey::Profile(device_hash))
+            .unwrap_or(TagProfile { model: TAG_UNKNOWN, sun: false })
+    }
+}
+
+fn register_device(env: &Env, wallet: &Address, device_hash: &BytesN<32>, agent: &Address) {
+    let device_key = DataKey::Device(device_hash.clone());
+    if env.storage().persistent().has(&device_key) {
+        panic_with_error!(env, Error::AlreadyRegistered);
+    }
+
+    let info = DeviceInfo {
+        owner: wallet.clone(),
+        agent: agent.clone(),
+        status: 0,
+        created_at: env.ledger().timestamp(),
+    };
+    env.storage().persistent().set(&device_key, &info);
+    bump(env, &device_key);
+
+    let count_key = DataKey::WalletDeviceCount(wallet.clone());
+    let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+    let slot_key = DataKey::WalletDeviceByIndex(wallet.clone(), count);
+    env.storage().persistent().set(&slot_key, device_hash);
+    bump(env, &slot_key);
+    env.storage().persistent().set(&count_key, &(count + 1));
+    bump(env, &count_key);
+    bump_instance(env);
+
+    RegisterEvent { device_hash: device_hash.clone(), agent: agent.clone() }.publish(env);
+}
+
+#[contractimpl]
+impl DeviceRegistry {
     pub fn revoke(env: Env, wallet: Address, device_hash: BytesN<32>) {
         wallet.require_auth();
 
@@ -147,6 +220,7 @@ impl DeviceRegistry {
         // escrow records the owner who funded it and only ever pays that
         // owner back, so re-registering the hash cannot take those funds.
         env.storage().persistent().remove(&device_key);
+        env.storage().persistent().remove(&DataKey::Profile(device_hash.clone()));
         bump_instance(&env);
 
         RevokeEvent { device_hash }.publish(&env);
@@ -190,6 +264,19 @@ impl DeviceRegistry {
             .unwrap_or_else(|| panic_with_error!(&env, Error::DeviceNotFound));
         info.owner
     }
+}
+
+fn check_profile(env: &Env, profile: &TagProfile) {
+    if profile.model > TAG_NTAG424_DNA || (profile.sun && profile.model != TAG_NTAG424_DNA) {
+        panic_with_error!(env, Error::InvalidProfile);
+    }
+}
+
+fn store_profile(env: &Env, device_hash: &BytesN<32>, profile: &TagProfile) {
+    let key = DataKey::Profile(device_hash.clone());
+    env.storage().persistent().set(&key, profile);
+    bump(env, &key);
+    ProfileEvent { device_hash: device_hash.clone(), profile: profile.clone() }.publish(env);
 }
 
 fn bump_instance(env: &Env) {

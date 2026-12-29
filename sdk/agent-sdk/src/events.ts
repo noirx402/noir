@@ -1,6 +1,7 @@
 import { scValToNative, xdr, type rpc } from '@stellar/stellar-sdk'
 import type { NoirContracts } from './networks.js'
 import { toHex } from './bytes.js'
+import { parseTagProfile, type NoirTagProfile } from './tagProfile.js'
 
 /**
  * Every state change the three Noir contracts publish, decoded. These are the
@@ -10,6 +11,8 @@ import { toHex } from './bytes.js'
 export type NoirEvent = NoirEventBase & (
   | { type: 'device.registered'; deviceHash: string; agent: string }
   | { type: 'device.revoked'; deviceHash: string }
+  /** device_registry recorded or changed the tag's hardware profile (Sprint 2). */
+  | { type: 'device.profile'; deviceHash: string; profile: NoirTagProfile }
   | { type: 'agent.registered'; deviceHash: string; agent: string }
   | { type: 'agent.revoked'; deviceHash: string }
   | { type: 'escrow.funded'; deviceHash: string; amount: bigint; token?: string }
@@ -32,7 +35,7 @@ export interface NoirEventBase {
 }
 
 export const NOIR_EVENT_TYPES: readonly NoirEventType[] = [
-  'device.registered', 'device.revoked',
+  'device.registered', 'device.revoked', 'device.profile',
   'agent.registered', 'agent.revoked',
   'escrow.funded', 'escrow.defunded', 'escrow.swept',
   'payment.authorized', 'payment.claimed', 'payment.paid',
@@ -40,7 +43,7 @@ export const NOIR_EVENT_TYPES: readonly NoirEventType[] = [
 
 /** Contract event topic symbol → our event type, per contract. */
 const TOPICS: Record<keyof NoirContracts, Record<string, NoirEventType>> = {
-  deviceRegistry: { register: 'device.registered', revoke: 'device.revoked' },
+  deviceRegistry: { register: 'device.registered', revoke: 'device.revoked', profile: 'device.profile' },
   agentRegistry: { agent_reg: 'agent.registered', agent_rev: 'agent.revoked' },
   paymentEscrow: {
     fund: 'escrow.funded',
@@ -101,6 +104,8 @@ export function decodeEvent(raw: rpc.Api.EventResponse, contracts: NoirContracts
       case 'device.registered':
       case 'agent.registered':
         return { ...base, type, deviceHash: hex(t1), agent: addr(raw.value) }
+      case 'device.profile':
+        return { ...base, type, deviceHash: hex(t1), profile: parseTagProfile(raw.value) }
       case 'device.revoked':
       case 'agent.revoked':
         return { ...base, type, deviceHash: hex(t1) }

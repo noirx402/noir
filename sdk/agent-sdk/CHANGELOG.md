@@ -1,7 +1,24 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.5.0)
 
+Targets the contracts redeployed to Testnet on 2026-12-29 (`device_registry` `CBSE…AYEL`,
+`agent_registry` `CDBJ…PAHG`, `payment_escrow` `CA2H…UY4R`; full IDs in `networks.ts`).
+Not breaking: every 0.4.0 call works the same on the new contracts.
+
+**Tag hardware profiles (Sprint 2 week 3).**
+- New operations `registerDeviceWithProfile` and `setTagProfile`, and
+  `NoirAgentClient.getTagProfile()`; types `NoirTagProfile`, `NoirTagModel`, helpers
+  `tagProfileScVal`, `parseTagProfile`, `TAG_MODELS`.
+- New event `device.profile`; contract error `InvalidProfile` (device_registry #5).
+
+**NTAG 424 DNA keys.**
+- `diversifyKey` (NXP AN10922 AES-128) and `deriveCardKeys(master, uid)`: per-card app
+  master, SDM Meta Read and SDM File Read keys from one master key.
+- `makeSunMessage(keys, uid, counter)`: the SUN message a card would write, for tests and
+  simulators (the inverse of `verifySun`).
+
+**Fixes.**
 - Fix: `getEvents()` and `watch()` with no `startLedger` or cursor failed on Testnet with
   `XDR Read Error: unknown StellarValueType member for value 3`. The current ledger now comes from
   `getHealth` instead of `getLatestLedger`, which decodes the full ledger header. Apps should still run

@@ -3,13 +3,13 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Keypair } from '@stellar/stellar-sdk'
 import {
-  TESTNET, createPaymentRequest, signPaymentRequest, relayAuthHeaders, type SignedPaymentRequest,
+  TESTNET, createPaymentRequest, signPaymentRequest, relayAuthHeaders, deriveCardKeys, makeSunMessage, type SignedPaymentRequest,
 } from '@noirx402/agent-sdk'
 import { createApp, type NoirApiClient } from '../src/app.js'
 import { KeyStore } from '../src/keys.js'
 import { RateLimiter } from '../src/ratelimit.js'
 import { WebhookHub } from '../src/webhooks.js'
-import { PaymentRelay } from '../src/relay.js'
+import { PaymentRelay, RelayError } from '../src/relay.js'
 
 const HASH = 'cd'.repeat(32)
 const owner = Keypair.random()
@@ -114,5 +114,51 @@ describe('payment-request relay', () => {
   it('rejects a stale owner signature', async () => {
     const old = relayAuthHeaders(owner.secret(), 'poll', HASH, clock - 120_000)
     expect((await fetch(`${base}/v1/relay/devices/${HASH}/requests`, { headers: old })).status).toBe(401)
+  })
+})
+
+describe('relay: NTAG 424 DNA tap proofs (Sprint 2, week 3)', () => {
+  const SUN_CARD = 'ef'.repeat(32)
+  const PLAIN_CARD = '12'.repeat(32)
+  const uid = '04a1b2c3d4e5f6'
+  const cardKeys = deriveCardKeys('0f'.repeat(16), uid)
+  let now = Date.now()
+  let registryUp = true
+  const relay = new PaymentRelay({
+    networkPassphrase: TESTNET.networkPassphrase,
+    getDeviceSigners: async () => [owner.publicKey()],
+    requiresSun: async (h) => {
+      if (!registryUp) throw new Error('rpc down')
+      return h === SUN_CARD
+    },
+    now: () => now,
+  })
+  const req = (deviceHash: string, sun?: { picc: string; cmac: string }) =>
+    signPaymentRequest(createPaymentRequest({
+      network: TESTNET.networkPassphrase, deviceHash, merchant: merchant.publicKey(), asset, amount: 1_000_000n, sun, now,
+    }), merchant.secret())
+  const code = async (p: Promise<unknown>) => { try { await p; return 'ok' } catch (e) { return (e as RelayError).code } }
+
+  it('accepts a genuine tap proof for a SUN card', async () => {
+    expect(await code(relay.submit(req(SUN_CARD, makeSunMessage(cardKeys, uid, 1))))).toBe('ok')
+  })
+  it('refuses a SUN card request with no tap proof (UID copied onto a plain tag)', async () => {
+    expect(await code(relay.submit(req(SUN_CARD)))).toBe('sun_required')
+  })
+  it('refuses the same tap proof twice, in a new signed request (replayed tap)', async () => {
+    const tap = makeSunMessage(cardKeys, uid, 2)
+    expect(await code(relay.submit(req(SUN_CARD, tap)))).toBe('ok')
+    expect(await code(relay.submit(req(SUN_CARD, tap)))).toBe('sun_replayed')
+    // still remembered weeks later
+    now += 20 * 24 * 60 * 60_000
+    expect(await code(relay.submit(req(SUN_CARD, tap)))).toBe('sun_replayed')
+  })
+  it('still takes plain NTAG21x cards without a proof', async () => {
+    expect(await code(relay.submit(req(PLAIN_CARD)))).toBe('ok')
+  })
+  it('fails closed when the registry cannot be read', async () => {
+    registryUp = false
+    expect(await code(relay.submit(req('34'.repeat(32))))).toBe('registry_unavailable')
+    registryUp = true
   })
 })

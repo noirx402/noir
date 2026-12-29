@@ -4,9 +4,9 @@ import {
   TESTNET, cursorLedger, decodeEvent, eventToJSON, refusalReason, normalizeDeviceHash, parseContractError,
   signWebhookBody, verifyWebhookSignature, startWebhookRelay, SIGNATURE_HEADER, keypairSigner,
   toCall, toHex, fromHex, toStroops, fromStroops, walletSigner, noirExtension, noirExtensionSigner,
-  parseDeviceInfo, NoirAgentClient, parsePolicy,
+  parseDeviceInfo, NoirAgentClient, parsePolicy, parseTagProfile, tagProfileScVal,
   createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, nextAuthorizeNonce, REQUEST_TTL_SEC,
-  verifySun, parseSunUrl,
+  verifySun, parseSunUrl, diversifyKey, deriveCardKeys, makeSunMessage,
   type NoirAgentPolicy, type NoirEvent,
 } from '../src/index.js'
 
@@ -34,6 +34,7 @@ describe('decodeEvent', () => {
     const cases: [string, xdr.ScVal[], xdr.ScVal, Partial<NoirEvent>][] = [
       [C.deviceRegistry, [sym('register'), bytes(HASH)], addr(agent), { type: 'device.registered', deviceHash: HASH, agent }],
       [C.deviceRegistry, [sym('revoke'), bytes(HASH)], xdr.ScVal.scvMap([]), { type: 'device.revoked', deviceHash: HASH }],
+      [C.deviceRegistry, [sym('profile'), bytes(HASH)], tagProfileScVal({ model: 'NTAG424_DNA', sun: true }), { type: 'device.profile', deviceHash: HASH, profile: { model: 'NTAG424_DNA', sun: true } }],
       [C.agentRegistry, [sym('agent_reg'), bytes(HASH)], addr(agent), { type: 'agent.registered', deviceHash: HASH, agent }],
       [C.agentRegistry, [sym('agent_rev'), bytes(HASH)], xdr.ScVal.scvMap([]), { type: 'agent.revoked', deviceHash: HASH }],
       [C.paymentEscrow, [sym('fund'), bytes(HASH)], i128(50n), { type: 'escrow.funded', deviceHash: HASH, amount: 50n }],
@@ -209,6 +210,27 @@ describe('toCall', () => {
     const revoke = toCall(owner, { kind: 'revokeDevice', deviceHash: HASH })
     expect([revoke.contract, revoke.method]).toEqual(['deviceRegistry', 'revoke'])
     expect(revoke.args.map(native)[0]).toBe(owner)
+  })
+
+  it('registers a device with its tag profile (Sprint 2)', () => {
+    const reg = toCall(owner, { kind: 'registerDeviceWithProfile', deviceHash: HASH, agent, profile: { model: 'NTAG215', sun: false } })
+    expect([reg.contract, reg.method]).toEqual(['deviceRegistry', 'register_with_profile'])
+    const [who, device, regAgent, profile] = reg.args.map(native)
+    expect([who, toHex(device as Uint8Array), regAgent]).toEqual([owner, HASH, agent])
+    expect(profile).toEqual({ model: 2, sun: false })
+
+    const set = toCall(owner, { kind: 'setTagProfile', deviceHash: HASH, profile: { model: 'NTAG424_DNA', sun: true } })
+    expect([set.contract, set.method]).toEqual(['deviceRegistry', 'set_profile'])
+    expect(set.args.map(native)[2]).toEqual({ model: 4, sun: true })
+  })
+
+  it('maps every tag model both ways and refuses SUN on a static-UID tag', () => {
+    for (const model of ['unknown', 'NTAG213', 'NTAG215', 'NTAG216', 'NTAG424_DNA'] as const) {
+      expect(parseTagProfile(tagProfileScVal({ model, sun: false }))).toEqual({ model, sun: false })
+    }
+    expect(parseTagProfile(tagProfileScVal({ model: 'NTAG424_DNA', sun: true }))).toEqual({ model: 'NTAG424_DNA', sun: true })
+    expect(() => tagProfileScVal({ model: 'NTAG213', sun: true })).toThrow(/NTAG 424/)
+    expect(() => tagProfileScVal({ model: 'Mifare' as never, sun: false })).toThrow(/Unknown tag model/)
   })
 })
 
@@ -423,6 +445,54 @@ describe('NTAG 424 DNA SUN (AN12196 example, all-zero keys)', () => {
   it('reads the proof from the card URL', () => {
     expect(parseSunUrl('https://noir.example/t?picc_data=EF963FF7828658A599F3041510671E88&cmac=94EED9EE65337086')).toEqual(sun)
     expect(parseSunUrl('https://noir.example/t?uid=04DE')).toBeNull()
+  })
+})
+
+describe('NTAG 424 DNA key diversification (AN10922) and SUN round trip', () => {
+  it('matches the AN10922 AES-128 example', () => {
+    const m = Uint8Array.from(Buffer.from('04782E21801D803042F54E585020416275', 'hex'))
+    expect(diversifyKey('00112233445566778899AABBCCDDEEFF', m)).toBe('a8dd63a3b89d54b37ca802473fda9175')
+  })
+  it('handles the unpadded 31-byte case and refuses bad input', () => {
+    expect(diversifyKey('00'.repeat(16), new Uint8Array(31).fill(7))).toMatch(/^[0-9a-f]{32}$/)
+    expect(() => diversifyKey('00'.repeat(16), new Uint8Array(32))).toThrow()
+    expect(() => diversifyKey('00'.repeat(16), new Uint8Array(0))).toThrow()
+    expect(() => diversifyKey('00'.repeat(15), new Uint8Array(4))).toThrow(/16 bytes/)
+  })
+
+  const master = '0f'.repeat(16)
+  const uid = '04a1b2c3d4e5f6'
+  it('derives distinct keys per slot and per card, the same every time', () => {
+    const a = deriveCardKeys(master, uid)
+    expect(new Set([a.appMasterKey, a.metaReadKey, a.fileReadKey]).size).toBe(3)
+    expect(deriveCardKeys(master, '04:A1:B2:C3:D4:E5:F6')).toEqual(a)
+    expect(deriveCardKeys(master, '04a1b2c3d4e5f7').fileReadKey).not.toBe(a.fileReadKey)
+    expect(() => deriveCardKeys(master, '04a1b2')).toThrow(/7 bytes/)
+  })
+  it('a genuine tap verifies; a clone, a replay and a tampered tap do not', () => {
+    const keys = deriveCardKeys(master, uid)
+    const tap = makeSunMessage(keys, uid, 5)
+    expect(verifySun(tap, keys, { expectedUid: uid, lastCounter: 4 })).toEqual({ ok: true, uid, counter: 5 })
+    // replayed: same message again after it was accepted
+    expect(verifySun(tap, keys, { expectedUid: uid, lastCounter: 5 })).toEqual({ ok: false, reason: 'replayed' })
+    // out of order: an older tap
+    expect(verifySun(makeSunMessage(keys, uid, 3), keys, { expectedUid: uid, lastCounter: 5 })).toEqual({ ok: false, reason: 'replayed' })
+    // cloned: copied UID, but the copier lacks this card's keys
+    const cloneKeys = deriveCardKeys('ee'.repeat(16), uid)
+    expect(verifySun(makeSunMessage(cloneKeys, uid, 6), keys, { expectedUid: uid, lastCounter: 5 }).ok).toBe(false)
+    // tampered: one bit of the MAC or the PICC data changed
+    const flip = (h: string) => (h.slice(0, -1) + ((parseInt(h.slice(-1), 16) ^ 1).toString(16)))
+    expect(verifySun({ ...tap, cmac: flip(tap.cmac) }, keys).ok).toBe(false)
+    expect(verifySun({ ...tap, picc: flip(tap.picc) }, keys).ok).toBe(false)
+    // another card's genuine tap, keyed for that card, is refused for this one
+    const other = '04000000000001'
+    expect(verifySun(makeSunMessage(deriveCardKeys(master, other), other, 9), keys, { expectedUid: uid }).ok).toBe(false)
+  })
+  it('reproduces the AN12196 example message from its inputs', () => {
+    const zero = { metaReadKey: '00'.repeat(16), fileReadKey: '00'.repeat(16) }
+    const r = verifySun({ picc: 'ef963ff7828658a599f3041510671e88', cmac: '94eed9ee65337086' }, zero)
+    expect(r.ok).toBe(true)
+    expect(makeSunMessage(zero, '04de5f1eacc040', 61).cmac).toBe('94eed9ee65337086')
   })
 })
 

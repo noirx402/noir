@@ -32,6 +32,7 @@ const server = createServer(createApp({
       if (!device?.active) return []
       return [device.owner, device.agent, ...(policy ? [policy.agent] : [])]
     },
+    requiresSun: async (h) => (await client.getTagProfile(h))?.sun === true,
   }) : undefined,
   gaian: cfg.gaian
     ? new GaianBridge({ client: new GaianClient(cfg.gaian), defaultCountry: cfg.gaian.country })

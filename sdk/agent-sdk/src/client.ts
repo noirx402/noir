@@ -5,6 +5,8 @@ import { TESTNET, type NoirContracts, type NoirNetworkConfig } from './networks.
 import { deviceHashScVal, normalizeDeviceHash } from './hash.js'
 import { signWith, type NoirSigner } from './signer.js'
 import { decodeEvent, type NoirEvent, type NoirEventType } from './events.js'
+import { parseTagProfile, tagProfileScVal, type NoirTagProfile } from './tagProfile.js'
+export { TAG_MODELS, parseTagProfile, tagProfileScVal, type NoirTagModel, type NoirTagProfile } from './tagProfile.js'
 import { NoirContractError, parseContractError } from './errors.js'
 import { toHex } from './bytes.js'
 
@@ -81,6 +83,10 @@ export interface WatchOptions {
  */
 export type NoirOperation =
   | { kind: 'registerDevice'; deviceHash: string; agent: string }
+  /** `registerDevice` plus the tag's hardware profile, in one transaction. */
+  | { kind: 'registerDeviceWithProfile'; deviceHash: string; agent: string; profile: NoirTagProfile }
+  /** Records or changes the profile of a device the owner already registered. */
+  | { kind: 'setTagProfile'; deviceHash: string; profile: NoirTagProfile }
   | { kind: 'revokeDevice'; deviceHash: string }
   | { kind: 'authorize'; deviceHash: string; merchant: string; asset: string; amount: bigint; nonce: bigint }
   | { kind: 'pay'; deviceHash: string; recipient: string; asset: string; amount: bigint; nonce: bigint }
@@ -102,12 +108,14 @@ export type NoirOperationKind = NoirOperation['kind']
 
 const OP_CONTRACT: Record<NoirOperationKind, keyof NoirContracts> = {
   registerDevice: 'deviceRegistry', revokeDevice: 'deviceRegistry',
+  registerDeviceWithProfile: 'deviceRegistry', setTagProfile: 'deviceRegistry',
   authorize: 'paymentEscrow', pay: 'paymentEscrow', claim: 'paymentEscrow', fundEscrow: 'paymentEscrow', defundEscrow: 'paymentEscrow',
   sweepOnRevoke: 'paymentEscrow',
   registerAgent: 'agentRegistry', revokeAgent: 'agentRegistry',
 }
 const OP_METHOD: Record<NoirOperationKind, string> = {
   registerDevice: 'register', revokeDevice: 'revoke',
+  registerDeviceWithProfile: 'register_with_profile', setTagProfile: 'set_profile',
   authorize: 'authorize', pay: 'pay', claim: 'claim', fundEscrow: 'fund_escrow', defundEscrow: 'defund_escrow',
   sweepOnRevoke: 'sweep_on_revoke',
   registerAgent: 'register_agent', revokeAgent: 'revoke_agent',
@@ -121,6 +129,10 @@ export function toCall(source: string, op: NoirOperation): { contract: keyof Noi
     switch (op.kind) {
       case 'registerDevice':
         return [a(source), deviceHashScVal(op.deviceHash), a(op.agent)]
+      case 'registerDeviceWithProfile':
+        return [a(source), deviceHashScVal(op.deviceHash), a(op.agent), tagProfileScVal(op.profile)]
+      case 'setTagProfile':
+        return [a(source), deviceHashScVal(op.deviceHash), tagProfileScVal(op.profile)]
       case 'revokeDevice':
         return [a(source), deviceHashScVal(op.deviceHash)]
       case 'sweepOnRevoke':
@@ -204,6 +216,15 @@ export class NoirAgentClient {
   async isDeviceAuthorized(deviceHash: string, agent: string): Promise<boolean> {
     const val = await this.read('deviceRegistry', 'is_authorized', [deviceHashScVal(deviceHash), new Address(agent).toScVal()])
     return scValToNative(val!) === true
+  }
+
+  /**
+   * The tag's hardware profile, or null when the device is not registered. A
+   * device registered without one reads as `{ model: 'unknown', sun: false }`.
+   */
+  async getTagProfile(deviceHash: string): Promise<NoirTagProfile | null> {
+    const val = await this.read('deviceRegistry', 'get_profile', [deviceHashScVal(deviceHash)], ['DeviceNotFound'])
+    return val ? parseTagProfile(val) : null
   }
 
   /** The wallet that owns the device, or null when the device is not registered. */

@@ -250,7 +250,8 @@ const tx = checkPrepared(unsignedXdr, { source: ownerAddress, op, networkPassphr
 - **Not checked:** the fee and the sequence number. Look at `tx.fee` (in stroops)
   before signing.
 - If a submit is reported as failed, look up the hash or wait for the expiry before
-  signing again, and reuse the same `nonce`.
+  signing again, and reuse the same `nonce`. When `submit` stops waiting after 60
+  seconds, or its first send gets no answer, the error has that hash as `hash`.
 
 ```ts
 // The gateway chose the nonce: write out your own operation and copy only that value.

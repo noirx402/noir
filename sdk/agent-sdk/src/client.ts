@@ -440,25 +440,41 @@ export class NoirAgentClient {
     }
   }
 
-  /** Submits a signed transaction XDR and resolves with its hash once the network confirms it. */
+  /**
+   * Submits a signed transaction XDR and resolves with its hash once the network
+   * confirms it. Failed status reads are retried until the deadline, and a busy
+   * network (TRY_AGAIN_LATER) gets the same transaction again, up to 20 seconds
+   * before it. The error at the deadline, or when the first send gets no answer,
+   * has a `hash` property: the transaction may still be confirmed.
+   */
   async submit(signedXdr: string, op?: NoirOperation): Promise<string> {
     const label = op ? `${OP_CONTRACT[op.kind]}.${OP_METHOD[op.kind]}` : 'transaction'
     const signed = TransactionBuilder.fromXDR(signedXdr, this.config.networkPassphrase)
-    const sent = await this.server.sendTransaction(signed)
+    const sent = await this.server.sendTransaction(signed).catch((e: unknown) => {
+      try { Object.assign(e as object, { hash: signed.hash().toString('hex') }) } catch { /* read-only: pass it on as it is */ }
+      throw e
+    })
     if (sent.status === 'ERROR') {
       throw new Error(`${label} rejected by the network: ${sent.errorResult?.result().switch().name ?? 'unknown'}`)
     }
 
+    let resend = sent.status === 'TRY_AGAIN_LATER'
     const deadline = Date.now() + TX_TIMEOUT_MS
     for (;;) {
-      const got = await this.server.getTransaction(sent.hash)
-      if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return sent.hash
-      if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
+      const got = await this.server.getTransaction(sent.hash).catch(() => null)
+      if (got?.status === rpc.Api.GetTransactionStatus.SUCCESS) return sent.hash
+      if (got?.status === rpc.Api.GetTransactionStatus.FAILED) {
         // Contract refusals normally surface at simulation; this is a race (state changed in between).
         throw new Error(`${label} failed on-chain (${sent.hash})`)
       }
-      if (Date.now() > deadline) throw new Error(`${label} not confirmed after ${TX_TIMEOUT_MS / 1000}s (${sent.hash})`)
+      if (Date.now() > deadline) {
+        throw Object.assign(new Error(`${label} not confirmed after ${TX_TIMEOUT_MS / 1000}s (${sent.hash})`), { hash: sent.hash })
+      }
       await new Promise((r) => setTimeout(r, TX_POLL_MS))
+      if (resend && Date.now() <= deadline - 20_000) { // leave time for the last send to confirm
+        const again = await this.server.sendTransaction(signed).catch(() => null)
+        if (again) resend = again.status === 'TRY_AGAIN_LATER' // a refusal here doesn't prove it wasn't paid: keep reading
+      }
     }
   }
 

@@ -528,10 +528,46 @@ describe('x402 registerDeviceAndAgentOnChain sequence handling', () => {
       agentPublicKey: Keypair.random().publicKey(),
     })
 
-    // register used START_SEQ+1, register_agent used START_SEQ+2 — no gap.
-    expect(seqAtCall['register']).toBe('1001')
+    // register_with_profile used START_SEQ+1, register_agent used START_SEQ+2 — no gap.
+    expect(seqAtCall['register_with_profile']).toBe('1001')
     expect(seqAtCall['register_agent']).toBe('1002')
-    expect(BigInt(seqAtCall['register_agent']) - BigInt(seqAtCall['register'])).toBe(1n)
+    expect(BigInt(seqAtCall['register_agent']) - BigInt(seqAtCall['register_with_profile'])).toBe(1n)
+    expect(seqAtCall['register']).toBeUndefined()
+  })
+
+  it('records the tag profile, and falls back to plain register on an older registry without a sequence gap', async () => {
+    process.env.EXPO_PUBLIC_DEVICE_REGISTRY_CONTRACT = 'CDEVICE'
+    process.env.EXPO_PUBLIC_AGENT_REGISTRY_CONTRACT = 'CAGENT'
+    const { Account, Keypair, scValToNative } = await import('@stellar/stellar-sdk')
+    const { stellarService } = await import('@/services/stellar-service')
+    const { x402 } = await import('@/domain/x402')
+    const { AppConfig } = await import('@/constants/config')
+    vi.spyOn(AppConfig.stellar, 'deviceRegistryContract', 'get').mockReturnValue('CDEVICE')
+    vi.spyOn(AppConfig.stellar, 'agentRegistryContract', 'get').mockReturnValue('CAGENT')
+    const wallet = Keypair.random()
+    // The chain's sequence stays at 3000 until a tx actually lands.
+    let chainSeq = 3000n
+    ;(stellarService.loadSourceAccount as any) = vi.fn().mockImplementation(async () => new Account(wallet.publicKey(), chainSeq.toString()))
+    ;(stellarService.readContract as any) = vi.fn().mockImplementation(async ({ method }: any) => {
+      if (method === 'get_device') throw new Error('Error(Contract, #2)')
+      return { b: () => false }
+    })
+    const calls: { method: string; seq: string; args: any[] }[] = []
+    ;(stellarService.invokeContractAndWait as any) = vi.fn().mockImplementation(async ({ method, sourceAccount, args }: any) => {
+      const seq = (BigInt(sourceAccount.sequenceNumber()) + 1n).toString()
+      sourceAccount.incrementSequenceNumber()
+      calls.push({ method, seq, args })
+      if (method === 'register_with_profile') throw new Error('HostError: Error(WasmVm, MissingValue) non-existent contract function')
+      chainSeq = BigInt(seq)
+      return `${method}-hash`
+    })
+    await x402.registerDeviceAndAgentOnChain({
+      walletSecret: wallet.secret(), deviceHashHex: 'b'.repeat(64), agentPublicKey: Keypair.random().publicKey(), tagModel: 'NTAG215',
+    })
+    expect(calls.map((c) => c.method)).toEqual(['register_with_profile', 'register', 'register_agent'])
+    expect(scValToNative(calls[0].args[3])).toEqual({ model: 2, sun: false })
+    expect(calls[1].seq).toBe('3001')
+    expect(calls[2].seq).toBe('3002')
   })
 
   it('still sequences register_agent correctly when register is skipped (already registered)', async () => {

@@ -305,6 +305,7 @@ export function DeviceProvisioningScreen() {
           walletSecret: keys.stellarSecret,
           deviceHashHex: hashHex,
           agentPublicKey: _agentPubKey,
+          tagModel,
           policy: { ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 }), token: defaultCardPolicy(chosen.issuer ? { code: chosen.code, issuer: chosen.issuer } : 'XLM').token },
         })
       } catch (e: any) {

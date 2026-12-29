@@ -94,3 +94,18 @@ describe('tag profiles', () => {
     expect(authenticated).toEqual(['NTAG424_DNA'])
   })
 })
+
+describe('registryProfile (device_registry TagProfile)', () => {
+  it('numbers each tag model as the contract does', async () => {
+    const { registryProfile } = await import('@/lib/nfcHardware')
+    expect(registryProfile('NTAG213')).toEqual({ model: 1, sun: false })
+    expect(registryProfile('NTAG215')).toEqual({ model: 2, sun: false })
+    expect(registryProfile('NTAG216')).toEqual({ model: 3, sun: false })
+    expect(registryProfile('NTAG424_DNA', true)).toEqual({ model: 4, sun: true })
+    expect(registryProfile(undefined)).toEqual({ model: 0, sun: false })
+  })
+  it('refuses SUN on a static-UID tag', async () => {
+    const { registryProfile } = await import('@/lib/nfcHardware')
+    expect(() => registryProfile('NTAG213', true)).toThrow(/NTAG 424/)
+  })
+})

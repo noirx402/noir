@@ -1,4 +1,5 @@
 import { Keypair, xdr, Address, Asset, scValToNative } from '@stellar/stellar-sdk'
+import { registryProfile, type TagModel } from '@/lib/nfcHardware'
 import { toCall, parseContractError, parsePolicy, nextAuthorizeNonce, toHex, type NoirContracts, type NoirOperation } from '@noirx402/agent-sdk'
 import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
 import { stellarService } from '@/services/stellar-service'
@@ -111,6 +112,14 @@ export function assetOfToken(token: string, extra: AssetRef[] = []): 'native' | 
 export function tokenLabel(token: string): string {
   const a = assetOfToken(token)
   return a === 'native' ? 'XLM' : a ? a.code : `${token.slice(0, 4)}…${token.slice(-4)}`
+}
+
+/** ScVal for device_registry's `TagProfile` struct (fields in name order). */
+export function tagProfileScVal(p: { model: number; sun: boolean }): xdr.ScVal {
+  return xdr.ScVal.scvMap([
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('model'), val: xdr.ScVal.scvU32(p.model) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('sun'), val: xdr.ScVal.scvBool(p.sun) }),
+  ])
 }
 
 /** True when a call failed because the contract has no such function (an older deployment). */
@@ -827,6 +836,8 @@ export const x402 = {
     agentPublicKey: string
     /** Constrained delegation policy. Omitted → uncapped, never expires. */
     policy?: AgentPolicyInput
+    /** Detected tag model, recorded in device_registry with the registration. */
+    tagModel?: TagModel
   }): Promise<void> {
     const contractIdDevice = AppConfig.stellar.deviceRegistryContract
     const contractIdAgent = AppConfig.stellar.agentRegistryContract
@@ -843,7 +854,7 @@ export const x402 = {
 
     const kp = Keypair.fromSecret(params.walletSecret)
     const pub = kp.publicKey()
-    const account = await stellarService.loadSourceAccount(pub)
+    let account = await stellarService.loadSourceAccount(pub)
 
     const deviceHashScVal = stellarService.deviceHashScVal(params.deviceHashHex)
     const agentScVal = stellarService.walletAddressScVal(params.agentPublicKey)
@@ -903,11 +914,23 @@ export const x402 = {
       try {
         // Wait for finality: callers read ownership / fund escrow right after,
         // and a submitted-but-unconfirmed register still reads as "free".
-        await stellarService.invokeContractAndWait({
-          ...sdkCall(pub, { kind: 'registerDevice', deviceHash: params.deviceHashHex, agent: params.agentPublicKey }),
-          signerSecret: params.walletSecret,
-          sourceAccount: account,
-        })
+        const plain = sdkCall(pub, { kind: 'registerDevice', deviceHash: params.deviceHashHex, agent: params.agentPublicKey })
+        try {
+          // Sprint 2 registry: register and record the tag's hardware profile in one transaction.
+          await stellarService.invokeContractAndWait({
+            ...plain,
+            method: 'register_with_profile',
+            args: [...plain.args, tagProfileScVal(registryProfile(params.tagModel))],
+            signerSecret: params.walletSecret,
+            sourceAccount: account,
+          })
+        } catch (e) {
+          if (!isMissingFunction(e)) throw e
+          // An older registry without profiles: register only. The failed
+          // build already bumped the local sequence, so reload the account.
+          account = await stellarService.loadSourceAccount(pub)
+          await stellarService.invokeContractAndWait({ ...plain, signerSecret: params.walletSecret, sourceAccount: account })
+        }
         registerSubmitted = true
       } catch (e: any) {
         if (!deviceAlreadyRegistered(e)) throw e
@@ -942,6 +965,34 @@ export const x402 = {
       } catch (e: any) {
         if (!agentAlreadyRegistered(e)) throw e
       }
+    }
+  },
+
+  /**
+   * Records the tag's hardware profile in device_registry (owner only), e.g.
+   * `sun: true` once the card's NTAG 424 DNA tap proof is set up, so the relay
+   * refuses requests for it that carry no proof. False when the deployed
+   * registry predates profiles.
+   */
+  async setTagProfileOnChain(params: { walletSecret: string; deviceHashHex: string; tagModel: TagModel | undefined; sun: boolean }): Promise<boolean> {
+    const contractId = AppConfig.stellar.deviceRegistryContract
+    if (!contractId) throw new Error('deviceRegistryContract not configured')
+    const pub = Keypair.fromSecret(params.walletSecret).publicKey()
+    try {
+      await stellarService.invokeContractAndWait({
+        contractId,
+        method: 'set_profile',
+        args: [
+          stellarService.walletAddressScVal(pub),
+          stellarService.deviceHashScVal(params.deviceHashHex),
+          tagProfileScVal(registryProfile(params.tagModel, params.sun)),
+        ],
+        signerSecret: params.walletSecret,
+      })
+      return true
+    } catch (e) {
+      if (isMissingFunction(e)) return false
+      throw e
     }
   },
 

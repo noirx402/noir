@@ -23,6 +23,7 @@ import { logger } from '@/lib/logger'
 import type { SwapAsset } from '@/domain/swap'
 import { CLOCK_MESSAGE } from '@/lib/stellarErrors'
 import { decimalToStroops } from '@/lib/stellarAccount'
+import { assertRequestedCall } from '@/lib/requestedCall'
 
 declare const __DEV__: boolean | undefined
 
@@ -994,6 +995,9 @@ export class StellarService {
       })
       throw new Error(`Transaction assembly failed: ${errMsg}`)
     }
+
+    // Outside the try blocks: they reword errors, and this one is shown as is.
+    assertRequestedCall(prepared, params, sourcePub)
 
     // ── Sign auth entries (if any) ─────────────────────────────────
     // The simulation may return unsigned auth entries for contracts that

@@ -19,6 +19,7 @@ import {
 } from '@noirx402/agent-sdk'
 import { AGENT_SCAN, deriveAgent } from './hd'
 import { NETWORKS, type NetworkId } from './networks'
+import { RequestedCallError, assertRequestedCall } from './requestedCall'
 import {
   CARD_LIMITS, DEFAULT_UNIT, UNITS, USDC_ISSUER, assetOf, money, pickCardToken, tokenInfo, tokenOf, wrongUnit, type CardToken, type Unit,
 } from './tokens'
@@ -298,11 +299,14 @@ export class Noir {
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.client.config.networkPassphrase })
       .addOperation(new Contract(this.client.contracts[contract]).call(method, ...args))
       .setTimeout(300).build()
+    let prepared
     try {
-      return await this.client.server.prepareTransaction(tx)
+      prepared = await this.client.server.prepareTransaction(tx)
     } catch (e) {
       throw parseContractError(contract, method, String((e as Error)?.message ?? e)) ?? e
     }
+    assertRequestedCall(prepared, { contractId: this.client.contracts[contract], method, args }, source)
+    return prepared
   }
 
   /**
@@ -636,7 +640,14 @@ export class Noir {
       await step(`returning its ${token.label}`, async () => {
         // Read again: a tap may have been paid before the agent was revoked.
         const balance = await this.client.getEscrowBalance(deviceHash)
-        if (balance > 0n) await this.op(wallet, { kind: 'sweepOnRevoke', deviceHash, token: token.contract })
+        try {
+          if (balance > 0n) await this.op(wallet, { kind: 'sweepOnRevoke', deviceHash, token: token.contract })
+        } catch (e) {
+          // Skip only this step when the reply doesn't match the request. For a
+          // token on Noir's list, stop here so the card stays linked.
+          if (!(e instanceof RequestedCallError) || token.unit) throw e
+          return
+        }
         escrowReturned = fromStroops(balance)
       })
     }
@@ -700,11 +711,14 @@ export class Noir {
   private async prepareTransfer(source: string, destination: string, xlm: number) {
     const account = await this.client.server.getAccount(source)
     const stroops = BigInt(Math.round(xlm * 1e7))
+    const contractId = Asset.native().contractId(this.passphrase)
+    const args = [Address.fromString(source).toScVal(), Address.fromString(destination).toScVal(), nativeToScVal(stroops, { type: 'i128' })]
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.passphrase })
-      .addOperation(new Contract(Asset.native().contractId(this.passphrase)).call('transfer',
-        Address.fromString(source).toScVal(), Address.fromString(destination).toScVal(), nativeToScVal(stroops, { type: 'i128' })))
+      .addOperation(new Contract(contractId).call('transfer', ...args))
       .setTimeout(300).build()
-    return this.client.server.prepareTransaction(tx)
+    const prepared = await this.client.server.prepareTransaction(tx)
+    assertRequestedCall(prepared, { contractId, method: 'transfer', args }, source)
+    return prepared
   }
 
   private async submitClassic(from: Keypair, ops: xdr.Operation[], memo?: string): Promise<string> {

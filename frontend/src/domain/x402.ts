@@ -8,6 +8,7 @@ import { logger } from '@/lib/logger'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { spendableBalance, minimumBalance, toStellarAmount } from '@/lib/stellarAccount'
 import { KNOWN_ASSETS, usdStablecoins, type AssetRef } from '@/domain/assets'
+import { RequestedCallError } from '@/lib/requestedCall'
 
 const SecureStore = {
   getItemAsync: secureGetItem,
@@ -1285,7 +1286,7 @@ export const x402 = {
       throw new DeviceOwnedByOtherWalletError(ownership.owner, ownership.createdAt)
     }
 
-    const account = await stellarService.loadSourceAccount(pub)
+    let account = await stellarService.loadSourceAccount(pub)
     const result = { agentRevoked: false, sweptStroops: 0n, deviceRevoked: false }
 
     if (policy) {
@@ -1305,12 +1306,21 @@ export const x402 = {
         const ownerAddr = escrowOwner ? (() => { try { return String(scValToNative(escrowOwner)) } catch { return null } })() : null
         if (ownerAddr !== pub) throw new Error('Escrow balance remains but it belongs to another wallet')
       }
-      await stellarService.invokeContractAndWait({
-        ...sdkCall(pub, { kind: 'sweepOnRevoke', deviceHash, token: (await this.getEscrowToken(deviceHash, pub)) ?? policy?.asset ?? nativeXlmSac() }),
-        signerSecret: params.walletSecret,
-        sourceAccount: account,
-      })
-      result.sweptStroops = escrow
+      const token = (await this.getEscrowToken(deviceHash, pub)) ?? policy?.asset ?? nativeXlmSac()
+      try {
+        await stellarService.invokeContractAndWait({
+          ...sdkCall(pub, { kind: 'sweepOnRevoke', deviceHash, token }),
+          signerSecret: params.walletSecret,
+          sourceAccount: account,
+        })
+        result.sweptStroops = escrow
+      } catch (e) {
+        // Skip only this step when the reply doesn't match the request. For a
+        // token on Noir's list, stop here so the card stays linked.
+        if (!(e instanceof RequestedCallError) || assetOfToken(token)) throw e
+        // The unsent build bumped the local sequence, so reload the account.
+        account = await stellarService.loadSourceAccount(pub)
+      }
     }
 
     if (ownership.status === 'mine') {

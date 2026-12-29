@@ -65,8 +65,10 @@ export interface WatchOptions {
   types?: NoirEventType[]
   /** Only events about this device (merchant-only claims are dropped). */
   deviceHash?: string
-  /** Only events involving this merchant. */
+  /** Only events with this `merchant`. `payment.paid` names its payee `recipient`, so it never matches. */
   merchant?: string
+  /** Only events in this token contract (events that name no token are dropped). Default: any token. */
+  token?: string
   /** Ledger to start from. Default: the latest ledger (new events only). */
   fromLedger?: number
   /** Poll interval. Default 5s (Stellar closes a ledger about every 5s). */
@@ -532,7 +534,8 @@ export class NoirAgentClient {
     const matches = (e: NoirEvent) =>
       (!opts.types || opts.types.includes(e.type)) &&
       (!device || ('deviceHash' in e && e.deviceHash === device)) &&
-      (!opts.merchant || ('merchant' in e && e.merchant === opts.merchant))
+      (!opts.merchant || ('merchant' in e && e.merchant === opts.merchant)) &&
+      (!opts.token || ('token' in e && e.token === opts.token))
 
     const tick = async () => {
       try {

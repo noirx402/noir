@@ -332,22 +332,43 @@ const r = verifySun(sun!, { metaReadKey, fileReadKey }, { expectedUid, lastCount
 |---|---|
 | `device.registered` / `agent.registered` | `deviceHash`, `agent` |
 | `device.revoked` / `agent.revoked` | `deviceHash` |
-| `escrow.funded` / `escrow.defunded` / `escrow.swept` | `deviceHash`, `amount` |
-| `payment.authorized` | `deviceHash`, `merchant`, `amount` |
-| `payment.claimed` | `merchant`, `amount` |
+| `escrow.funded` / `escrow.defunded` / `escrow.swept` | `deviceHash`, `amount`, `token` |
+| `payment.authorized` | `deviceHash`, `merchant`, `amount`, `token` |
+| `payment.claimed` | `merchant`, `amount`, `token` |
+| `payment.paid` | `deviceHash`, `recipient`, `amount`, `token` |
 
 Each also carries `id` (unique), `contractId`, `ledger`, `ledgerClosedAt` and `txHash`.
 
 ```ts
 const stop = noir.watch({
-  types: ['payment.authorized'],
-  merchant: myMerchantAddress,
-  onEvent: (e) => markOrderPaid(e),
+  types: ['payment.authorized', 'payment.paid'],
+  token: asset, // optional: only events in this token
+  onEvent: (e) => {
+    if (e.type !== 'payment.authorized' && e.type !== 'payment.paid') return
+    const payee = e.type === 'payment.paid' ? e.recipient : e.merchant
+    if (payee !== myMerchantAddress || e.token !== asset) return
+    if (seenEvents.has(e.id)) return           // each event pays for one order
+    const order = findOpenOrder(e.amount)      // the exact price, in the token's smallest unit
+    if (!order) return
+    seenEvents.add(e.id)
+    markOrderPaid(order, e.txHash)
+  },
 })
 
 const { sequence } = await noir.server.getLatestLedger()
 const lastDay = await noir.pastEvents(sequence - 17_000) // RPC keeps about 7 days
 ```
+
+**Before marking an order paid**, check the payee, the `token`, the exact `amount`
+and that you haven't handled this `id` before. A card can hold any token its owner
+chose, so an amount means nothing until you know which token it is in. Two open
+orders at the same price can't be told apart by the amount, so give each its own
+amount or payee address.
+
+A payment arrives as `payment.authorized` (you collect it with `claim`) or as
+`payment.paid` (it went straight to you; the Noir app pays this way), so listen for
+both. `payment.paid` names the payee `recipient`, so the `merchant` filter doesn't
+match it. Check the payee in your handler, as above.
 
 ## Webhooks
 
@@ -368,6 +389,9 @@ import { verifyWebhookSignature } from '@noirx402/agent-sdk'
 
 if (!(await verifyWebhookSignature(secret, rawBody, req.headers['x-noir-signature']))) return 401
 ```
+
+The signature proves who sent the event, not that it pays your order: check the
+payee, `token`, `amount` and `id` as in [Events](#events).
 
 Deliveries older than 5 minutes are rejected (replay protection). Delivery is
 at-least-once, with retries on network errors, 429 and 5xx, so dedupe on

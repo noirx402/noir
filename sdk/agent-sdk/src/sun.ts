@@ -67,7 +67,8 @@ export function verifySun(
 
   const uidHex = toHex(uid)
   if (opts.expectedUid && opts.expectedUid.replace(/[^0-9a-f]/gi, '').toLowerCase() !== uidHex) return { ok: false, reason: 'uid_mismatch' }
-  if (opts.lastCounter !== undefined && counter <= opts.lastCounter) return { ok: false, reason: 'replayed' }
+  // `!(a > b)` rather than `a <= b`: a lastCounter that isn't a number accepts nothing.
+  if (opts.lastCounter !== undefined && !(counter > opts.lastCounter)) return { ok: false, reason: 'replayed' }
   return { ok: true, uid: uidHex, counter }
 }
 

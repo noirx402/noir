@@ -123,7 +123,7 @@ try {
     networkId: hash(Buffer.from(Networks.TESTNET)), nonce: xdr.Int64.fromString('1'), signatureExpirationLedger: 100,
     invocation: new xdr.SorobanAuthorizedInvocation({
       function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(new xdr.InvokeContractArgs({
-        contractAddress: new Address('CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S').toScAddress(),
+        contractAddress: new Address('CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R').toScAddress(),
         functionName: 'authorize', args: [nativeToScVal(5n, { type: 'i128' })],
       })),
       subInvocations: [],

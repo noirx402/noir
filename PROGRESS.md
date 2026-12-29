@@ -120,6 +120,20 @@ SOW Week 2: port wallet creation and import (Keychain storage, Face ID unlock), 
 - [ ] On a physical iPhone (paid Apple Developer account, TestFlight): link a tag, register, agent, fund, tap-to-pay, revoke, with tx hashes
 - [ ] Physical NTAG215 and NTAG216 tags on both phones
 
+## Sprint 2 (iOS + multi-tag NFC) — Week 3
+
+SOW Week 3: provision NTAG424 DNA tags with SUN messaging and diversified keys, implement SUN verification in the Noir payment gateway, update device_registry to record tag hardware profiles, add contract tests and redeploy to the Stellar Testnet. Expected output: NTAG424 DNA taps verified before payment, cloned and replayed taps rejected, updated device_registry deployed with a new Contract ID, contract and gateway tests passing.
+
+- [x] `device_registry` records each tag's hardware profile: `register_with_profile`, `set_profile`, `get_profile`, `profile` event, `InvalidProfile = 5`; existing functions unchanged. 10 new contract tests (98 total, 0 failed)
+- [x] Redeployed to Testnet 2026-12-29 with new IDs for all three contracts (`deploy-evidence/deploy-testnet-20261229T082922Z.md`); IDs propagated. Security matrix PASS 19/19 on the new IDs (`deploy-evidence/week4-security-matrix-20261229T083428Z.md`)
+- [x] Diversified keys: NXP AN10922 AES-128 (`diversifyKey`, `deriveCardKeys` in `sdk/agent-sdk/src/sun.ts`), matches the AN10922 example vector
+- [x] SUN verification before payment: owner's phone (MAC, UID, rising counter, with the card keys) and the payment gateway (relay: `sun_required` from the on-chain profile, `sun_replayed` for a proof seen before; no keys on the server). Gateway tests 61/61, SDK 47 unit
+- [x] App records the detected tag model at registration and `sun: true` when the tap proof is saved (falls back to `register` on an older registry). Frontend 518/518
+- [x] Live Testnet run: 4 tag types registered with profiles; genuine NTAG 424 tap paid on-chain; no-proof, cloned, replayed, out-of-order and tampered taps refused at the gateway and/or phone, nothing paid (`deploy-evidence/week3-sun-testnet-20261229T084053Z.md`)
+- [ ] Write the SUN configuration to a blank NTAG 424 DNA from the app (ChangeKey + ChangeFileSettings over ISO-DEP); for now TagXplorer/TagWriter, see `docs/nfc-hardware.md#provisioning-an-ntag-424-dna-testnet`
+- [ ] Physical NTAG 424 DNA run on both phones (taps above are generated from the same diversified keys)
+- [ ] Publish `@noirx402/agent-sdk` 0.5.0 (tag profiles, diversification) and redeploy the hosted gateway with `requiresSun` and the new contract IDs
+
 ---
 
 ## CI Status
@@ -128,7 +142,7 @@ Workflows live in `.github/workflows/`. Both now run on the Instaward branches (
 
 | Workflow | Scope | Status |
 |----------|-------|--------|
-| `contracts.yml` | Builds all three contracts to `wasm32v1-none`, runs the 88 contract tests on the host target, then prints a WASM SHA-256 reproducibility report (informational) | ✅ Passing |
+| `contracts.yml` | Builds all three contracts to `wasm32v1-none`, runs the 98 contract tests on the host target, then prints a WASM SHA-256 reproducibility report (informational) | ✅ Passing |
 | `frontend.yml` | `tsc --noEmit` + Vitest (431 tests, 2026-12-22) on Node 22 | ✅ Passing |
 | `sdk.yml` | Agent SDK + REST gateway: typecheck, tests, build (added 2026-10-21) | ⏳ first run on the Week 4 PR |
 
@@ -201,9 +215,9 @@ Live security matrix against these IDs: **PASS 19/19** (`deploy-evidence/week4-s
 
 | Contract | ID | WASM SHA-256 |
 |----------|----|--------------|
-| device_registry | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` | `a82859b5e187ed384ee56e742d42e6a534b77a1288d7bca087b3d2343bf4fbe3` |
-| agent_registry | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` | `e846ef8017e6ce1fcb8c909fa1c869ac46ee2cc06b81f0d798cff7c4658f7a75` |
-| payment_escrow | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` | `1c05ec21e5ee6907aec9405947d63d579cf339a19b44e5baf016075de87a573a` |
+| device_registry | `CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL` | `259ddbb00bed1e1b9c70a898ad1329b7d6aacd8416faa0090c51cae212b6a220` |
+| agent_registry | `CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG` | `e846ef8017e6ce1fcb8c909fa1c869ac46ee2cc06b81f0d798cff7c4658f7a75` |
+| payment_escrow | `CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R` | `1c05ec21e5ee6907aec9405947d63d579cf339a19b44e5baf016075de87a573a` |
 
 > Admin changed from `noir-deployer` (`GCDAAT6G…`) to `deployer` (`GA33JXYP…`) in this redeploy. README and `frontend/.env.example` still list the 2026-10-01 IDs.
 

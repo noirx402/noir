@@ -32,7 +32,7 @@ try {
   await p.locator('input[type=password]').nth(0).fill('correct horse battery')
   await p.locator('input[type=password]').nth(1).fill('correct horse battery')
   await p.getByRole('button', { name: 'Create wallet' }).click()
-  await p.getByText('Connected sites').waitFor()
+  await p.getByText('Recent activity').waitFor()
 
   const dapp = await ctx.newPage()
   await dapp.goto(`http://localhost:${server.address().port}/`)
@@ -61,6 +61,6 @@ try {
     }),
   })).toXDR('base64')
   await approve((e) => window.noir.stellar.signAuthEntry(e), pre, 'sign-auth', 'Approve')
-  await p.reload(); await p.getByText('Connected sites').waitFor(); await p.waitForTimeout(3000)
+  await p.reload(); await p.getByText('Recent activity').waitFor(); await p.waitForTimeout(3000)
   await p.screenshot({ path: join(OUT, 'home.png') })
 } finally { await ctx.close(); server.close() }

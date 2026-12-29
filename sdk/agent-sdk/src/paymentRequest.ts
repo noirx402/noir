@@ -159,6 +159,8 @@ export type PaymentDecision =
  * verified (verifySun) and its counter moved forward. A plain card sends the
  * same ID on every tap, so a request that only names the card could come
  * from anyone who read it once; without a fresh proof the owner is asked.
+ *
+ * Pass `knownPayee` to have the owner asked about a payee they haven't approved.
  */
 export function decidePaymentRequest(p: {
   request: NoirPaymentRequest
@@ -172,6 +174,8 @@ export function decidePaymentRequest(p: {
   autoApproveCap: bigint
   /** The tap carried an NTAG 424 SUN proof that verified as new. Default false. */
   freshTap?: boolean
+  /** Whether the owner approved `request.merchant` before. `false` = ask the owner. Left out, it isn't considered. */
+  knownPayee?: boolean
   now?: Date
 }): PaymentDecision {
   const amount = BigInt(p.request.amount)
@@ -185,6 +189,7 @@ export function decidePaymentRequest(p: {
   if (pol.expiresAt && now > pol.expiresAt) return { action: 'refuse', reason: 'expired' }
   if (p.periodRemaining !== null && amount > p.periodRemaining) return { action: 'refuse', reason: 'over_period_cap' }
   if (amount > p.escrowBalance) return { action: 'refuse', reason: 'insufficient_escrow' }
+  if (p.knownPayee !== undefined && !p.knownPayee) return { action: 'confirm' }
   return p.freshTap === true && amount <= p.autoApproveCap ? { action: 'auto' } : { action: 'confirm' }
 }
 

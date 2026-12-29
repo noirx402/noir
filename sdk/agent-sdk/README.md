@@ -301,9 +301,14 @@ const d = decidePaymentRequest({
   escrowBalance: await noir.getEscrowBalance(deviceHash),
   autoApproveCap: 50_000_000n, // 5 XLM pays without asking; 0n = always ask
   freshTap: sunVerified,       // only a fresh NTAG 424 proof may skip the owner
+  knownPayee: approvedPayees.has(signed.request.merchant), // false = ask the owner
 })
 // { action: 'auto' } | { action: 'confirm' } | { action: 'refuse', reason }
 ```
+
+`knownPayee` is optional; left out, the decision doesn't consider the payee. Pass
+it so the owner is always asked about a payee they haven't approved. Keep that
+list on their phone, and add a payee only after they confirm it.
 
 The request covers network, card, merchant, asset, amount, label, a 128-bit
 nonce and a 60-second lifetime; changing any of them breaks the signature.

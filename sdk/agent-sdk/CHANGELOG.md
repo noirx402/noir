@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.5.0)
+## 0.5.0
 
 Targets the contracts redeployed to Testnet on 2026-12-29 (`device_registry` `CBSE…AYEL`,
 `agent_registry` `CDBJ…PAHG`, `payment_escrow` `CA2H…UY4R`; full IDs in `networks.ts`).

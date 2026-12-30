@@ -184,6 +184,7 @@ export function MerchantPosScreen() {
           amount: amountStroops,
           deviceHash: scannedHash,
           requestedAt: signed.request.createdAt,
+          nonce: signed.request.nonce,
         }, { getTransaction: rpcGetTransaction })
         if (!check.ok) {
           logger.warn('Relayed payment did not check out:', check.reason, r.txHash)

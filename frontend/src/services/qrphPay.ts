@@ -106,7 +106,7 @@ export async function payQrPh(secret: string, quote: QrPhQuote, source: 'USDC' |
     // What the user saw and approved, not what the order says.
     settlementAmount: quote.settlementAmount,
     source: source === 'XLM' ? 'XLM' : usdc,
-    sendMax: source === 'XLM' ? maxXlm : order.sendMax,
+    sendMax: source === 'XLM' ? maxXlm : undefined,
     memo: order.memo,
     latestExpiry: latestExpiryOf(order, quote),
   })

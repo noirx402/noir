@@ -98,7 +98,16 @@ export function lockoutRemainingMs(state: LockoutState, now: number = Date.now()
   return Math.max(0, state.lockedUntil - now)
 }
 
+/** The password check in progress. Checks run one at a time. */
+let checking: Promise<unknown> = Promise.resolve()
+
+/** Failed attempts so far. A check in progress is not one of them, so this waits for it. */
 export async function getLockout(): Promise<LockoutState> {
+  await checking
+  return readLockout()
+}
+
+async function readLockout(): Promise<LockoutState> {
   const stored = await getItem<LockoutState>(ATTEMPTS_KEY)
   if (!stored || typeof stored.failures !== 'number') return { failures: 0, lockedUntil: 0 }
   return { failures: stored.failures, lockedUntil: stored.lockedUntil ?? 0 }
@@ -132,22 +141,38 @@ export async function clearPassword(): Promise<void> {
 }
 
 /** Check a password, honouring and advancing the persisted lockout. */
-export async function verifyPassword(pw: string, now: number = Date.now()): Promise<VerifyResult> {
-  const lockout = await getLockout()
+export function verifyPassword(pw: string, now?: number): Promise<VerifyResult> {
+  const run = checking.then(() => check(pw, now ?? Date.now()))
+  checking = run.catch(() => {})
+  return run
+}
+
+async function check(pw: string, now: number): Promise<VerifyResult> {
+  const lockout = await readLockout()
   const remaining = lockoutRemainingMs(lockout, now)
   if (remaining > 0) return { ok: false, reason: 'locked', failures: lockout.failures, retryAfterMs: remaining }
 
   const stored = await getItem<unknown>(PASSWORD_KEY)
   if (!isRecord(stored)) return { ok: false, reason: 'no-password', failures: lockout.failures, retryAfterMs: 0 }
 
+  // Counted first; taken back below if the check itself breaks.
+  const failures = lockout.failures + 1
+  const duration = lockoutDurationMs(failures)
+  const notSaved = await setItem(ATTEMPTS_KEY, { failures, lockedUntil: duration > 0 ? now + duration : 0 }).then(() => null, (e) => ({ error: e }))
+
   await yieldToRenderer()
-  if (constantTimeEqual(await derive(pw, hexToBytes(stored.salt)), stored.hash)) {
+  let hash: string
+  try {
+    hash = await derive(pw, hexToBytes(stored.salt))
+  } catch (e) {
+    // The check broke, so this was no attempt.
+    await (lockout.failures > 0 ? setItem(ATTEMPTS_KEY, lockout) : removeItem(ATTEMPTS_KEY)).catch(() => {})
+    throw e
+  }
+  if (constantTimeEqual(hash, stored.hash)) {
     await removeItem(ATTEMPTS_KEY)
     return { ok: true }
   }
-
-  const failures = lockout.failures + 1
-  const duration = lockoutDurationMs(failures)
-  await setItem(ATTEMPTS_KEY, { failures, lockedUntil: duration > 0 ? now + duration : 0 })
+  if (notSaved) throw notSaved.error
   return { ok: false, reason: 'wrong', failures, retryAfterMs: duration }
 }

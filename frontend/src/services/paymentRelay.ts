@@ -164,6 +164,11 @@ export interface OwnerDeps {
   isKnownPayee?: (address: string) => Promise<boolean>
   /** Records a payee the owner just approved by hand. */
   rememberPayee?: (address: string) => Promise<void>
+  /**
+   * Starts looking, in the background, whether the relay already lists this request as paid (another
+   * phone may hold this card's key). Returns what is known so far; nothing ever waits for it.
+   */
+  watchPaid?: (id: string) => () => boolean
   report: (id: string, card: OwnerCard, result: { status: 'paid'; txHash: string } | { status: 'declined'; reason: string }) => Promise<void>
   now?: () => number
 }
@@ -230,6 +235,7 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
     }
   }
 
+  const paidElsewhere = deps.watchPaid?.(id)
   const [policy, periodRemaining, escrowBalance, autoApproveCap] = await Promise.all([
     deps.getPolicy(card), deps.getDailyRemaining(card), deps.getEscrow(card), deps.getAutoApprove(card.deviceHash),
   ])
@@ -261,6 +267,10 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
   }
 
   await deps.markSeen(signed.request.nonce)
+  if (paidElsewhere?.()) {
+    await finishSun().catch(() => {})
+    return { outcome: 'declined', reason: 'Already paid' }
+  }
   try {
     const txHash = await deps.pay(card, signed.request.merchant, BigInt(signed.request.amount), signed.request.asset)
     await finishSun().catch(() => {})
@@ -291,6 +301,25 @@ export async function reportResult(id: string, card: OwnerCard, result: { status
   await relayFetch(`/v1/relay/requests/${id}/result`, {
     method: 'POST', body: JSON.stringify(result), headers: relayAuthHeaders(card.agentSecret, 'result', id),
   })
+}
+
+const PAID_LOOK_MS = 3_000
+
+/**
+ * Looks up a request's status now and every few seconds until stopped. Only a
+ * clear "paid" counts: an error or a missing request says nothing.
+ */
+export function watchPaid(id: string): { paid: () => boolean; stop: () => void } {
+  let paid = false
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const look = async () => {
+    const s = await relayFetch<{ status?: RelayStatus }>(`/v1/relay/requests/${id}`).catch(() => null)
+    paid = s?.status === 'paid'
+    if (!paid && !stopped) timer = setTimeout(() => void look(), PAID_LOOK_MS)
+  }
+  void look()
+  return { paid: () => paid, stop: () => { stopped = true; clearTimeout(timer) } }
 }
 
 // ── Owner side: telling the relay about a payment ───────────────────────────

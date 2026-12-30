@@ -16,7 +16,7 @@ import { x402, tokenLabel } from '@/domain/x402'
 import { popup } from '@/components/popup/Popup'
 import { logger } from '@/lib/logger'
 import {
-  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportPaid, reportResult, resumeReports, isKnownPayee, rememberPayee,
+  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportPaid, reportResult, resumeReports, watchPaid, isKnownPayee, rememberPayee,
   type OwnerCard, type OwnerDeps,
 } from '@/services/paymentRelay'
 import { PAYMENTS_CHANNEL } from '@/services/paymentNotifier'
@@ -45,7 +45,7 @@ async function ownerCards(): Promise<OwnerCard[]> {
 const notified = new Set<string>()
 const busy = new Set<string>()
 
-function deps(id: string): OwnerDeps {
+function deps(id: string, watches: { stop: () => void }[]): OwnerDeps {
   const source = () => useAppStore.getState().user?.stellarPublicKey ?? ''
   return {
     networkPassphrase: Config.networkPassphrase,
@@ -68,6 +68,11 @@ function deps(id: string): OwnerDeps {
     confirm: (card, signed, ctx) => confirmWithOwner(id, card, signed, ctx.newPayee),
     isKnownPayee,
     rememberPayee,
+    watchPaid: (rid) => {
+      const watch = watchPaid(rid)
+      watches.push(watch)
+      return watch.paid
+    },
     report: async (rid, card, result) => (result.status === 'paid' ? reportPaid(rid, card, result.txHash) : reportResult(rid, card, result)),
   }
 }
@@ -124,8 +129,9 @@ export function checkRelayOnce(): Promise<void> {
         for (const { id, signed } of open) {
           if (busy.has(id)) continue
           busy.add(id)
+          const watches: { stop: () => void }[] = []
           try {
-            const r = await handleOwnerRequest(id, signed, card, deps(id))
+            const r = await handleOwnerRequest(id, signed, card, deps(id, watches))
             if (r.outcome === 'paid') {
               useAppStore.getState().addPendingTxHash(r.txHash)
               logger.debug('[relay] paid', id, r.txHash)
@@ -133,6 +139,7 @@ export function checkRelayOnce(): Promise<void> {
           } catch (e: any) {
             logger.warn('[relay] request failed', e?.message)
           } finally {
+            watches.forEach((w) => w.stop())
             busy.delete(id)
           }
         }

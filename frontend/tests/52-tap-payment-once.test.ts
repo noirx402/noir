@@ -75,7 +75,7 @@ describe('with the SDK’s bytes as plain Uint8Arrays, as on a phone', () => {
     } as any
   })
   afterEach(() => {
-    Uint8Array.prototype.subarray = slice
+    delete (Uint8Array.prototype as any).subarray
     Object.defineProperty(Buffer.prototype, 'subarray', own)
   })
 

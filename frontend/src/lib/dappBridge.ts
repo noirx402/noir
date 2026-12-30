@@ -22,6 +22,7 @@ import {
   TransactionBuilder,
   xdr,
 } from '@stellar/stellar-sdk/axios'
+import { Buffer } from 'buffer'
 
 import { describeTransaction, type Described } from '@/lib/describeTx'
 
@@ -136,7 +137,7 @@ function describeHostFunction(fn: xdr.HostFunction): string {
   if (fn.switch().value === xdr.HostFunctionType.hostFunctionTypeInvokeContract().value) {
     const call = fn.invokeContract()
     const contract = Address.fromScAddress(call.contractAddress()).toString()
-    return `${call.functionName().toString()} on contract ${short(contract)}`
+    return `${Buffer.from(call.functionName()).toString()} on contract ${short(contract)}`
   }
   if (fn.switch().value === xdr.HostFunctionType.hostFunctionTypeUploadContractWasm().value) return 'Upload contract code'
   return 'Deploy a contract'

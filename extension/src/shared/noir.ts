@@ -152,6 +152,11 @@ const unconfirmed = (hash: string) => new Error(`Stellar hasn’t answered yet, 
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`
 
+/** Refuses when the card's agent isn't the one the user was shown. */
+export function assertShownAgent(agent: string, shown?: string): void {
+  if (shown && shown !== agent) throw new Error(`This card now uses agent ${short(agent)}, not ${short(shown)}. Nothing was changed. Open the card again.`)
+}
+
 export class Noir {
   readonly client: NoirAgentClient
   readonly horizon: Horizon.Server
@@ -407,20 +412,22 @@ export class Noir {
   /**
    * Replace the policy: register_agent refuses to overwrite, so revoke first.
    * The card keeps its token unless `unit` names another, which an escrow
-   * that still holds money refuses.
+   * that still holds money refuses. `shown` is the agent the user was shown.
    */
-  async setPolicy(wallet: Keypair, deviceHash: string, perPayment: number, expiryDays: number, daily = 0, unit?: Unit) {
+  async setPolicy(wallet: Keypair, deviceHash: string, perPayment: number, expiryDays: number, daily = 0, unit?: Unit, shown?: string) {
     this.requireTestnet()
     const policy = buildPolicy(perPayment, expiryDays, daily)
     const own = await this.requireMine(deviceHash, wallet.publicKey())
     const c = await this.card(deviceHash, wallet.publicKey())
+    const agent = c.agent || own.agent
+    assertShownAgent(agent, shown)
     const token = unit ? tokenOf(unit) : c.token
     if (token.contract !== c.token.contract && c.escrow > 0n) {
       throw new Error(`This card holds ${c.token.label}. Withdraw its tap balance before switching it to ${token.label}. Nothing was changed.`)
     }
     if (c.policy) await this.op(wallet, { kind: 'revokeAgent', deviceHash })
     try {
-      return await this.op(wallet, { kind: 'registerAgent', deviceHash, agent: c.agent || own.agent, asset: token.contract, ...policy })
+      return await this.op(wallet, { kind: 'registerAgent', deviceHash, agent, asset: token.contract, ...policy })
     } catch (e) {
       if (!c.policy) throw e
       throw new Error(`The old limits are off but the new ones weren’t saved, so the card is frozen for now. Its tap balance is safe. Set the limits again to turn it on. (${(e as Error).message})`)

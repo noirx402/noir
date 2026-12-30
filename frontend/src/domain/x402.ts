@@ -1375,14 +1375,19 @@ export const x402 = {
       result.agentRevoked = true
     }
 
+    // The escrow remembers who funded it, so its owner can still take it back
+    // after the card was revoked (or re-registered by someone else).
+    let ownerAddr: string | null = null
     if (escrow > 0n) {
-      if (ownership.status !== 'mine') {
-        // The escrow remembers who funded it, so its owner can still take it
-        // back after the card was revoked (or re-registered by someone else).
-        const escrowOwner = await stellarService.readContract({ contractId: escrowId, method: 'escrow_owner', args: [stellarService.deviceHashScVal(deviceHash)], source: pub }).catch(() => null)
-        const ownerAddr = escrowOwner ? (() => { try { return String(scValToNative(escrowOwner)) } catch { return null } })() : null
-        if (ownerAddr !== pub) throw new Error('Escrow balance remains but it belongs to another wallet')
-      }
+      const escrowOwner = await stellarService.readContract({ contractId: escrowId, method: 'escrow_owner', args: [stellarService.deviceHashScVal(deviceHash)], source: pub }).catch(() => null)
+      const owner = escrowOwner ? (() => { try { return scValToNative(escrowOwner) } catch { return null } })() : null
+      ownerAddr = typeof owner === 'string' ? owner : null
+      if (ownership.status !== 'mine' && ownerAddr !== pub) throw new Error('Escrow balance remains but it belongs to another wallet')
+    }
+
+    // A previous owner's balance is theirs alone to take out; it doesn't block
+    // this unlink. With no readable owner, try to return it as if it were ours.
+    if (escrow > 0n && (ownerAddr === null || ownerAddr === pub)) {
       const token = (await this.getEscrowToken(deviceHash, pub)) ?? policy?.asset ?? nativeXlmSac()
       try {
         await stellarService.invokeContractAndWait({

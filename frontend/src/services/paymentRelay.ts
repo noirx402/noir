@@ -229,7 +229,8 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
     await deps.setSun(card.deviceHash, { ...sun, pending: { id, counter } })
     finishSun = async () => {
       finishSun = async () => {}
-      const now = (await deps.getSun(card.deviceHash)) ?? sun
+      const now = await deps.getSun(card.deviceHash)
+      if (!now) return // the card's keys were removed meanwhile
       const pending = now.pending?.id === id ? undefined : now.pending
       await deps.setSun(card.deviceHash, { ...now, lastCounter: Math.max(now.lastCounter, counter), pending })
     }
@@ -416,4 +417,14 @@ export function sunConfigFromTap(keys: SunKeys, ndefUrl: string | undefined): Ca
 
 export async function removeCardSun(hash: string): Promise<void> {
   await secureDeleteItem(sunKey(hash))
+}
+
+/** Forget these cards' tap keys and auto-approve amounts, every known payee and unsent report. Only for a full erase. */
+export async function clearRelaySettings(hashes: string[]): Promise<void> {
+  unsent.clear()
+  await Promise.allSettled([
+    ...hashes.flatMap((h) => [removeCardSun(h), AsyncStorage.removeItem(autoKey(h))]),
+    AsyncStorage.removeItem(PAYEES_KEY),
+    AsyncStorage.removeItem(UNSENT_KEY),
+  ])
 }

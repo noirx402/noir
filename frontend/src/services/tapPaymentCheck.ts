@@ -136,6 +136,9 @@ const ACCEPTED_KEY = 'noir.tap.accepted'
 /** The time check covers the last minute, so the latest 500 are plenty. */
 const ACCEPTED_MAX = 500
 
+/** Forget the accepted payments. Only for a full erase. */
+export const clearAcceptedPayments = () => AsyncStorage.removeItem(ACCEPTED_KEY).catch(() => {})
+
 /** The payment's own hash, also when a fee bump with its own hash carries it. */
 function paymentHash(envelope: xdr.TransactionEnvelope | string): string {
   const tx = TransactionBuilder.fromXDR(typeof envelope === 'string' ? envelope : (envelope as any).toXDR('base64'), Config.networkPassphrase)

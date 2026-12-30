@@ -682,6 +682,11 @@ export const x402 = {
     await SecureStore.deleteItemAsync(OLD_CREATED_KEY)
   },
 
+  /** Forget what this phone keeps about a card's limits. Only for a full erase. */
+  async clearCardSettings(deviceHashHex: string): Promise<void> {
+    await Promise.allSettled([policyKey, frozenKey, unfinishedKey].map((key) => SecureStore.deleteItemAsync(key(deviceHashHex))))
+  },
+
   async getAgentBalanceXlm(index: number = LEGACY_AGENT_INDEX): Promise<number> {
     const secret = await SecureStore.getItemAsync(legacySecretKey(index))
     if (!secret) return 0

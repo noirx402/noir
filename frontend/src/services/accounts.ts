@@ -295,6 +295,16 @@ async function rename(pub: string, label: string): Promise<void> {
 }
 export const renameAccount = oneAtATime(rename)
 
+/** Hashes of every card on this phone, the active account's and the parked ones'. */
+export const allCardHashes = oneAtATime(async (): Promise<string[]> => {
+  const list = await walletService.getWalletList()
+  const parked = await Promise.all(list.map((w) => getItem<ParkedCards>(parkedCardsKey(w.stellarPublic)).catch(() => null)))
+  const devices = [...useAppStore.getState().devices, ...parked.flatMap((p) => p?.devices ?? [])]
+  const stores = [await readCardEntries(), ...parked.map((p) => p?.store ?? {})]
+  const ofAgents = stores.flatMap((s) => Object.entries(s).filter(([k]) => /^x402\.agent\.\d+\.device$/.test(k)).map(([, v]) => v))
+  return [...new Set([...devices.map((d) => d.deviceUidHash), ...ofAgents])]
+})
+
 /**
  * Erase every account from this phone: the active one, all parked ones (keys
  * and card secrets), the list, connected sites and the wallet password.

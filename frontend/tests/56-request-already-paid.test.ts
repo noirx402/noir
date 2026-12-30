@@ -52,13 +52,15 @@ let open: { id: string; signed: unknown }[] = []
 let status: () => unknown = () => reply(200, { status: 'pending' })
 let looks = 0
 let results: unknown[] = []
+/** What the relay answers to a report. */
+let heard = 200
 const reply = (code: number, body: unknown = {}) => ({ ok: code < 400, status: code, json: async () => body })
 const request = (id: string) => ({
   id, signed: signPaymentRequest(createPaymentRequest({ network: Config.networkPassphrase, deviceHash: HASH, merchant: shop.publicKey(), asset: h.asset, amount: 100_000n }), shop.secret()),
 })
 const relay = async (url: string, init: any = {}) => {
   if (url.endsWith('/requests')) return reply(200, { requests: open })
-  if (url.endsWith('/result')) { results.push(JSON.parse(init.body)); return reply(200) }
+  if (url.endsWith('/result')) { results.push(JSON.parse(init.body)); return reply(heard) }
   looks++
   return status()
 }
@@ -72,7 +74,7 @@ beforeEach(async () => {
   run = (await import('@/services/ownerRelay')).checkRelayOnce
   vi.useFakeTimers({ now: Date.now() })
   vi.stubGlobal('fetch', relay)
-  disk.clear(); open = [request('r1')]; looks = 0; results = []; pay.mockClear(); h.pay = pay; h.approve = () => after(10_000, true)
+  disk.clear(); open = [request('r1')]; looks = 0; results = []; heard = 200; pay.mockClear(); h.pay = pay; h.approve = () => after(10_000, true)
 })
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
@@ -109,6 +111,25 @@ describe('a request on the owner’s phone', () => {
     expect(pay).toHaveBeenCalledOnce()
     await pass(1_000)
     expect(results).toEqual([{ status: 'paid', txHash: PAID }])
+  })
+  it('gets one answer: once paid, it is not answered again after its time is over', async () => {
+    status = () => reply(200, { status: 'pending' })
+    heard = 503
+    void run()
+    await pass(10_500)
+    expect(results).toEqual([{ status: 'paid', txHash: PAID }])
+    vi.setSystemTime((open[0].signed as any).request.expiresAt * 1000 + 1_500)
+    await run()
+    await pass(30_000)
+    expect(pay).toHaveBeenCalledOnce()
+    expect(results.length).toBeGreaterThan(1)
+    expect(results.filter((r: any) => r.status !== 'paid')).toEqual([])
+  })
+  it('is declined when its time was over before it was handled', async () => {
+    vi.setSystemTime((open[0].signed as any).request.expiresAt * 1000 + 1_500)
+    await run()
+    expect(pay).not.toHaveBeenCalled()
+    expect(results).toEqual([{ status: 'declined', reason: 'Request refused (expired)' }])
   })
   it('is no longer looked up once it is answered', async () => {
     status = () => reply(200, { status: 'pending' })

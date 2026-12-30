@@ -210,8 +210,8 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
   const alreadySeen = await deps.seen(signed.request.nonce)
   const check = verifyPaymentRequest(signed, { networkPassphrase: deps.networkPassphrase, now, seenNonce: () => alreadySeen })
   if (!check.ok) {
-    // A replay is ignored, not answered: the original already was.
-    if (check.reason === 'replayed') return { outcome: 'declined', reason: 'Already handled' }
+    // A handled request is ignored, not answered again, also when its time is over by now.
+    if (alreadySeen || check.reason === 'replayed') return { outcome: 'declined', reason: 'Already handled' }
     return decline(`Request refused (${check.reason.replace('_', ' ')})`)
   }
   if (signed.request.deviceHash !== card.deviceHash) return decline('Request is for another card')

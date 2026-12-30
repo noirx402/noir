@@ -32,10 +32,11 @@ SEP-5 wallet.
    `agent_registry.register_agent`, both signed by the owner's wallet key.
 2. The owner funds that card's escrow: `payment_escrow.fund_escrow`, signed by
    the owner.
-3. On a tap, the card's **agent key** signs `payment_escrow.authorize`. The
+3. On a tap, the card's **agent key** signs `payment_escrow.pay`. The
    contract checks the agent, the policy and an increasing nonce before it
    moves anything.
-4. The merchant claims with their own key: `payment_escrow.claim`.
+4. The money goes straight to the payee. Only a payment made with `authorize`
+   needs a claim, signed with the merchant's own key: `payment_escrow.claim`.
 5. Revoking returns the card's whole escrow to the owner:
    `payment_escrow.sweep_on_revoke`, signed by the owner.
 
@@ -64,7 +65,7 @@ card's UID.
    A plain NTAG213 card sends the same ID on every tap, so its ID alone never
    pays: every request for it needs the owner's yes. No answer before the
    request expires means no payment.
-4. It pays with `payment_escrow.authorize`, signed by the agent key, so the
+4. It pays with `payment_escrow.pay`, signed by the agent key, so the
    contract enforces the same policy and daily limit again, and tells the relay
    the transaction hash. The merchant can check the hash on-chain.
 

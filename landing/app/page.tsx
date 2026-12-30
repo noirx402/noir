@@ -283,7 +283,7 @@ export default function Home() {
             <li><Icon name="hash" className="gold" /><div><h3>Hashed device identity</h3><p>Tag UIDs are SHA-256 hashed on the phone. Only the hash is ever written on-chain.</p></div></li>
             <li><Icon name="target" className="gold" /><div><h3>Blast-radius limits</h3><p>A card can only spend its own escrow, within its cap, asset and expiry — never your main funds.</p></div></li>
             <li><Icon name="clock" className="gold" /><div><h3>Replay protection</h3><p>Every authorization carries a strictly increasing nonce; the contract rejects duplicates.</p></div></li>
-            <li><Icon name="lock" className="gold" /><div><h3>Encrypted on the phone</h3><p>Wallet keys are sealed behind your wallet password; phone unlock is opt-in. Backups are disabled.</p></div></li>
+            <li><Icon name="lock" className="gold" /><div><h3>Kept on the phone</h3><p>Wallet keys stay in the phone’s secure storage. The app opens with your wallet password or phone unlock. Android backups are disabled.</p></div></li>
             <li><Icon name="key" className="gold" /><div><h3>Scoped API keys</h3><p>The Noir API stores only key hashes, scopes each key, rate-limits it, and never holds signing keys.</p></div></li>
           </ul>
         </div>

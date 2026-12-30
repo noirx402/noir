@@ -708,7 +708,7 @@ export const x402 = {
    * Top up a specific agent from the owner's wallet. Creates the agent's
    * on-chain account if it does not exist yet.
    */
-  async topUpAgent(amountXlm: number, fromSecret: string, index: number = LEGACY_AGENT_INDEX): Promise<string> {
+  async topUpAgent(amountXlm: number, fromSecret: string, index: number = LEGACY_AGENT_INDEX, beforeSend?: (hash: string) => void): Promise<string> {
     const secret = await SecureStore.getItemAsync(legacySecretKey(index))
     if (!secret) throw new Error('No agent wallet configured')
     const agentPub = Keypair.fromSecret(secret).publicKey()
@@ -719,6 +719,7 @@ export const x402 = {
         sourceSecret: fromSecret,
         destination: agentPub,
         amount: amountXlm.toFixed(7),
+        ...(beforeSend ? { beforeSend } : {}),
       })
       if ('error' in created) throw Object.assign(new Error(created.error), { unconfirmedHash: created.unconfirmedHash })
       return created.hash
@@ -729,6 +730,7 @@ export const x402 = {
       destination: agentPub,
       amount: amountXlm.toFixed(7),
       assetCode: 'XLM',
+      ...(beforeSend ? { beforeSend } : {}),
     })
     if ('error' in result) throw Object.assign(new Error(result.error), { unconfirmedHash: result.unconfirmedHash })
     return result.hash
@@ -1172,6 +1174,7 @@ export const x402 = {
     /** Amount in the card's token (XLM or USDC…), as a decimal number. */
     amountXlm: number
     token?: string
+    beforeSend?: (hash: string) => void
   }): Promise<string> {
     const contractId = AppConfig.stellar.paymentEscrowContract
     if (!contractId) throw new Error('paymentEscrowContract not configured')
@@ -1215,6 +1218,7 @@ export const x402 = {
     const hash = await stellarService.invokeContractAndWait({
       ...sdkCall(walletPub, { kind: 'fundEscrow', deviceHash: params.deviceHashHex, token, amount: amountStroops }),
       signerSecret: params.walletSecret,
+      beforeSend: params.beforeSend,
     })
     stellarService.invalidateBalance?.(walletPub)
     return hash

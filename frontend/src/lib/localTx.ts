@@ -40,9 +40,14 @@ export function startLocalTx(fields: {
   return id
 }
 
+/** Notes the hash of a signed payment just before it is sent, so a restart can still find out what became of it. */
+export const noteSent = (id: string) => (hash: string): void => {
+  useAppStore.getState().updateTransaction(id, { sentHash: hash })
+}
+
 /** Attach the hash and/or final status once Stellar answers. */
 export function settleLocalTx(id: string, updates: Partial<Pick<Transaction, 'stellarTxHash' | 'status' | 'errorMessage'>>): void {
-  useAppStore.getState().updateTransaction(id, updates)
+  useAppStore.getState().updateTransaction(id, { ...updates, sentHash: undefined })
 }
 
 /** Nothing reached the network (e.g. the card's key is missing) — remove the entry. */

@@ -1,6 +1,8 @@
 import { stellarService } from './stellar-service'
 import { useAppStore } from '@/store/useAppStore'
+import type { Transaction } from '@/types'
 import { formatAmount } from '@/lib/txFormat'
+import { settleLocalTx } from '@/lib/localTx'
 
 const POLL_INTERVAL_MS = 6000
 
@@ -65,10 +67,48 @@ export async function poll(now = Date.now()) {
   }
 }
 
+const APP_STARTED_AT = Date.now()
+/**
+ * A payment is valid for 30 seconds from when it is signed (TX_VALID_SECONDS),
+ * which can be well after its entry was made. Once the app has been open for
+ * longer than that, one sent before it closed can no longer arrive.
+ */
+const SETTLE_AFTER_START_MS = 60_000
+let settling = false
+
+/**
+ * Payments still open from before the app was closed: nobody is waiting for
+ * their answer any more, so look up what became of each and settle its entry.
+ * Quiet: no notification. One still being sent now belongs to its own screen.
+ */
+export async function settleLeftovers(now = Date.now(), startedAt = APP_STARTED_AT) {
+  const isOpen = (t: Transaction) => t.status === 'pending' && !t.stellarTxHash && !!t.sentHash && Date.parse(t.createdAt) < startedAt
+  for (const { id, sentHash, createdAt } of useAppStore.getState().transactions.filter(isOpen)) {
+    const hash = sentHash!
+    try {
+      const { status } = await stellarService.getTransactionStatus(hash)
+      const found = status === 'SUCCESS' ? 'confirmed' : status === 'FAILED' ? 'failed' : await stellarService.getPaymentStatus(hash)
+      if (found === 'not_found' && (now - Date.parse(createdAt) <= GIVE_UP_AFTER_MS || now - startedAt <= SETTLE_AFTER_START_MS)) continue
+      // Read the store after the awaits: it may have changed since.
+      if (!useAppStore.getState().transactions.some((t) => t.id === id && isOpen(t))) continue
+      settleLocalTx(id, found === 'not_found'
+        ? { status: 'failed', errorMessage: 'Stellar never received it, so nothing was sent.' }
+        : { status: found, stellarTxHash: hash })
+    } catch { /* couldn't ask; try again on the next round */ }
+  }
+}
+
 export function startTxMonitor() {
   if (intervalId) return
-  void poll()
-  intervalId = setInterval(() => void poll(), POLL_INTERVAL_MS)
+  const round = () => {
+    void poll()
+    // One round of these at a time; the next one starts only when it has ended, also after an error.
+    if (settling) return
+    settling = true
+    settleLeftovers().catch(() => {}).finally(() => { settling = false })
+  }
+  round()
+  intervalId = setInterval(round, POLL_INTERVAL_MS)
 }
 
 export function stopTxMonitor() {

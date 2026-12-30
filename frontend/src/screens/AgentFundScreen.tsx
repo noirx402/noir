@@ -13,7 +13,7 @@ import { spendableBalance } from '@/lib/stellarAccount'
 import { keypadValueToNumber } from '@/lib/keypadInput'
 import { formatAmount, shortAddress } from '@/lib/txFormat'
 import { openReceipt } from '@/lib/receipt'
-import { startLocalTx, settleLocalTx, dropLocalTx } from '@/lib/localTx'
+import { startLocalTx, noteSent, settleLocalTx, dropLocalTx } from '@/lib/localTx'
 import { describeContractError } from '@/domain/contractErrors'
 import { Colors, Spacing, Layout, Type } from '@/constants/theme'
 import { Group, GroupValueRow, TextAction } from '@/components/ui/List'
@@ -207,9 +207,9 @@ export function AgentFundScreen() {
 
       let hash: string
       if (mode === 'topup') {
-        hash = await x402.topUpAgent(value, keys.stellarSecret, lookup.index!)
+        hash = await x402.topUpAgent(value, keys.stellarSecret, lookup.index!, noteSent(localId))
       } else {
-        hash = await x402.fundEscrow({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, amountXlm: value, token: token ?? undefined })
+        hash = await x402.fundEscrow({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, amountXlm: value, token: token ?? undefined, beforeSend: noteSent(localId) })
       }
       setProcessing(steps(4))
       settleLocalTx(localId, { stellarTxHash: hash, status: 'confirmed' })

@@ -51,6 +51,11 @@ export interface Device {
 export interface Transaction {
   id: string
   stellarTxHash: string | null
+  /**
+   * Hash of a payment this phone signed but has no answer for yet, saved just
+   * before sending. No screen shows it; txMonitor settles it after a restart.
+   */
+  sentHash?: string
   merchantId: string
   merchantName: string
   userId: string

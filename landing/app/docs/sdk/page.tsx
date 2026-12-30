@@ -104,24 +104,42 @@ await noir.execute(ownerWallet, {
 await noir.execute(ownerWallet, { kind: 'fundEscrow', deviceHash, token: asset, amount: 100_000_000n })
 `} />
       <h3 id="sign-elsewhere">Sign somewhere else</h3>
+      <p>Whoever signs runs <code>checkPrepared</code> first (SDK 0.6.0 and later). It throws <code>PreparedMismatchError</code> unless the transaction is exactly your operation.</p>
       <CodeBlock lang="ts" code={`
+import { checkPrepared, TESTNET } from '@noirx402/agent-sdk'
+
 const unsignedXdr = await noir.prepare(sourceAddress, op) // simulated, fees and footprint set
-const signedXdr = await hardwareWallet.sign(unsignedXdr)
+
+// On the signing side: your own operation and your own network settings
+const { networkPassphrase, contracts } = TESTNET
+const tx = checkPrepared(unsignedXdr, { source: sourceAddress, op, networkPassphrase, contracts })
+const signedXdr = await hardwareWallet.sign(tx.toXDR())
+
 const hash = await noir.submit(signedXdr)                 // resolves once confirmed
 `} />
+      <p>The fee and the sequence number are not checked: look at <code>tx.fee</code> (in stroops) before you sign. The transaction expires 5 minutes after <code>prepare</code>, so sign soon.</p>
 
       <h2 id="events">Events</h2>
       <CodeBlock lang="ts" code={`
 const stop = noir.watch({
-  types: ['payment.authorized'],
-  merchant: merchantAddress,
-  onEvent: (e) => markOrderPaid(e.txHash, e.amount),
+  types: ['payment.authorized', 'payment.paid'],
+  token: asset, // optional, SDK 0.6.0 and later: only events in this token
+  onEvent: (e) => {
+    if (e.type !== 'payment.authorized' && e.type !== 'payment.paid') return
+    const payee = e.type === 'payment.paid' ? e.recipient : e.merchant
+    if (payee !== myMerchantAddress || e.token !== asset) return
+    if (seenEvents.has(e.id)) return           // each event pays for one order
+    const order = findOpenOrder(e.amount)      // the exact price, in the token's smallest unit
+    if (!order) return
+    seenEvents.add(e.id)
+    markOrderPaid(order, e.txHash)
+  },
 })
 
 const page = await noir.getEvents({ startLedger })   // or { cursor }
 const all = await noir.pastEvents(latestLedger - 17_000) // RPC keeps about 7 days
 `} />
-      <p>Event types and the webhook relay are covered in <Link href="/docs/webhooks/">Webhooks &amp; events</Link>.</p>
+      <p>Check the payee, token, exact amount and event id before you mark an order paid; <Link href="/docs/webhooks/#orders">Match a payment to an order</Link> says why. Event types and the webhook relay are covered in <Link href="/docs/webhooks/">Webhooks &amp; events</Link>.</p>
     </DocPage>
   )
 }

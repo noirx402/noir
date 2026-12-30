@@ -210,7 +210,8 @@ stranded. `unlinkDevice` runs the safe order (revoke the agent, then
 `sweepOnRevoke` returns the whole escrow, then revoke the device). If a step
 fails, call it again to continue from that step. A step that ends in
 `PreparedMismatchError` stops there each time until its prepared transaction
-matches, and the device stays registered:
+matches, and the device stays registered. A balance the escrow records for another
+wallet stays where it is, and `escrowReturned` is `0n`:
 
 ```ts
 const { escrowReturned } = await noir.unlinkDevice({ owner: ownerWallet, deviceHash })

@@ -373,7 +373,8 @@ export class NoirAgentClient {
    * refuses while an agent is live) → sweep_on_revoke (whole balance back to
    * the owner) → device revoke (after which the owner can't be resolved).
    * Each step is decided by a read, so a retry after a failure resumes.
-   * `owner` must be the device's current owner.
+   * `owner` must be the device's current owner. A balance the escrow records for
+   * another wallet stays where it is: only that wallet can take it out.
    */
   async unlinkDevice(p: { owner: NoirSigner; deviceHash: string }): Promise<{ hashes: string[]; escrowReturned: bigint }> {
     const { owner, deviceHash } = p
@@ -384,13 +385,19 @@ export class NoirAgentClient {
     if (current && current !== owner.publicKey) throw new Error('unlinkDevice: the device belongs to another wallet')
     if (!current && escrow > 0n) throw new Error('unlinkDevice: escrow remains but the device is no longer registered')
 
+    // An owner that can't be read, or isn't recorded, changes nothing: the balance is swept.
+    const recorded: unknown = escrow > 0n
+      ? await this.read('paymentEscrow', 'escrow_owner', [deviceHashScVal(deviceHash)]).then((v) => v && scValToNative(v)).catch(() => null)
+      : null
+    const othersBalance = typeof recorded === 'string' && recorded !== owner.publicKey
+
     const hashes: string[] = []
     if (policy) hashes.push((await this.execute(owner, { kind: 'revokeAgent', deviceHash })).hash)
-    if (escrow > 0n && token) {
+    if (escrow > 0n && token && !othersBalance) {
       hashes.push((await this.execute(owner, { kind: 'sweepOnRevoke', deviceHash, token })).hash)
     }
     if (current) hashes.push((await this.execute(owner, { kind: 'revokeDevice', deviceHash })).hash)
-    return { hashes, escrowReturned: escrow }
+    return { hashes, escrowReturned: othersBalance ? 0n : escrow }
   }
 
   /** The agent recorded for the device in device_registry, or null when the device is not registered. */

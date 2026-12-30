@@ -193,7 +193,7 @@ describe('execute stops before the signer when the reply differs', () => {
   it('unlinkDevice runs its steps in order and passes a mismatch on', async () => {
     const r = unlinkRig((c) => (nameOf(c) === 'sweep_on_revoke' ? [byAddress(me, node(c))] : plain(c)), XLM)
     await expect(r.client.unlinkDevice({ owner: r.signer, deviceHash: HASH })).rejects.toThrow(MISMATCH)
-    expect(r.simulated).toEqual(['revoke_agent', 'sweep_on_revoke'])
+    expect(r.simulated).toEqual(['escrow_owner', 'revoke_agent', 'sweep_on_revoke'])
     expect(r.sent).toEqual(['revoke_agent'])
     expect(r.signTransaction).toHaveBeenCalledTimes(1)
   })

@@ -23,6 +23,10 @@ checked more strictly, as listed below.
 - The error at the deadline, and the error of a first send that gets no answer, have a `hash`
   property. The messages are the same. Look that hash up before you sign again.
 
+**Unlinking a card.**
+- `unlinkDevice()` leaves a balance that the escrow records for another wallet where it is, finishes
+  the unlink and returns `escrowReturned: 0n`.
+
 **Events and webhooks.**
 - `watch()` and `startWebhookRelay()` take an optional `token` filter, off by default.
 - The README and the webhook receiver example check the payee, the token, the exact amount and the

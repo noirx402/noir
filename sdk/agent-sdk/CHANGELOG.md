@@ -28,6 +28,12 @@ checked more strictly, as listed below.
   the unlink and returns `escrowReturned: 0n`.
 
 **Events and webhooks.**
+- Events arrive again from Stellar RPC v30, which no longer sends `inSuccessfulContractCall`. With
+  SDK 0.5.0 and earlier, `getEvents()`, `pastEvents()`, `watch()` and webhooks return nothing there.
+- **When you update:** missed events are not sent again. Reading from an older ledger or cursor
+  returns them (RPC keeps about 7 days). Their `id`s are new to you, so checking the `id` is not
+  enough: skip orders you already settled by hand, and don't match a payment to an order created
+  after the payment's `ledgerClosedAt`.
 - `watch()` and `startWebhookRelay()` take an optional `token` filter, off by default.
 - The README and the webhook receiver example check the payee, the token, the exact amount and the
   event id before they mark an order paid, and handle `payment.paid` too.

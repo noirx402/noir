@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The real SDK: these checks are about real XDR, not the global test mock.
 vi.unmock('@stellar/stellar-sdk')
@@ -39,7 +39,7 @@ const sale = (nonce: string, requestedAt = NOW): ExpectedTapPayment =>
   ({ escrowContract: ESCROW, recipient: shop, asset: USDC, amount: 25_000_000n, deviceHash: CARD, requestedAt, nonce })
 
 /** Checks `hash` for a sale as a freshly started app: only what is on disk carries over. */
-async function verify(hash: string, s: ExpectedTapPayment, envelope: string, time: { createdAt?: unknown } = { createdAt: String(NOW + 5) }) {
+async function verify(hash: string, s: ExpectedTapPayment, envelope: xdr.TransactionEnvelope | string, time: { createdAt?: unknown } = { createdAt: String(NOW + 5) }) {
   vi.resetModules()
   const { verifyTapPayment } = await import('@/services/tapPaymentCheck')
   return verifyTapPayment(hash, s, {
@@ -61,6 +61,30 @@ describe('the time a payment landed', () => {
   it.each([[undefined], [null], [''], ['0'], ['soon'], [NaN]])('counts as not found yet when it is %s', async (createdAt) => {
     expect(await verify(HASH, sale('n1'), env, { createdAt })).toEqual({ ok: false, reason: 'not_found' })
     expect(disk.data.size).toBe(0)
+  })
+})
+
+describe('with the SDK’s bytes as plain Uint8Arrays, as on a phone', () => {
+  const own = Object.getOwnPropertyDescriptor(Buffer.prototype, 'subarray')!
+  const slice = Uint8Array.prototype.subarray
+  beforeEach(() => {
+    delete (Buffer.prototype as any).subarray
+    Uint8Array.prototype.subarray = function (this: Uint8Array, a?: number, b?: number) {
+      const s = slice.call(this, a, b)
+      return new Uint8Array(s.buffer, s.byteOffset, s.byteLength)
+    } as any
+  })
+  afterEach(() => {
+    Uint8Array.prototype.subarray = slice
+    Object.defineProperty(Buffer.prototype, 'subarray', own)
+  })
+
+  const tx = payment()
+  it.each([['decoded', tx.toEnvelope()], ['base64', tx.toEnvelope().toXDR('base64')]])('a payment settles its own sale only (%s)', async (_name, env) => {
+    expect(tx.toEnvelope().toXDR().constructor).toBe(Uint8Array)
+    expect(await verify(HASH, sale('n1'), env)).toEqual(accepted)
+    expect(await verify(HASH, sale('n1'), env)).toEqual(accepted)
+    expect(await verify(HASH, sale('n2', NOW + 30), env)).toEqual(refused)
   })
 })
 

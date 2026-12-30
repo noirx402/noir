@@ -59,9 +59,10 @@ const PAYMENT_FNS = new Set(['pay', 'authorize'])
 /** The contract calls in a transaction envelope (fee-bumped or not). Base64 or decoded. */
 export function contractInvocations(envelope: xdr.TransactionEnvelope | string): ContractInvocation[] {
   // Re-decode with this module's xdr: the RPC client may come from another copy of the SDK.
+  // Bytes go through Buffer: in React Native, their own toString and toXDR('base64') don't return text.
   const env = typeof envelope === 'string'
     ? xdr.TransactionEnvelope.fromXDR(envelope, 'base64')
-    : xdr.TransactionEnvelope.fromXDR((envelope as any).toXDR('base64'), 'base64')
+    : xdr.TransactionEnvelope.fromXDR(Buffer.from((envelope as any).toXDR()).toString('base64'), 'base64')
   let ops: xdr.Operation[]
   switch (env.switch().name) {
     case 'envelopeTypeTx': ops = env.v1().tx().operations(); break
@@ -82,7 +83,7 @@ export function contractInvocations(envelope: xdr.TransactionEnvelope | string):
     const ic = hf.invokeContract()
     out.push({
       contractId: Address.fromScAddress(ic.contractAddress()).toString(),
-      fn: ic.functionName().toString(),
+      fn: Buffer.from(ic.functionName()).toString(),
       args: ic.args(),
     })
   }
@@ -141,7 +142,7 @@ export const clearAcceptedPayments = () => AsyncStorage.removeItem(ACCEPTED_KEY)
 
 /** The payment's own hash, also when a fee bump with its own hash carries it. */
 function paymentHash(envelope: xdr.TransactionEnvelope | string): string {
-  const tx = TransactionBuilder.fromXDR(typeof envelope === 'string' ? envelope : (envelope as any).toXDR('base64'), Config.networkPassphrase)
+  const tx = TransactionBuilder.fromXDR(typeof envelope === 'string' ? envelope : Buffer.from((envelope as any).toXDR()).toString('base64'), Config.networkPassphrase)
   return Buffer.from((tx instanceof FeeBumpTransaction ? tx.innerTransaction : tx).hash()).toString('hex')
 }
 

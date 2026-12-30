@@ -16,7 +16,7 @@ import { x402, tokenLabel } from '@/domain/x402'
 import { popup } from '@/components/popup/Popup'
 import { logger } from '@/lib/logger'
 import {
-  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportResult, isKnownPayee, rememberPayee,
+  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportPaid, reportResult, resumeReports, isKnownPayee, rememberPayee,
   type OwnerCard, type OwnerDeps,
 } from '@/services/paymentRelay'
 import { PAYMENTS_CHANNEL } from '@/services/paymentNotifier'
@@ -68,7 +68,7 @@ function deps(id: string): OwnerDeps {
     confirm: (card, signed, ctx) => confirmWithOwner(id, card, signed, ctx.newPayee),
     isKnownPayee,
     rememberPayee,
-    report: reportResult,
+    report: async (rid, card, result) => (result.status === 'paid' ? reportPaid(rid, card, result.txHash) : reportResult(rid, card, result)),
   }
 }
 
@@ -116,7 +116,9 @@ export function checkRelayOnce(): Promise<void> {
   if (!relayConfigured()) return Promise.resolve()
   running ??= (async () => {
     try {
-      for (const card of await ownerCards()) {
+      const cards = await ownerCards()
+      void resumeReports(cards)
+      for (const card of cards) {
         let open: { id: string; signed: SignedPaymentRequest }[] = []
         try { open = await pollCard(card) } catch (e: any) { logger.debug('[relay] poll failed', e?.message); continue }
         for (const { id, signed } of open) {

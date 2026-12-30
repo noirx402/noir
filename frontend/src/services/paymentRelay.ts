@@ -36,7 +36,7 @@ async function relayFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
   })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body?.error?.message ?? `Relay answered ${res.status}`)
+  if (!res.ok) throw Object.assign(new Error(body?.error?.message ?? `Relay answered ${res.status}`), { status: res.status })
   return body as T
 }
 
@@ -291,6 +291,74 @@ export async function reportResult(id: string, card: OwnerCard, result: { status
   await relayFetch(`/v1/relay/requests/${id}/result`, {
     method: 'POST', body: JSON.stringify(result), headers: relayAuthHeaders(card.agentSecret, 'result', id),
   })
+}
+
+// ── Owner side: telling the relay about a payment ───────────────────────────
+
+const UNSENT_KEY = 'noir.relay.unsentReports'
+/** The relay forgets a request a few minutes after it was made, so an older report can't be heard. */
+const UNSENT_KEEP_MS = 5 * 60_000
+const REPORT_TRIES = 12
+const REPORT_TIMEOUT_MS = 10_000
+
+interface PaidReport { id: string; deviceHash: string; txHash: string; at: number }
+const unsent = new Map<string, PaidReport>()
+const sending = new Set<string>()
+
+/** Reads, once, what an earlier run of the app couldn't send. */
+let loading: Promise<void> | null = null
+const loadUnsent = () => (loading ??= (async () => {
+  try {
+    const saved = JSON.parse((await AsyncStorage.getItem(UNSENT_KEY)) ?? '[]') as PaidReport[]
+    for (const r of saved) if (!unsent.has(r.id)) unsent.set(r.id, r)
+  } catch { /* unreadable: nothing to resend */ }
+})())
+async function saveUnsent(): Promise<void> {
+  await loadUnsent()
+  await AsyncStorage.setItem(UNSENT_KEY, JSON.stringify([...unsent.values()])).catch(() => {})
+}
+
+/** Sends one report until the relay hears it, says the request is gone (404) or settled (409), or the tries run out. */
+async function sendReport(r: PaidReport, card: OwnerCard): Promise<void> {
+  if (sending.has(r.id)) return
+  sending.add(r.id)
+  for (let i = 0; i < REPORT_TRIES; i++) {
+    if (i > 0) await new Promise((done) => setTimeout(done, Math.min(1000 * 2 ** (i - 1), 8000)))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        reportResult(r.id, card, { status: 'paid', txHash: r.txHash }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('No answer from the relay')), REPORT_TIMEOUT_MS) }),
+      ])
+      break
+    } catch (e: any) {
+      if (e?.status === 404 || e?.status === 409) break
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  unsent.delete(r.id)
+  sending.delete(r.id)
+  await saveUnsent()
+}
+
+/** Reports a payment in the background, so the caller never waits. The hash is kept on disk until it is sent. */
+export function reportPaid(id: string, card: OwnerCard, txHash: string): void {
+  const r: PaidReport = { id, deviceHash: card.deviceHash, txHash, at: Date.now() }
+  unsent.set(id, r)
+  void saveUnsent()
+  void sendReport(r, card)
+}
+
+/** Goes on with reports an earlier run of the app couldn't send. */
+export async function resumeReports(cards: OwnerCard[]): Promise<void> {
+  await loadUnsent()
+  for (const r of [...unsent.values()]) {
+    if (sending.has(r.id)) continue
+    const card = cards.find((c) => c.deviceHash === r.deviceHash)
+    if (Date.now() - r.at > UNSENT_KEEP_MS) { unsent.delete(r.id); void saveUnsent() }
+    else if (card) void sendReport(r, card)
+  }
 }
 
 export const relayStore = {

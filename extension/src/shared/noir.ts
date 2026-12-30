@@ -392,7 +392,10 @@ export class Noir {
     let agent: string
     if (own.status === 'mine') {
       agent = own.agent
-      if (await this.policy(p.deviceHash)) return { deviceHash: p.deviceHash, agent, alreadyLinked: true }
+      const listed = await this.policy(p.deviceHash)
+      // Limits for another agent: the registry refuses this one, as on the first attempt.
+      if (listed && listed.agent !== agent) throw parseContractError('agentRegistry', 'register_agent', 'Error(Contract, #3)')
+      if (listed) return { deviceHash: p.deviceHash, agent, alreadyLinked: true }
     } else {
       agent = (await this.allocateAgent(p.seed, pub, p.retired)).kp.publicKey()
       await this.op(p.wallet, { kind: 'registerDevice', deviceHash: p.deviceHash, agent })

@@ -388,6 +388,8 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
           const own = await n.ownership(msg.deviceHash, kp.publicKey()).catch(() => null)
           if (own?.status !== 'mine' || !own.active) throw e
           await saveLabel()
+          const listed = await n.policy(msg.deviceHash).catch(() => null)
+          if (listed && listed.agent !== own.agent) throw new Error(`${msg.label} is registered, but Stellar still lists limits for another agent. Unlink the card, then link it again.`)
           throw new Error(`${msg.label} is registered but its limits aren’t set yet, so it can’t pay. Open it in Cards and set its limits to finish. (${(e as Error).message})`)
         }
         await saveLabel()

@@ -296,6 +296,20 @@ export function DeviceProvisioningScreen() {
         return
       }
 
+      const newDevice: Device = {
+        id: hashHex,
+        userId: user?.id || 'local',
+        deviceUidHash: hashHex,
+        label: displayLabel,
+        agentPublicKey: _agentPubKey,
+        tagModel,
+        status: 'active',
+        dailySpendLimitCents: 500000,
+        accumulatedTodayCents: 0,
+        lastTapAt: null,
+        createdAt: new Date().toISOString(),
+      }
+
       // ── Register device + agent sharing one Horizon account load ──
       setPhase('chain')
       try {
@@ -314,22 +328,11 @@ export function DeviceProvisioningScreen() {
           setStep('owned_other')
           return
         }
+        // The card is this wallet's, with another agent's limits: list it, so it can be revoked from its page.
+        if (e?.otherAgent) addDevice(newDevice)
         throw e
       }
 
-      const newDevice: Device = {
-        id: hashHex,
-        userId: user?.id || 'local',
-        deviceUidHash: hashHex,
-        label: displayLabel,
-        agentPublicKey: _agentPubKey,
-        tagModel,
-        status: 'active',
-        dailySpendLimitCents: 500000,
-        accumulatedTodayCents: 0,
-        lastTapAt: null,
-        createdAt: new Date().toISOString(),
-      }
       addDevice(newDevice)
       setStep('success')
     } catch (err: any) {

@@ -1015,6 +1015,13 @@ export const x402 = {
         })
       } catch (e: any) {
         if (!agentAlreadyRegistered(e)) throw e
+        // Done only if it is this agent. Replacing another one is the owner's call.
+        const listed = await this.getAgentPolicy(params.deviceHashHex, pub)
+        if (listed?.agent !== params.agentPublicKey) {
+          if (!listed) throw e
+          await clearUnfinished(params.deviceHashHex)
+          throw Object.assign(e, { otherAgent: listed.agent })
+        }
       }
     }
     await clearUnfinished(params.deviceHashHex)

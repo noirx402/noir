@@ -199,14 +199,8 @@ export function AgentDetailScreen() {
       await loadAgent()
       setToast({ visible: true, type: 'success', title: 'Card authorized', message: 'It can pay as soon as it has a balance.' })
     } catch (e: any) {
-      const msg = e?.message ?? ''
-      // x402 already treats AlreadyRegistered as success; #4 from agent_registry
-      // is InvalidPolicy, so only #3 / the named error mean "already on-chain".
-      if (msg.includes('AlreadyRegistered') || msg.includes('Error(Contract, #3)')) {
-        setToast({ visible: true, type: 'info', title: 'Already authorized', message: 'This card was already registered on Stellar.' })
-      } else {
-        setToast({ visible: true, type: 'error', title: 'Couldn’t authorize the card', message: e instanceof DeviceOwnedByOtherWalletError ? e.message : describeContractError('agent_registry', e) })
-      }
+      // x402 already treats this card's own agent being registered as success.
+      setToast({ visible: true, type: 'error', title: 'Couldn’t authorize the card', message: e instanceof DeviceOwnedByOtherWalletError ? e.message : describeContractError('agent_registry', e) })
     } finally {
       setRegistering(false)
     }

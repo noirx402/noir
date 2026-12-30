@@ -224,6 +224,25 @@ export function buildAgentPolicy(opts: {
   }
 }
 
+/**
+ * The limits the card screen saves: each choice is a number in the card's
+ * token, or 'keep' for what Stellar has now. A new token starts on `defaults`.
+ */
+export function limitsToSave(p: {
+  policy: OnChainAgentPolicy | null
+  perChoice: string
+  dailyChoice: string
+  switching: boolean
+  defaults: { perPayment: number; daily: number }
+}): AgentPolicyInput {
+  const stroops = (amount: number) => BigInt(Math.round(amount * 10_000_000))
+  const daily = p.dailyChoice !== 'keep' ? stroops(Number(p.dailyChoice)) : p.switching ? stroops(p.defaults.daily) : p.policy?.dailyCapStroops ?? 0n
+  let max = p.perChoice !== 'keep' ? stroops(Number(p.perChoice)) : p.policy && !p.switching ? p.policy.maxAmountStroops : stroops(p.defaults.perPayment)
+  // As in buildAgentPolicy: a per-payment limit above the daily one is refused.
+  if (daily > 0n && (max === 0n || max > daily)) max = daily
+  return { maxAmountStroops: max, expiresAt: 0n, dailyCapStroops: daily }
+}
+
 /** register_agent's period arguments for a policy. */
 function periodArgs(policy: AgentPolicyInput): { periodSecs: number; periodCap: bigint } {
   const cap = policy.dailyCapStroops ?? 0n

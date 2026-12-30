@@ -55,26 +55,40 @@ card's UID.
 3. The owner's phone checks the merchant's signature, the network, the expiry,
    that it never saw the nonce, the tap proof (424 cards), and the on-chain
    policy, daily limit and balance. The owner approves on the phone, with one
-   exception: an NTAG 424 card whose tap proof just verified as new pays
-   without asking at or under its auto-approve amount (default 5 XLM). A plain
-   NTAG213 card sends the same ID on every tap, so its ID alone never pays:
-   every request for it needs the owner's yes. No answer before the request
-   expires means no payment.
+   exception. The phone pays without asking when all three are true:
+   - the card is an NTAG 424 whose tap proof just verified as new;
+   - the amount is at or under the card's auto-approve amount (default 5, in
+     the card's token; the owner can change it or set it to always ask);
+   - the owner has approved a payment to this payee address before.
+
+   A plain NTAG213 card sends the same ID on every tap, so its ID alone never
+   pays: every request for it needs the owner's yes. No answer before the
+   request expires means no payment.
 4. It pays with `payment_escrow.authorize`, signed by the agent key, so the
    contract enforces the same policy and daily limit again, and tells the relay
    the transaction hash. The merchant can check the hash on-chain.
 
 The relay is `sdk/noir-api` (`/v1/relay/*`). It stores signed requests in
-memory for about a minute. It can drop or delay a request, but it can't create
-one (no merchant key), change one (the signature breaks), or fake a payment
-(the hash is on-chain).
+memory for about a minute, and it can drop or delay one. It holds no merchant
+key: every request is signed by the address it pays, and that signature covers
+the network, card, payee, token, amount, nonce, times, shop name and tap
+proof, so changing any of them breaks it. Any wallet can be a payee, and the
+shop name is only what the payee typed. So when the owner's phone asks, it
+shows the payee address and the amount, and it always asks about a payee the
+owner hasn't approved before. The relay can't fake a payment either: the
+merchant's phone looks the hash up on-chain.
 
 ### Freezing a card
 
 Freeze revokes the card's agent on-chain (`agent_registry.revoke_agent`, signed
 by the owner), so the next tap is refused by the contract; the card's balance
-stays where it is. Unfreeze registers the policy again. The app also sends a
-notification for every `payment_escrow` `authorize` from the owner's cards.
+stays where it is. Unfreeze registers the policy again, with the same card key.
+The app also sends a notification for every `payment_escrow` `authorize` from
+the owner's cards.
+
+If someone may have copied the card's key, don't unfreeze it: unlink the card
+and link it again, which gives it a new key. After a lost phone, link your
+cards under a wallet with a new recovery phrase.
 
 ## Noir's hosted gateway
 
@@ -139,8 +153,8 @@ this page.
 ## Done for the non-custodial review (2026-12-21)
 
 - Paying from a card linked on another phone: merchant-signed request with a
-  nonce and expiry; the owner's phone signs, confirming above an auto-approve
-  amount.
+  nonce and expiry; the owner's phone signs, and asks first except in the one
+  case [above](#a-card-tapped-on-someone-elses-phone).
 - A daily spending limit in `AgentPolicy`, enforced by `payment_escrow`
   (needs the contract redeploy to be live).
 - Freezing a card in one tap, a notification for every payment, and the cap,

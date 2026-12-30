@@ -162,6 +162,8 @@ export interface AgentPolicyInput {
   expiresAt: bigint
   /** Most the agent may pay per 24 hours, in stroops. 0n = no daily limit. */
   dailyCapStroops?: bigint
+  /** How long `dailyCapStroops` covers, for limits read back from the chain. Default: a day. */
+  periodSecs?: number
   /** Token contract the card spends. Default: the card's current token, else USDC (defaultCardAsset). */
   token?: string
 }
@@ -225,34 +227,70 @@ export function buildAgentPolicy(opts: {
 /** register_agent's period arguments for a policy. */
 function periodArgs(policy: AgentPolicyInput): { periodSecs: number; periodCap: bigint } {
   const cap = policy.dailyCapStroops ?? 0n
-  return cap > 0n ? { periodSecs: DAY_SECS, periodCap: cap } : { periodSecs: 0, periodCap: 0n }
+  return cap > 0n ? { periodSecs: policy.periodSecs ?? DAY_SECS, periodCap: cap } : { periodSecs: 0, periodCap: 0n }
 }
 
-// The policy chosen at provisioning is kept per device so an automatic
-// re-registration (e.g. after a contract redeploy) restores the user's own
-// limits instead of silently widening them to "uncapped, never expires".
+// The card's last known limits: the ones chosen here, or newer ones the chain
+// reported. "Authorize on Stellar" uses them instead of "uncapped".
 const policyKey = (deviceHashHex: string) => `x402.policy.${deviceHashHex}`
 // Set while the owner has a card frozen, so automatic re-registration never unfreezes it.
 const frozenKey = (deviceHashHex: string) => `x402.frozen.${deviceHashHex}`
+// A link or limits save this phone started and hasn't seen finished. Automatic
+// re-registration works only from this. Anything else that is missing waits
+// for the owner.
+const unfinishedKey = (deviceHashHex: string) => `x402.unfinished.${deviceHashHex}`
 
-async function savePolicy(deviceHashHex: string, policy: AgentPolicyInput): Promise<void> {
-  await SecureStore.setItemAsync(policyKey(deviceHashHex), JSON.stringify({
+function policyFields(policy: AgentPolicyInput) {
+  const { periodSecs } = periodArgs(policy)
+  return {
     maxAmountStroops: policy.maxAmountStroops.toString(),
     expiresAt: policy.expiresAt.toString(),
     dailyCapStroops: (policy.dailyCapStroops ?? 0n).toString(),
-  }))
+    ...(periodSecs && periodSecs !== DAY_SECS ? { periodSecs } : {}),
+    token: policy.token,
+  }
+}
+
+function policyFrom(p: any): AgentPolicyInput {
+  return {
+    maxAmountStroops: BigInt(p.maxAmountStroops), expiresAt: BigInt(p.expiresAt), dailyCapStroops: BigInt(p.dailyCapStroops ?? '0'),
+    ...(p.periodSecs ? { periodSecs: Number(p.periodSecs) } : {}),
+    ...(p.token ? { token: String(p.token) } : {}),
+  }
+}
+
+async function savePolicy(deviceHashHex: string, policy: AgentPolicyInput): Promise<void> {
+  await SecureStore.setItemAsync(policyKey(deviceHashHex), JSON.stringify(policyFields(policy)))
 }
 
 async function loadSavedPolicy(deviceHashHex: string): Promise<AgentPolicyInput | null> {
   const raw = await SecureStore.getItemAsync(policyKey(deviceHashHex))
   if (!raw) return null
   try {
-    const p = JSON.parse(raw)
-    return { maxAmountStroops: BigInt(p.maxAmountStroops), expiresAt: BigInt(p.expiresAt), dailyCapStroops: BigInt(p.dailyCapStroops ?? '0') }
+    return policyFrom(JSON.parse(raw))
   } catch {
     return null
   }
 }
+
+async function saveUnfinished(deviceHashHex: string, policy: AgentPolicyInput & { token: string }, agent: string): Promise<void> {
+  await SecureStore.setItemAsync(unfinishedKey(deviceHashHex), JSON.stringify({ ...policyFields(policy), agent, registry: contractIdOf('agentRegistry') }))
+}
+
+/** The unfinished save for this agent on the agent_registry in use, or null. */
+async function loadUnfinished(deviceHashHex: string, agent: string): Promise<AgentPolicyInput | null> {
+  const raw = await SecureStore.getItemAsync(unfinishedKey(deviceHashHex))
+  if (!raw) return null
+  try {
+    const p = JSON.parse(raw)
+    return p.agent === agent && p.registry === contractIdOf('agentRegistry') && p.token ? policyFrom(p) : null
+  } catch {
+    return null
+  }
+}
+
+/** Never throws: a leftover record must not stop or fail what the owner is doing. */
+const clearUnfinished = (deviceHashHex: string) => SecureStore.deleteItemAsync(unfinishedKey(deviceHashHex)).catch(() => {})
 
 /** Where a device's agent stands on agent_registry, relative to the local agent key. */
 export type AgentChainStatus =
@@ -912,6 +950,17 @@ export const x402 = {
       logger.debug(`[x402] agent pre-check failed (falling back to write): ${agentCheck.error?.message ?? agentCheck.error}`)
     }
 
+    // Without explicit limits, finish what this phone started, else use the
+    // card's last known limits.
+    const known = params.policy ?? (await loadUnfinished(params.deviceHashHex, params.agentPublicKey)) ?? (await loadSavedPolicy(params.deviceHashHex))
+    const chosen = {
+      ...(known ?? { maxAmountStroops: 0n, expiresAt: 0n }),
+      token: known?.token ?? (agentRegistered ? '' : await this.cardToken(params.deviceHashHex, pub)),
+    }
+    // Before the first transaction: whatever stops this from here on, the next
+    // start can finish it with exactly these limits.
+    if (known && !agentRegistered) await saveUnfinished(params.deviceHashHex, chosen, params.agentPublicKey)
+
     let registerSubmitted = false
     if (!deviceRegistered) {
       try {
@@ -936,7 +985,11 @@ export const x402 = {
         }
         registerSubmitted = true
       } catch (e: any) {
-        if (!deviceAlreadyRegistered(e)) throw e
+        if (!deviceAlreadyRegistered(e)) {
+          // Clearly refused: nothing was started.
+          if (!e?.unconfirmedHash) await clearUnfinished(params.deviceHashHex)
+          throw e
+        }
       }
     }
 
@@ -949,18 +1002,13 @@ export const x402 = {
     // surfaces as `sendTransaction status=ERROR, errorResultXdr=undefined`.
     void registerSubmitted
 
-    // Remember an explicitly chosen policy so later automatic re-registration
-    // reuses it; without one, fall back to what was saved at provisioning.
-    if (params.policy) await savePolicy(params.deviceHashHex, params.policy)
-
     if (!agentRegistered) {
-      const policy = params.policy ?? (await loadSavedPolicy(params.deviceHashHex))
-      const chosen: AgentPolicyInput = policy ?? { maxAmountStroops: 0n, expiresAt: 0n }
+      if (params.policy) await savePolicy(params.deviceHashHex, chosen)
       try {
         await stellarService.invokeContractAndWait({
           ...sdkCall(pub, {
             kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey,
-            asset: chosen.token ?? tokenContractOf(defaultCardAsset()), maxAmount: chosen.maxAmountStroops, expiresAt: expiryDate(chosen.expiresAt), ...periodArgs(chosen),
+            asset: chosen.token, maxAmount: chosen.maxAmountStroops, expiresAt: expiryDate(chosen.expiresAt), ...periodArgs(chosen),
           }),
           signerSecret: params.walletSecret,
           sourceAccount: account,
@@ -969,6 +1017,7 @@ export const x402 = {
         if (!agentAlreadyRegistered(e)) throw e
       }
     }
+    await clearUnfinished(params.deviceHashHex)
   },
 
   /**
@@ -999,24 +1048,40 @@ export const x402 = {
     }
   },
 
-  /** Read agent_registry for one device and classify it against the local agent key. */
+  /**
+   * Read agent_registry for one of this wallet's cards and classify it against
+   * the local agent key. A policy on-chain ends any unfinished save, and its
+   * limits become the card's last known ones.
+   */
   async getAgentChainStatus(deviceHashHex: string, agentPublicKey: string, source: string): Promise<AgentChainStatus> {
     const policy = await this.getAgentPolicy(deviceHashHex, source)
     if (!policy) return 'missing'
+    await clearUnfinished(deviceHashHex)
     if (policy.agent !== agentPublicKey) return 'mismatch'
+    await this.rememberChainPolicy(deviceHashHex, policy, source).catch(() => {})
     const now = BigInt(Math.floor(Date.now() / 1000))
     if (policy.expiresAt !== 0n && now > policy.expiresAt) return 'expired'
     return 'active'
   },
 
+  /** Keep the limits and token the chain reports (not the expiry) for a card `walletPub` owns. */
+  async rememberChainPolicy(deviceHashHex: string, seen: OnChainAgentPolicy, walletPub: string): Promise<void> {
+    const policy: AgentPolicyInput = {
+      maxAmountStroops: seen.maxAmountStroops, expiresAt: 0n, dailyCapStroops: seen.dailyCapStroops, periodSecs: seen.periodSecs, token: seen.asset,
+    }
+    if ((await SecureStore.getItemAsync(policyKey(deviceHashHex))) === JSON.stringify(policyFields(policy))) return
+    if ((await this.getDeviceOwnership(deviceHashHex, walletPub)).status === 'mine') await savePolicy(deviceHashHex, policy)
+  },
+
   /**
-   * Make sure every linked device has its agent registered on agent_registry,
-   * registering any that are missing (e.g. after a contract redeploy, or a
-   * provisioning run that stopped between `register` and `register_agent`).
+   * Finish registering agents on agent_registry where this phone started a
+   * link or a limits save and it stopped before `register_agent`.
    *
-   * Only a *missing* registration is repaired, and only for a device this
-   * wallet still owns and has not revoked. Expired or mismatched agents are
-   * reported, never overwritten — replacing a live policy is the user's call.
+   * Only a *missing* registration with such an unfinished save is repaired,
+   * and only for a device this wallet still owns and has not revoked.
+   * Anything else that is missing waits for the owner. Expired or mismatched
+   * agents are reported, never overwritten — replacing a live policy is the
+   * user's call.
    * Devices are processed one at a time because each write uses the wallet's
    * account sequence.
    */
@@ -1059,8 +1124,12 @@ export const x402 = {
           results.push({ deviceUidHash: hash, before, outcome: 'skipped', reason: 'frozen by its owner' })
           continue
         }
-        const saved = await loadSavedPolicy(hash)
-        if (saved && saved.expiresAt !== 0n && BigInt(Math.floor(Date.now() / 1000)) >= saved.expiresAt) {
+        const saved = await loadUnfinished(hash, d.agentPublicKey)
+        if (!saved) {
+          results.push({ deviceUidHash: hash, before, outcome: 'skipped', reason: 'no unfinished save on this phone' })
+          continue
+        }
+        if (saved.expiresAt !== 0n && BigInt(Math.floor(Date.now() / 1000)) >= saved.expiresAt) {
           // Re-registering would be rejected as InvalidPolicy; the user must pick a new expiry.
           results.push({ deviceUidHash: hash, before, outcome: 'skipped', reason: 'saved policy has expired' })
           continue
@@ -1069,6 +1138,7 @@ export const x402 = {
           walletSecret: params.walletSecret,
           deviceHashHex: hash,
           agentPublicKey: d.agentPublicKey,
+          policy: saved,
         })
         results.push({ deviceUidHash: hash, before, outcome: 'registered' })
       } catch (e: any) {
@@ -1290,6 +1360,9 @@ export const x402 = {
       throw new DeviceOwnedByOtherWalletError(ownership.owner, ownership.createdAt)
     }
 
+    // The owner is turning this card off: don't finish an earlier save later.
+    await clearUnfinished(deviceHash)
+
     let account = await stellarService.loadSourceAccount(pub)
     const result = { agentRevoked: false, sweptStroops: 0n, deviceRevoked: false }
 
@@ -1418,21 +1491,40 @@ export const x402 = {
       && (await this.getEscrowBalance(params.deviceHashHex, pub)) > 0n) {
       throw new Error('Withdraw the tap balance before switching this card to another token.')
     }
+    const policy = { ...params.policy, token }
+    // Whether the card should be on if this save is refused.
+    const resuming = !!current || !!(await loadUnfinished(params.deviceHashHex, params.agentPublicKey))
+    await saveUnfinished(params.deviceHashHex, policy, params.agentPublicKey)
     if (current) {
-      await stellarService.invokeContractAndWait({
-        ...sdkCall(pub, { kind: 'revokeAgent', deviceHash: params.deviceHashHex }),
-        signerSecret: params.walletSecret,
-      })
+      try {
+        await stellarService.invokeContractAndWait({
+          ...sdkCall(pub, { kind: 'revokeAgent', deviceHash: params.deviceHashHex }),
+          signerSecret: params.walletSecret,
+        })
+      } catch (e: any) {
+        // Clearly refused: the old limits still stand, so nothing was started.
+        if (!e?.unconfirmedHash) await clearUnfinished(params.deviceHashHex)
+        throw e
+      }
+      // The card was live, so an older freeze is over.
+      await SecureStore.deleteItemAsync(frozenKey(params.deviceHashHex)).catch(() => {})
+      // Again: a screen that read the old limits meanwhile has cleared it.
+      await saveUnfinished(params.deviceHashHex, policy, params.agentPublicKey)
     }
-    await savePolicy(params.deviceHashHex, params.policy)
+    await savePolicy(params.deviceHashHex, policy)
     const hash = await stellarService.invokeContractAndWait({
       ...sdkCall(pub, {
         kind: 'registerAgent', deviceHash: params.deviceHashHex, agent: params.agentPublicKey, asset: token,
         maxAmount: params.policy.maxAmountStroops, expiresAt: expiryDate(params.policy.expiresAt), ...periodArgs(params.policy),
       }),
       signerSecret: params.walletSecret,
+    }).catch(async (e: any) => {
+      // Clearly refused on a card that was off: it stays off until its owner tries again.
+      if (!resuming && !e?.unconfirmedHash) await clearUnfinished(params.deviceHashHex)
+      throw e
     })
-    await SecureStore.deleteItemAsync(frozenKey(params.deviceHashHex))
+    await SecureStore.deleteItemAsync(frozenKey(params.deviceHashHex)).catch(() => {})
+    await clearUnfinished(params.deviceHashHex)
     return hash
   },
 
@@ -1448,14 +1540,16 @@ export const x402 = {
   async freezeCard(params: { walletSecret: string; deviceHashHex: string }): Promise<string> {
     const pub = Keypair.fromSecret(params.walletSecret).publicKey()
     await SecureStore.setItemAsync(frozenKey(params.deviceHashHex), '1')
+    await clearUnfinished(params.deviceHashHex)
     try {
       return await stellarService.invokeContractAndWait({
         ...sdkCall(pub, { kind: 'revokeAgent', deviceHash: params.deviceHashHex }),
         signerSecret: params.walletSecret,
       })
-    } catch (e) {
-      // AgentNotFound: already frozen on-chain, so the flag is right. Anything else: not frozen.
-      if (contractErrorName('agentRegistry', e) !== 'AgentNotFound') await SecureStore.deleteItemAsync(frozenKey(params.deviceHashHex))
+    } catch (e: any) {
+      // AgentNotFound: already frozen on-chain, so the flag is right. Sent but
+      // not confirmed: it may still land, so keep it. Anything else: not frozen.
+      if (!e?.unconfirmedHash && contractErrorName('agentRegistry', e) !== 'AgentNotFound') await SecureStore.deleteItemAsync(frozenKey(params.deviceHashHex))
       throw e
     }
   },

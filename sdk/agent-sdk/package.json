@@ -65,7 +65,7 @@
     "@stellar/stellar-sdk": "^16.4.1",
     "@types/node": "^22.10.0",
     "typescript": "~5.9.3",
-    "vitest": "^4.1.9"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0"

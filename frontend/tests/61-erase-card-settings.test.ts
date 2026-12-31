@@ -36,7 +36,7 @@ async function settingsFor(hash: string) {
   await setCardSun(hash, { metaReadKey: '0'.repeat(32), fileReadKey: '1'.repeat(32), uid: '04', lastCounter: 1 })
   await setAutoApprove(hash, 50n)
 }
-const left = () => [...secure.keys(), ...plain.keys()].filter((k) => /^x402\.(policy|frozen|unfinished|sun)\.|autoApprove/.test(k))
+const left = () => [...secure.keys(), ...plain.keys()].filter((k) => /^(x402\.(policy|frozen|unfinished|sun)|noir\.autoApprove)\./.test(k))
 
 beforeEach(async () => {
   vi.restoreAllMocks()

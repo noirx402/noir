@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.6.0
+
+Same contracts as 0.5.0. Nothing was removed and no call changed its arguments. Some input is
+checked more strictly, as listed below.
+
+**Prepared transactions.**
+- `checkPrepared(xdr, { source, op, networkPassphrase, contracts })` checks a prepared transaction
+  against your own operation before you sign it somewhere else, and returns it. It must hold that
+  one contract call and at most one authorization, expire at most 15 minutes ahead, and have no
+  other precondition and no memo. The fee and the sequence number are not checked.
+- New error `PreparedMismatchError`: the prepared transaction is not the requested operation.
+- `execute()` applies the same call and authorization rule before it asks the signer, and
+  `prepare()` checks the source account's authorizations. Both throw `PreparedMismatchError`.
+  Tokens whose `transfer` needs another approval from the signer are not supported by either; build
+  those transactions with `toCall`.
+
+**Submitting.**
+- `submit()` retries a failed status read until its 60-second deadline instead of throwing at once.
+- When the network answers `TRY_AGAIN_LATER`, `submit()` sends the same signed transaction again,
+  up to 20 seconds before that deadline.
+- The error at the deadline, and the error of a first send that gets no answer, have a `hash`
+  property. The messages are the same. Look that hash up before you sign again.
+
+**Unlinking a card.**
+- `unlinkDevice()` leaves a balance that the escrow records for another wallet where it is, finishes
+  the unlink and returns `escrowReturned: 0n`.
+
+**Events and webhooks.**
+- Events arrive again from Stellar RPC v30, which no longer sends `inSuccessfulContractCall`. With
+  SDK 0.5.0 and earlier, `getEvents()`, `pastEvents()`, `watch()` and webhooks return nothing there.
+- **When you update:** missed events are not sent again. Reading from an older ledger or cursor
+  returns them (RPC keeps about 7 days). Their `id`s are new to you, so checking the `id` is not
+  enough: skip orders you already settled by hand, and don't match a payment to an order created
+  after the payment's `ledgerClosedAt`.
+- `watch()` and `startWebhookRelay()` take an optional `token` filter, off by default.
+- The README and the webhook receiver example check the payee, the token, the exact amount and the
+  event id before they mark an order paid, and handle `payment.paid` too.
+
+**Payment requests and tap proofs.**
+- `decidePaymentRequest` takes an optional `knownPayee`. When it is `false`, the answer is to ask the
+  owner. Left out, the decision is the same as before.
+- `verifyPaymentRequest` answers `invalid` unless `nonce`, `deviceHash`, `sun.picc` and `sun.cmac` are
+  strings, when `amount` is a list or an object, and when `sun` is `null`. A plain number as `amount`
+  still works, and `sun` can still be left out.
+- `verifySun` answers `replayed` when `lastCounter` is given but isn't a number, for example `NaN`.
+  For a card's first tap, leave `lastCounter` out.
+
 ## 0.5.0
 
 Targets the contracts redeployed to Testnet on 2026-12-29 (`device_registry` `CBSE…AYEL`,

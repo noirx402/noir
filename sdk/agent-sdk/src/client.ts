@@ -1,5 +1,5 @@
 import {
-  Account, Address, Contract, Keypair, TransactionBuilder, BASE_FEE, nativeToScVal, scValToNative, rpc, xdr,
+  Account, Address, Contract, Keypair, TransactionBuilder, BASE_FEE, nativeToScVal, scValToNative, rpc, xdr, type Transaction,
 } from '@stellar/stellar-sdk'
 import { TESTNET, type NoirContracts, type NoirNetworkConfig } from './networks.js'
 import { deviceHashScVal, normalizeDeviceHash } from './hash.js'
@@ -9,6 +9,7 @@ import { parseTagProfile, tagProfileScVal, type NoirTagProfile } from './tagProf
 export { TAG_MODELS, parseTagProfile, tagProfileScVal, type NoirTagModel, type NoirTagProfile } from './tagProfile.js'
 import { NoirContractError, parseContractError } from './errors.js'
 import { toHex } from './bytes.js'
+import { assertSourceEntries, assertPrepared, readPrepared, type ContractCall } from './prepared.js'
 
 /** The constrained authorization a wallet owner gave one agent key for one device. */
 export interface NoirAgentPolicy {
@@ -64,8 +65,10 @@ export interface WatchOptions {
   types?: NoirEventType[]
   /** Only events about this device (merchant-only claims are dropped). */
   deviceHash?: string
-  /** Only events involving this merchant. */
+  /** Only events with this `merchant`. `payment.paid` names its payee `recipient`, so it never matches. */
   merchant?: string
+  /** Only events in this token contract (events that name no token are dropped). Default: any token. */
+  token?: string
   /** Ledger to start from. Default: the latest ledger (new events only). */
   fromLedger?: number
   /** Poll interval. Default 5s (Stellar closes a ledger about every 5s). */
@@ -159,6 +162,31 @@ export function toCall(source: string, op: NoirOperation): { contract: keyof Noi
     }
   })()
   return { contract: OP_CONTRACT[op.kind], method: OP_METHOD[op.kind], args }
+}
+
+function requestedCall(source: string, op: NoirOperation, contracts: NoirContracts): ContractCall {
+  const { contract, method, args } = toCall(source, op)
+  return { contractId: contracts[contract], method, args }
+}
+
+/**
+ * Checks a prepared, unsigned transaction before it is signed somewhere else.
+ * It must be one contract call, the one `toCall(source, op)` builds, with at
+ * most one authorization entry: the source account's, for that same call. Only
+ * `fundEscrow` may have a nested call, its own transfer into the escrow. It
+ * must also expire, at most 15 minutes ahead of this machine's clock, with no
+ * other precondition and no memo. The fee and the sequence number are not checked: see `tx.fee`.
+ *
+ * `op` is your own operation, in SDK types: amounts and `nonce` are `bigint`,
+ * `expiresAt` is a `Date`. Throws PreparedMismatchError when it differs. Returns the transaction for
+ * `networkPassphrase`; pass your own network's, since the XDR doesn't name one.
+ */
+export function checkPrepared(preparedXdr: string, p: {
+  source: string; op: NoirOperation; networkPassphrase: string; contracts: NoirContracts
+}): Transaction {
+  const tx = readPrepared(preparedXdr, p.networkPassphrase)
+  assertPrepared(tx, requestedCall(p.source, p.op, p.contracts), p.source)
+  return tx
 }
 
 const TX_POLL_MS = 1000
@@ -345,7 +373,8 @@ export class NoirAgentClient {
    * refuses while an agent is live) → sweep_on_revoke (whole balance back to
    * the owner) → device revoke (after which the owner can't be resolved).
    * Each step is decided by a read, so a retry after a failure resumes.
-   * `owner` must be the device's current owner.
+   * `owner` must be the device's current owner. A balance the escrow records for
+   * another wallet stays where it is: only that wallet can take it out.
    */
   async unlinkDevice(p: { owner: NoirSigner; deviceHash: string }): Promise<{ hashes: string[]; escrowReturned: bigint }> {
     const { owner, deviceHash } = p
@@ -356,13 +385,19 @@ export class NoirAgentClient {
     if (current && current !== owner.publicKey) throw new Error('unlinkDevice: the device belongs to another wallet')
     if (!current && escrow > 0n) throw new Error('unlinkDevice: escrow remains but the device is no longer registered')
 
+    // An owner that can't be read, or isn't recorded, changes nothing: the balance is swept.
+    const recorded: unknown = escrow > 0n
+      ? await this.read('paymentEscrow', 'escrow_owner', [deviceHashScVal(deviceHash)]).then((v) => v && scValToNative(v)).catch(() => null)
+      : null
+    const othersBalance = typeof recorded === 'string' && recorded !== owner.publicKey
+
     const hashes: string[] = []
     if (policy) hashes.push((await this.execute(owner, { kind: 'revokeAgent', deviceHash })).hash)
-    if (escrow > 0n && token) {
+    if (escrow > 0n && token && !othersBalance) {
       hashes.push((await this.execute(owner, { kind: 'sweepOnRevoke', deviceHash, token })).hash)
     }
     if (current) hashes.push((await this.execute(owner, { kind: 'revokeDevice', deviceHash })).hash)
-    return { hashes, escrowReturned: escrow }
+    return { hashes, escrowReturned: othersBalance ? 0n : escrow }
   }
 
   /** The agent recorded for the device in device_registry, or null when the device is not registered. */
@@ -373,11 +408,13 @@ export class NoirAgentClient {
 
   /**
    * Runs any Noir operation: builds it with the signer as the acting account,
-   * simulates, signs, submits and waits for confirmation.
+   * simulates, signs, submits and waits for confirmation. The prepared
+   * transaction must match the requested operation (see `checkPrepared`).
    */
   async execute(signer: NoirSigner, op: NoirOperation): Promise<{ hash: string }> {
-    const unsigned = await this.prepare(signer.publicKey, op)
-    const signed = await signWith(signer, unsigned, this.config.networkPassphrase)
+    const unsigned = await this.build(signer.publicKey, op)
+    assertPrepared(unsigned, requestedCall(signer.publicKey, op, this.contracts), signer.publicKey)
+    const signed = await signWith(signer, unsigned.toXDR(), this.config.networkPassphrase)
     return { hash: await this.submit(signed, op) }
   }
 
@@ -386,8 +423,19 @@ export class NoirAgentClient {
    * contract checks) and returns the unsigned transaction XDR. Use this when
    * signing happens somewhere else (a browser wallet, a hardware key, or the
    * other side of the Noir API), then pass the signed XDR to `submit`.
+   *
+   * The check here is partial: source-account entries must be for this
+   * operation, and entries with address credentials are returned as they are.
+   * The signing side should use `checkPrepared`.
    */
   async prepare(source: string, op: NoirOperation): Promise<string> {
+    const tx = await this.build(source, op)
+    assertSourceEntries(tx, requestedCall(source, op, this.contracts), source)
+    return tx.toXDR()
+  }
+
+  /** The simulated transaction for `op`, unsigned. */
+  private async build(source: string, op: NoirOperation): Promise<Transaction> {
     const { contract, method, args } = toCall(source, op)
     const account = await this.server.getAccount(source)
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.config.networkPassphrase })
@@ -395,31 +443,47 @@ export class NoirAgentClient {
       .setTimeout(300)
       .build()
     try {
-      return (await this.server.prepareTransaction(tx)).toXDR()
+      return await this.server.prepareTransaction(tx)
     } catch (e) {
       throw parseContractError(contract, method, String((e as Error)?.message ?? e)) ?? e
     }
   }
 
-  /** Submits a signed transaction XDR and resolves with its hash once the network confirms it. */
+  /**
+   * Submits a signed transaction XDR and resolves with its hash once the network
+   * confirms it. Failed status reads are retried until the deadline, and a busy
+   * network (TRY_AGAIN_LATER) gets the same transaction again, up to 20 seconds
+   * before it. The error at the deadline, or when the first send gets no answer,
+   * has a `hash` property: the transaction may still be confirmed.
+   */
   async submit(signedXdr: string, op?: NoirOperation): Promise<string> {
     const label = op ? `${OP_CONTRACT[op.kind]}.${OP_METHOD[op.kind]}` : 'transaction'
     const signed = TransactionBuilder.fromXDR(signedXdr, this.config.networkPassphrase)
-    const sent = await this.server.sendTransaction(signed)
+    const sent = await this.server.sendTransaction(signed).catch((e: unknown) => {
+      try { Object.assign(e as object, { hash: signed.hash().toString('hex') }) } catch { /* read-only: pass it on as it is */ }
+      throw e
+    })
     if (sent.status === 'ERROR') {
       throw new Error(`${label} rejected by the network: ${sent.errorResult?.result().switch().name ?? 'unknown'}`)
     }
 
+    let resend = sent.status === 'TRY_AGAIN_LATER'
     const deadline = Date.now() + TX_TIMEOUT_MS
     for (;;) {
-      const got = await this.server.getTransaction(sent.hash)
-      if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return sent.hash
-      if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
+      const got = await this.server.getTransaction(sent.hash).catch(() => null)
+      if (got?.status === rpc.Api.GetTransactionStatus.SUCCESS) return sent.hash
+      if (got?.status === rpc.Api.GetTransactionStatus.FAILED) {
         // Contract refusals normally surface at simulation; this is a race (state changed in between).
         throw new Error(`${label} failed on-chain (${sent.hash})`)
       }
-      if (Date.now() > deadline) throw new Error(`${label} not confirmed after ${TX_TIMEOUT_MS / 1000}s (${sent.hash})`)
+      if (Date.now() > deadline) {
+        throw Object.assign(new Error(`${label} not confirmed after ${TX_TIMEOUT_MS / 1000}s (${sent.hash})`), { hash: sent.hash })
+      }
       await new Promise((r) => setTimeout(r, TX_POLL_MS))
+      if (resend && Date.now() <= deadline - 20_000) { // leave time for the last send to confirm
+        const again = await this.server.sendTransaction(signed).catch(() => null)
+        if (again) resend = again.status === 'TRY_AGAIN_LATER' // a refusal here doesn't prove it wasn't paid: keep reading
+      }
     }
   }
 
@@ -477,7 +541,8 @@ export class NoirAgentClient {
     const matches = (e: NoirEvent) =>
       (!opts.types || opts.types.includes(e.type)) &&
       (!device || ('deviceHash' in e && e.deviceHash === device)) &&
-      (!opts.merchant || ('merchant' in e && e.merchant === opts.merchant))
+      (!opts.merchant || ('merchant' in e && e.merchant === opts.merchant)) &&
+      (!opts.token || ('token' in e && e.token === opts.token))
 
     const tick = async () => {
       try {

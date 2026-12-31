@@ -81,7 +81,9 @@ function payload(v: xdr.ScVal): { amount: bigint; token?: string; owner?: string
  * known Noir events (other contracts, failed calls, future event kinds).
  */
 export function decodeEvent(raw: rpc.Api.EventResponse, contracts: NoirContracts): NoirEvent | null {
-  if (!raw.inSuccessfulContractCall) return null
+  // RPC v30 no longer sends this field. A failed transaction has no events from our contracts
+  // there, only fee events.
+  if (raw.inSuccessfulContractCall === false) return null
   const contractId = raw.contractId?.contractId()
   const which = (Object.keys(contracts) as (keyof NoirContracts)[]).find((k) => contracts[k] === contractId)
   if (!which || raw.topic.length === 0) return null

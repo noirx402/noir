@@ -101,17 +101,19 @@ if ((await xlmBalance(key.publicKey())) === 0n) {
 const house = createHouse(horizonChain(keypairSigner(key.secret())))
 
 createServer(async (req, res) => {
-  const { pathname } = new URL(req.url ?? '/', 'http://localhost')
   try {
+    if (!URL.canParse(req.url ?? '/', 'http://localhost')) throw new HouseError(400, 'Bad request')
+    const { pathname } = new URL(req.url ?? '/', 'http://localhost')
     if (req.method === 'GET' && pathname === '/api/house') {
       return send(res, 200, { address: house.address, balance: (await xlmBalance(house.address)).toString() })
     }
     if (req.method === 'GET' && pathname === '/api/round') return send(res, 200, await house.newRound())
     if (req.method === 'POST' && pathname === '/api/play') return send(res, 200, await house.play(await readJson(req)))
     if (pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' })
-    if (process.env.NODE_ENV === 'production' && req.method === 'GET') return serveStatic(pathname, res)
+    if (process.env.NODE_ENV === 'production' && req.method === 'GET') return await serveStatic(pathname, res)
     send(res, 404, { error: 'Not found' })
   } catch (e) {
+    if (res.headersSent || res.destroyed) return void res.destroy()
     if (e instanceof HouseError) return send(res, e.status, { error: e.message })
     console.error(e)
     send(res, 500, { error: 'House error' })

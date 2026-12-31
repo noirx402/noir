@@ -5,12 +5,13 @@ import { popup } from '@/components/popup/Popup'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter, useLocalSearchParams } from 'expo-router'
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { useAppStore } from '@/store/useAppStore'
 import { Keypair } from '@stellar/stellar-sdk/axios'
 import { x402, limitsToSave, tokenLabel, defaultCardPolicy, CARD_LIMITS, DeviceOwnedByOtherWalletError, type CardTokenChoice } from '@/domain/x402'
-import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/services/paymentRelay'
+import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS, cardPin } from '@/services/paymentRelay'
+import type { PinStatus } from '@/lib/cardPin'
 import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
 import { usdStablecoins } from '@/domain/assets'
@@ -65,6 +66,7 @@ export function AgentDetailScreen() {
   const [policy, setPolicy] = useState<OnChainAgentPolicy | null>(null)
   const [dailyLeft, setDailyLeft] = useState<{ remaining: bigint | null; resetsAt: Date | null } | null>(null)
   const [autoApprove, setAutoApproveState] = useState<bigint | null>(null)
+  const [pinStatus, setPinStatus] = useState<PinStatus | null>(null)
   const [limitsBusy, setLimitsBusy] = useState<null | 'freeze' | 'save'>(null)
 
   const device = devices.find((d) => d.id === id) ?? null
@@ -74,6 +76,11 @@ export function AgentDetailScreen() {
   const authorized = chainStatus === 'active'
   // Frozen from this phone: Unfreeze is the way back (it re-applies limits), not a bare Authorize.
   const [frozenByOwner, setFrozenByOwner] = useState(false)
+  // Read again on return from the PIN screen.
+  const deviceHash = device?.deviceUidHash
+  useFocusEffect(useCallback(() => {
+    if (deviceHash) cardPin.status(deviceHash).then(setPinStatus, () => setPinStatus(null))
+  }, [deviceHash]))
   useEffect(() => {
     if (device) x402.isFrozen(device.deviceUidHash).then(setFrozenByOwner, () => {})
   }, [device, chainStatus])
@@ -542,6 +549,26 @@ export function AgentDetailScreen() {
             {canReturnXlm && (
               <GroupRow icon="arrow-undo-outline" title={returningXlm ? 'Returning…' : 'Return spare XLM'} subtitle="To your main wallet" chevron last onPress={returningXlm ? undefined : handleReturnXlm} />
             )}
+          </Group>
+        )}
+
+        {device.agentPublicKey && (
+          <Group
+            header="Card PIN"
+            footer={pinStatus?.locked
+              ? 'Locked after too many wrong PINs. Nothing was paid. Set a new PIN to use the card again.'
+              : pinStatus?.set
+                ? 'Whoever taps this card types its PIN on the phone they tap, like a debit card at a shop. This phone checks it and pays.'
+                : 'Without a PIN, you approve each tap on another phone here. With one, the right PIN pays on its own.'}
+          >
+            <GroupRow
+              icon={pinStatus?.locked ? 'lock-closed' : 'keypad-outline'}
+              title={pinStatus?.set ? 'Change PIN' : 'Set a PIN'}
+              value={pinStatus == null ? '—' : pinStatus.locked ? 'Locked' : pinStatus.set ? 'On' : 'Not set'}
+              chevron
+              last
+              onPress={() => router.push({ pathname: '/card-pin/[id]', params: { id: device.id } })}
+            />
           </Group>
         )}
 

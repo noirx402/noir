@@ -15,11 +15,20 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Keypair } from '@stellar/stellar-sdk'
 import {
-  createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, relayAuthHeaders, verifySun, parseSunUrl,
+  createPaymentRequest, signPaymentRequest, verifyPaymentRequest, decidePaymentRequest, relayAuthHeaders, verifySun, parseSunUrl, paymentRequestBytes,
   type SignedPaymentRequest, type NoirAgentPolicy, type PaymentDecision, type SunKeys,
 } from '@noirx402/agent-sdk'
 import { AppConfig, Config } from '@/constants/config'
 import { secureGetItem, secureSetItem, secureDeleteItem } from '@/services/secureStorage'
+import { cardPins, openPin, pinRefusalText, sealPin, type PinStatus, type PinCheck, type SealedPin } from '@/lib/cardPin'
+
+/** Each card's PIN record, only on its owner's phone (lib/cardPin.ts). */
+const pinKey = (hash: string) => `noir.cardPin.${hash}`
+export const cardPin = cardPins({
+  get: (hash) => secureGetItem(pinKey(hash)),
+  set: (hash, value) => secureSetItem(pinKey(hash), value),
+  remove: (hash) => secureDeleteItem(pinKey(hash)),
+})
 
 export const STROOPS = 10_000_000n
 /** Default auto-approve amount for a card: small taps go through without a prompt. */
@@ -49,6 +58,8 @@ async function relayFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 export async function requestPayment(p: {
   merchantSecret: string; deviceHash: string; amountStroops: bigint; asset: string; label?: string
   sun?: { picc: string; cmac: string }
+  /** The PIN the cardholder typed, sealed here to the card's agent key (from agent_registry) for this request only. */
+  pin?: { value: string; agentPublicKey: string }
 }): Promise<{ id: string; signed: SignedPaymentRequest }> {
   const merchant = Keypair.fromSecret(p.merchantSecret).publicKey()
   const request = createPaymentRequest({
@@ -56,7 +67,8 @@ export async function requestPayment(p: {
     label: p.label, sun: p.sun,
   })
   const signed = signPaymentRequest(request, p.merchantSecret)
-  const { id } = await relayFetch<{ id: string }>('/v1/relay/requests', { method: 'POST', body: JSON.stringify(signed) })
+  const pin = p.pin ? sealPin(p.pin.value, p.pin.agentPublicKey, paymentRequestBytes(request)) : undefined
+  const { id } = await relayFetch<{ id: string }>('/v1/relay/requests', { method: 'POST', body: JSON.stringify(pin ? { ...signed, pin } : signed) })
   return { id, signed }
 }
 
@@ -170,6 +182,13 @@ export interface OwnerDeps {
    */
   watchPaid?: (id: string) => () => boolean
   report: (id: string, card: OwnerCard, result: { status: 'paid'; txHash: string } | { status: 'declined'; reason: string }) => Promise<void>
+  /**
+   * The card's PIN on this phone. A card with a PIN pays only when the request
+   * carries the right one, and then without asking; one without a PIN asks the owner.
+   */
+  pins?: { status: (hash: string) => Promise<PinStatus>; check: (hash: string, pin: string) => Promise<PinCheck> }
+  /** The card just locked after too many wrong PINs. */
+  onPinLocked?: (card: OwnerCard) => void
   now?: () => number
 }
 
@@ -195,7 +214,9 @@ const REFUSAL_TEXT: Record<string, string> = {
  * then the on-chain policy. The nonce is recorded before signing, so it is
  * never signed twice even if the app dies mid-payment.
  */
-export async function handleOwnerRequest(id: string, signed: SignedPaymentRequest, card: OwnerCard, deps: OwnerDeps): Promise<OwnerOutcome> {
+export async function handleOwnerRequest(
+  id: string, signed: SignedPaymentRequest, card: OwnerCard, deps: OwnerDeps, sealedPin?: unknown,
+): Promise<OwnerOutcome> {
   const now = deps.now?.() ?? Date.now()
   // The tap counter is committed only once the request is final, so a
   // request that waits for the owner can be checked again on the next poll
@@ -254,17 +275,35 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
   // Nobody can be told apart as a "merchant", so auto-approve also needs a
   // payee the owner approved by hand before.
   const payee = signed.request.merchant
-  const knownPayee = (await deps.isKnownPayee?.(payee)) ?? false
-  if (decision.action === 'confirm' || !sun || !knownPayee) {
-    const answer = await deps.confirm(card, signed, { newPayee: !knownPayee })
-    if (answer === null) return { outcome: 'waiting' }
-    if (!answer) {
-      await deps.markSeen(signed.request.nonce)
-      return decline('The card owner declined')
+  const pinStatus = deps.pins ? await deps.pins.status(card.deviceHash) : null
+  if (pinStatus?.set) {
+    // The PIN is the approval, like a debit card at a shop's terminal. Every
+    // answer here is final for this request, so its nonce is spent first: a
+    // request polled again never costs a second try.
+    const refuse = async (reason: string) => { await deps.markSeen(signed.request.nonce); return decline(reason) }
+    if (pinStatus.locked) return refuse(pinRefusalText({ ok: false, reason: 'locked' }))
+    if (sealedPin === undefined) return refuse('This card needs its PIN. Tap it again and enter the PIN.')
+    const typed = openPin(sealedPin, card.agentSecret, paymentRequestBytes(signed.request))
+    if (typed === null) return refuse('The PIN couldn’t be read. Tap the card again.')
+    const c = await deps.pins!.check(card.deviceHash, typed)
+    if (!c.ok) {
+      if (c.reason === 'wrong' && c.nowLocked) deps.onPinLocked?.(card)
+      return refuse(pinRefusalText(c))
     }
-    // The owner may answer close to the deadline.
-    if ((deps.now?.() ?? Date.now()) / 1000 > signed.request.expiresAt) return decline('Request expired before it was approved')
-    await deps.rememberPayee?.(payee).catch(() => {})
+    if ((deps.now?.() ?? Date.now()) / 1000 > signed.request.expiresAt) return refuse('Request expired before the PIN was checked')
+  } else {
+    const knownPayee = (await deps.isKnownPayee?.(payee)) ?? false
+    if (decision.action === 'confirm' || !sun || !knownPayee) {
+      const answer = await deps.confirm(card, signed, { newPayee: !knownPayee })
+      if (answer === null) return { outcome: 'waiting' }
+      if (!answer) {
+        await deps.markSeen(signed.request.nonce)
+        return decline('The card owner declined')
+      }
+      // The owner may answer close to the deadline.
+      if ((deps.now?.() ?? Date.now()) / 1000 > signed.request.expiresAt) return decline('Request expired before it was approved')
+      await deps.rememberPayee?.(payee).catch(() => {})
+    }
   }
 
   await deps.markSeen(signed.request.nonce)
@@ -290,8 +329,8 @@ export async function handleOwnerRequest(id: string, signed: SignedPaymentReques
 }
 
 /** Open requests for one card, signed by its agent key (the relay checks it against the contracts). */
-export async function pollCard(card: OwnerCard): Promise<{ id: string; signed: SignedPaymentRequest }[]> {
-  const { requests } = await relayFetch<{ requests: { id: string; signed: SignedPaymentRequest }[] }>(
+export async function pollCard(card: OwnerCard): Promise<{ id: string; signed: SignedPaymentRequest; pin?: SealedPin }[]> {
+  const { requests } = await relayFetch<{ requests: { id: string; signed: SignedPaymentRequest; pin?: SealedPin }[] }>(
     `/v1/relay/devices/${card.deviceHash}/requests`,
     { headers: relayAuthHeaders(card.agentSecret, 'poll', card.deviceHash) },
   )
@@ -423,7 +462,7 @@ export async function removeCardSun(hash: string): Promise<void> {
 export async function clearRelaySettings(hashes: string[]): Promise<void> {
   unsent.clear()
   await Promise.allSettled([
-    ...hashes.flatMap((h) => [removeCardSun(h), AsyncStorage.removeItem(autoKey(h))]),
+    ...hashes.flatMap((h) => [removeCardSun(h), AsyncStorage.removeItem(autoKey(h)), cardPin.remove(h)]),
     AsyncStorage.removeItem(PAYEES_KEY),
     AsyncStorage.removeItem(UNSENT_KEY),
   ])

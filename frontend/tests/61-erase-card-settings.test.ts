@@ -56,10 +56,12 @@ describe('erasing the phone', () => {
     await rememberPayee('GSHOP')
     plain.set('noir.relay.unsentReports', '[]')
     plain.set('noir.tap.accepted', '[]')
+    for (const h of [CARD_A, CARD_B]) secure.set(`noir.cardPin.${h}`, '{}')
 
     await eraseWallet()
 
     expect(left()).toEqual([])
+    expect([...secure.keys()].filter((k) => k.startsWith('noir.cardPin.'))).toEqual([])
     expect(await getCardSun(CARD_A)).toBeNull()
     expect(await getAutoApprove(CARD_B)).toBe(DEFAULT_AUTO_APPROVE_STROOPS)
     expect(await isKnownPayee('GSHOP')).toBe(false)

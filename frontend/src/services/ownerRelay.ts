@@ -16,7 +16,7 @@ import { x402, tokenLabel } from '@/domain/x402'
 import { popup } from '@/components/popup/Popup'
 import { logger } from '@/lib/logger'
 import {
-  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportPaid, reportResult, resumeReports, watchPaid, isKnownPayee, rememberPayee,
+  getAutoApprove, getCardSun, setCardSun, handleOwnerRequest, pollCard, relayConfigured, relayStore, reportPaid, reportResult, resumeReports, watchPaid, isKnownPayee, rememberPayee, cardPin,
   type OwnerCard, type OwnerDeps,
 } from '@/services/paymentRelay'
 import { PAYMENTS_CHANNEL } from '@/services/paymentNotifier'
@@ -74,6 +74,16 @@ function deps(id: string, watches: { stop: () => void }[]): OwnerDeps {
       return watch.paid
     },
     report: async (rid, card, result) => (result.status === 'paid' ? reportPaid(rid, card, result.txHash) : reportResult(rid, card, result)),
+    pins: cardPin,
+    onPinLocked: (card) => {
+      void Notifications.scheduleNotificationAsync({
+        content: {
+          title: `${card.label} is locked`,
+          body: 'Someone entered a wrong PIN 3 times. Nothing was paid. Set a new PIN in Noir to use the card again.',
+        },
+        trigger: Platform.OS === 'android' ? { channelId: PAYMENTS_CHANNEL } : null,
+      }).catch(() => {})
+    },
   }
 }
 
@@ -124,14 +134,14 @@ export function checkRelayOnce(): Promise<void> {
       const cards = await ownerCards()
       void resumeReports(cards)
       for (const card of cards) {
-        let open: { id: string; signed: SignedPaymentRequest }[] = []
+        let open: Awaited<ReturnType<typeof pollCard>> = []
         try { open = await pollCard(card) } catch (e: any) { logger.debug('[relay] poll failed', e?.message); continue }
-        for (const { id, signed } of open) {
+        for (const { id, signed, pin } of open) {
           if (busy.has(id)) continue
           busy.add(id)
           const watches: { stop: () => void }[] = []
           try {
-            const r = await handleOwnerRequest(id, signed, card, deps(id, watches))
+            const r = await handleOwnerRequest(id, signed, card, deps(id, watches), pin)
             if (r.outcome === 'paid') {
               useAppStore.getState().addPendingTxHash(r.txHash)
               logger.debug('[relay] paid', id, r.txHash)

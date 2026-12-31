@@ -65,6 +65,10 @@ card's UID.
    A plain NTAG213 card sends the same ID on every tap, so its ID alone never
    pays: every request for it needs the owner's yes. No answer before the
    request expires means no payment.
+
+   **A card with a PIN** works like a debit card at a shop's terminal instead
+   (see [Card PIN](#card-pin) below): the right PIN is the approval, and the
+   owner's phone pays without asking.
 4. It pays with `payment_escrow.pay`, signed by the agent key, so the
    contract enforces the same policy and daily limit again, and tells the relay
    the transaction hash. The merchant can check the hash on-chain.
@@ -78,6 +82,44 @@ shop name is only what the payee typed. So when the owner's phone asks, it
 shows the payee address and the amount, and it always asks about a payee the
 owner hasn't approved before. The relay can't fake a payment either: the
 merchant's phone looks the hash up on-chain.
+
+### Card PIN
+
+The owner sets a 4–6 digit PIN for a card on their own phone (card → **Card
+PIN**). From then on, the phone the card is tapped on is the shop's terminal
+and the owner's phone is the card's bank:
+
+1. The tapped phone reads the card. The cardholder types the PIN on that
+   phone.
+2. The tapped phone reads the card's agent key (public) from `agent_registry`
+   and seals the PIN to it: X25519 with a new key each time, HKDF-SHA256,
+   XChaCha20-Poly1305. The payment request's signed bytes are the cipher's
+   associated data, so the sealed PIN opens only with that exact request. It
+   can't be moved to another payee, amount or request. The PIN is padded to 6
+   digits, so its length doesn't show. The sealed PIN goes to the relay next
+   to the signed request (`pin: { v, epk, nonce, ct }`).
+3. The owner's phone opens it with the agent key and checks it against a salted
+   argon2id hash (same settings as the wallet password), kept in the phone's
+   secure storage. The relay, Noir and anyone who reads the card never see the
+   PIN or its hash.
+4. With the right PIN it pays at once with `payment_escrow.pay`, after the same
+   request, tap-proof and policy checks as above. A request over a limit is
+   refused before the PIN is checked, so it costs no try.
+5. Each wrong PIN is final for its request. Three wrong PINs in a row lock the
+   card: every tap is refused, even with the right PIN, and the owner gets a
+   notification. A new PIN unlocks it.
+6. The tapped phone looks the transaction up on-chain and shows the payment as
+   received and confirmed only when it is a successful `pay` (or `authorize`)
+   of this amount, token and card to this payee.
+
+A card linked on the phone taking the payment checks its PIN on that phone.
+A card with no PIN yet works as before: its owner approves each tap.
+
+What a PIN doesn't stop: anyone who reads the card's ID can send guesses, one
+per request, so the lock can be used to lock someone's card (not to spend
+from it). The tapped phone sees the PIN as it is typed, as a shop's terminal
+does. The contracts are unchanged: the PIN is checked by the phone that holds
+the agent key, and Stellar still enforces the per-payment and daily limits.
 
 ### Freezing a card
 

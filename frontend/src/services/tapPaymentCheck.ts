@@ -8,11 +8,15 @@
  * called payment_escrow.pay (or authorize) for this card, paying this
  * merchant, in the requested token, for exactly the requested amount, and
  * that it landed after the request was made. Anything else counts as not paid.
+ * Accepted payments are kept in a list on this phone, each with its sale.
  *
  * The checks are pure functions over the decoded transaction, so they're
  * tested without a network.
  */
-import { Address, scValToNative, xdr } from '@stellar/stellar-sdk'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { Buffer } from 'buffer'
+import { Address, FeeBumpTransaction, scValToNative, TransactionBuilder, xdr } from '@stellar/stellar-sdk'
+import { Config } from '@/constants/config'
 
 /** What the merchant asked for. */
 export interface ExpectedTapPayment {
@@ -28,6 +32,8 @@ export interface ExpectedTapPayment {
   deviceHash: string
   /** Unix seconds the request was made. A transaction from before it is an old one being reused. */
   requestedAt?: number
+  /** The request's nonce: names the sale, so checking it again passes. Without it the payment isn't remembered. */
+  nonce?: string
 }
 
 /** One contract call in a transaction. */
@@ -53,9 +59,10 @@ const PAYMENT_FNS = new Set(['pay', 'authorize'])
 /** The contract calls in a transaction envelope (fee-bumped or not). Base64 or decoded. */
 export function contractInvocations(envelope: xdr.TransactionEnvelope | string): ContractInvocation[] {
   // Re-decode with this module's xdr: the RPC client may come from another copy of the SDK.
+  // Bytes go through Buffer: in React Native, their own toString and toXDR('base64') don't return text.
   const env = typeof envelope === 'string'
     ? xdr.TransactionEnvelope.fromXDR(envelope, 'base64')
-    : xdr.TransactionEnvelope.fromXDR((envelope as any).toXDR('base64'), 'base64')
+    : xdr.TransactionEnvelope.fromXDR(Buffer.from((envelope as any).toXDR()).toString('base64'), 'base64')
   let ops: xdr.Operation[]
   switch (env.switch().name) {
     case 'envelopeTypeTx': ops = env.v1().tx().operations(); break
@@ -76,7 +83,7 @@ export function contractInvocations(envelope: xdr.TransactionEnvelope | string):
     const ic = hf.invokeContract()
     out.push({
       contractId: Address.fromScAddress(ic.contractAddress()).toString(),
-      fn: ic.functionName().toString(),
+      fn: Buffer.from(ic.functionName()).toString(),
       args: ic.args(),
     })
   }
@@ -107,7 +114,7 @@ export function checkTapInvocation(inv: ContractInvocation, exp: ExpectedTapPaym
 
 /** A fetched transaction (as rpc getTransaction returns it) against the request. */
 export function checkTapTransaction(
-  tx: { status: string; envelopeXdr?: xdr.TransactionEnvelope | string; createdAt?: number },
+  tx: { status: string; envelopeXdr?: xdr.TransactionEnvelope | string; createdAt?: number | string },
   exp: ExpectedTapPayment,
 ): TapCheck {
   if (tx.status === 'NOT_FOUND') return { ok: false, reason: 'not_found' }
@@ -115,13 +122,57 @@ export function checkTapTransaction(
   let calls: ContractInvocation[]
   try { calls = contractInvocations(tx.envelopeXdr) } catch { return { ok: false, reason: 'malformed' } }
   if (calls.length !== 1) return { ok: false, reason: 'not_one_call' }
-  if (exp.requestedAt !== undefined && typeof tx.createdAt === 'number' && tx.createdAt < exp.requestedAt - CLOCK_SLACK_SEC) {
-    return { ok: false, reason: 'too_old' }
+  if (exp.requestedAt !== undefined) {
+    // Stellar RPC sends the time as text. With no readable time, the caller looks again.
+    const landedAt = /^\d+$/.test(String(tx.createdAt)) ? Number(tx.createdAt) : 0
+    if (!landedAt) return { ok: false, reason: 'not_found' }
+    if (landedAt < exp.requestedAt - CLOCK_SLACK_SEC) return { ok: false, reason: 'too_old' }
   }
   return checkTapInvocation(calls[0], exp)
 }
 
-export type GetTransaction = (hash: string) => Promise<{ status: string; envelopeXdr?: xdr.TransactionEnvelope | string; createdAt?: number }>
+export type GetTransaction = (hash: string) => Promise<{ status: string; envelopeXdr?: xdr.TransactionEnvelope | string; createdAt?: number | string }>
+
+const ACCEPTED_KEY = 'noir.tap.accepted'
+/** The time check covers the last minute, so the latest 500 are plenty. */
+const ACCEPTED_MAX = 500
+
+/** Forget the accepted payments. Only for a full erase. */
+export const clearAcceptedPayments = () => AsyncStorage.removeItem(ACCEPTED_KEY).catch(() => {})
+
+/** The payment's own hash, also when a fee bump with its own hash carries it. */
+function paymentHash(envelope: xdr.TransactionEnvelope | string): string {
+  const tx = TransactionBuilder.fromXDR(typeof envelope === 'string' ? envelope : Buffer.from((envelope as any).toXDR()).toString('base64'), Config.networkPassphrase)
+  return Buffer.from((tx instanceof FeeBumpTransaction ? tx.innerTransaction : tx).hash()).toString('hex')
+}
+
+let lastCheck: Promise<unknown> = Promise.resolve()
+/** Runs `rememberSale` one check at a time: each sees what the one before it saved. */
+function settlesOnlyThis(envelope: xdr.TransactionEnvelope | string, nonce: string): Promise<boolean> {
+  const mine = lastCheck.then(() => rememberSale(envelope, nonce))
+  lastCheck = mine
+  return mine
+}
+
+/**
+ * Keeps an accepted payment with its sale. True when it belongs to this sale.
+ * Never throws: a storage problem counts as true, and the next check waits for this one.
+ */
+async function rememberSale(envelope: xdr.TransactionEnvelope | string, nonce: string): Promise<boolean> {
+  try {
+    const hash = paymentHash(envelope)
+    const raw = await AsyncStorage.getItem(ACCEPTED_KEY)
+    let list: { hash: string; nonce: string }[] = []
+    try {
+      const saved = JSON.parse(raw ?? '[]')
+      if (Array.isArray(saved)) list = saved.filter((p) => p?.hash)
+    } catch { /* unreadable: start over */ }
+    const before = list.find((p) => p.hash === hash)
+    if (before) return before.nonce === nonce
+    await AsyncStorage.setItem(ACCEPTED_KEY, JSON.stringify([...list, { hash, nonce }].slice(-ACCEPTED_MAX)))
+  } catch { /* couldn't remember it */ }
+  return true
+}
 
 /**
  * Fetches `txHash` and checks it. The payer reports the hash once submitted,
@@ -139,7 +190,9 @@ export async function verifyTapPayment(
   let last: TapCheck = { ok: false, reason: 'not_found' }
   for (let i = 0; i < attempts; i++) {
     try {
-      last = checkTapTransaction(await deps.getTransaction(txHash), exp)
+      const tx = await deps.getTransaction(txHash)
+      last = checkTapTransaction(tx, exp)
+      if (last.ok && exp.nonce && !(await settlesOnlyThis(tx.envelopeXdr!, exp.nonce))) return { ok: false, reason: 'too_old' }
       if (last.ok || last.reason !== 'not_found') return last
     } catch {
       last = { ok: false, reason: 'not_found' } // network hiccup: try again

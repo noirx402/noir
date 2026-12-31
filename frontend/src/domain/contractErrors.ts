@@ -8,6 +8,8 @@
  * enums in backend/contracts/<name>/src/lib.rs — keep them in sync.
  */
 
+import { RequestedCallError } from '@/lib/requestedCall'
+
 export type ContractName = 'device_registry' | 'agent_registry' | 'payment_escrow'
 
 const MESSAGES: Record<ContractName, Record<number, string>> = {
@@ -57,6 +59,7 @@ export function contractErrorCode(err: unknown): number | null {
  * Network/timeout failures get a generic retry message instead of RPC noise.
  */
 export function describeContractError(contract: ContractName, err: unknown): string {
+  if (err instanceof RequestedCallError) return err.message
   if ((err as any)?.unconfirmedHash) return 'Stellar hasn’t confirmed this yet, so it may still go through. Check Activity before you try again.'
   const code = contractErrorCode(err)
   if (code != null && MESSAGES[contract][code]) return MESSAGES[contract][code]

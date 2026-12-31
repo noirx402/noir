@@ -174,8 +174,8 @@ export default function RootLayout() {
         logger.warn('[on-chain sync] failed:', e?.message)
       }
 
-      // Agent registration sync: register any linked device's agent that is
-      // missing from agent_registry. Runs in the background (it may submit
+      // Agent registration sync: finish a link or limits save this phone
+      // started that stopped halfway. Runs in the background (it may submit
       // transactions) so it never holds up the splash screen.
       void (async () => {
         try {

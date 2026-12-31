@@ -23,6 +23,7 @@ import { logger } from '@/lib/logger'
 import type { SwapAsset } from '@/domain/swap'
 import { CLOCK_MESSAGE } from '@/lib/stellarErrors'
 import { decimalToStroops } from '@/lib/stellarAccount'
+import { assertRequestedCall } from '@/lib/requestedCall'
 
 declare const __DEV__: boolean | undefined
 
@@ -211,6 +212,8 @@ export interface InvokeParams {
   signerSecret: string
   /** Pre-loaded Horizon account — skips the Horizon loadAccount call. */
   sourceAccount?: any
+  /** Told the transaction hash right before it is sent. */
+  beforeSend?: (hash: string) => void
 }
 
 export interface ReadParams {
@@ -525,8 +528,9 @@ export class StellarService {
   }
 
   /** Submit a signed payment; without an answer, returns the hash so it can be tracked. */
-  private async submitClassic(tx: ReturnType<TransactionBuilder['build']>, label: string): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
+  private async submitClassic(tx: ReturnType<TransactionBuilder['build']>, label: string, beforeSend?: (hash: string) => void): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     const hash = Buffer.from(tx.hash()).toString('hex')
+    beforeSend?.(hash)
     try {
       const result = await withTimeout(this.horizon.submitTransaction(tx), label, 20000)
       return { hash: result.hash }
@@ -548,6 +552,8 @@ export class StellarService {
      * 'return' take 64 hex characters (exchanges credit deposits by these).
      */
     memoType?: 'id' | 'hash' | 'return'
+    /** Told the transaction hash right before it is sent. */
+    beforeSend?: (hash: string) => void
   }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
       // Build the memo first: a bad one must stop the payment, never be dropped.
@@ -584,6 +590,7 @@ export class StellarService {
             ],
             signerSecret: params.sourceSecret,
             sourceAccount,
+            beforeSend: params.beforeSend,
           })
           return { hash }
         } catch (e: any) {
@@ -619,7 +626,7 @@ export class StellarService {
       const tx = builder.build()
 
       tx.sign(sourceKp)
-      const result = await this.submitClassic(tx, '[submitPayment]')
+      const result = await this.submitClassic(tx, '[submitPayment]', params.beforeSend)
       return result
     } catch (err: any) {
       return { error: horizonErrorText(err) }
@@ -785,6 +792,8 @@ export class StellarService {
     sourceSecret: string
     destination: string
     amount: string
+    /** Told the transaction hash right before it is sent. */
+    beforeSend?: (hash: string) => void
   }): Promise<{ hash: string } | { error: string; unconfirmedHash?: string }> {
     try {
       const sourceKp = Keypair.fromSecret(params.sourceSecret)
@@ -819,7 +828,7 @@ export class StellarService {
 
       const tx = builder.build()
       tx.sign(sourceKp)
-      const result = await this.submitClassic(tx, '[submitCreateAccount]')
+      const result = await this.submitClassic(tx, '[submitCreateAccount]', params.beforeSend)
       return result
     } catch (err: any) {
       return { error: horizonErrorText(err) }
@@ -995,6 +1004,9 @@ export class StellarService {
       throw new Error(`Transaction assembly failed: ${errMsg}`)
     }
 
+    // Outside the try blocks: they reword errors, and this one is shown as is.
+    assertRequestedCall(prepared, params, sourcePub)
+
     // ── Sign auth entries (if any) ─────────────────────────────────
     // The simulation may return unsigned auth entries for contracts that
     // call require_auth().  We sign them with the source keypair, then
@@ -1066,6 +1078,7 @@ export class StellarService {
     }
 
     prepared.sign(sourceKp)
+    params.beforeSend?.(Buffer.from(prepared.hash()).toString('hex'))
 
     let sendResult: any
     try {

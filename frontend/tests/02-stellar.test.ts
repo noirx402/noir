@@ -211,15 +211,16 @@ describe('StellarService.invokeContract auth signing', () => {
     const { StellarService } = await import('@/services/stellar-service')
     const kp = sdk.Keypair.random()
     const contractId = sdk.StrKey.encodeContract(Buffer.alloc(32, 7))
-    const entry = new sdk.xdr.SorobanAuthorizationEntry({
-      credentials: sdk.xdr.SorobanCredentials.sorobanCredentialsAddress(
-        new sdk.xdr.SorobanAddressCredentials({
-          address: new sdk.Address(kp.publicKey()).toScAddress(),
-          nonce: sdk.xdr.Int64.fromString('1'),
-          signatureExpirationLedger: 0,
-          signature: sdk.xdr.ScVal.scvVoid(),
-        }),
-      ),
+    const byAddress = sdk.xdr.SorobanCredentials.sorobanCredentialsAddress(
+      new sdk.xdr.SorobanAddressCredentials({
+        address: new sdk.Address(kp.publicKey()).toScAddress(),
+        nonce: sdk.xdr.Int64.fromString('1'),
+        signatureExpirationLedger: 0,
+        signature: sdk.xdr.ScVal.scvVoid(),
+      }),
+    )
+    const entryWith = (credentials: typeof byAddress) => new sdk.xdr.SorobanAuthorizationEntry({
+      credentials,
       rootInvocation: new sdk.xdr.SorobanAuthorizedInvocation({
         function: sdk.xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
           new sdk.xdr.InvokeContractArgs({
@@ -234,6 +235,7 @@ describe('StellarService.invokeContract auth signing', () => {
 
     const svc = new StellarService({ network: 'testnet' })
     const sent: any[] = []
+    let entry = entryWith(sdk.xdr.SorobanCredentials.sorobanCredentialsSourceAccount())
     const getLatestLedger = vi.fn(async () => {
       throw new Error('XDR Read Error: unknown StellarValueType member for value 3')
     })
@@ -255,7 +257,7 @@ describe('StellarService.invokeContract auth signing', () => {
     }
     vi.spyOn(svc, 'ensureAccountFunded').mockResolvedValue(true)
 
-    const hash = await svc.invokeContract({
+    const invoke = () => svc.invokeContract({
       contractId,
       method: 'register',
       args: [],
@@ -263,10 +265,21 @@ describe('StellarService.invokeContract auth signing', () => {
       sourceAccount: new sdk.Account(kp.publicKey(), '1'),
     })
 
-    expect(hash).toBe('abc123')
+    expect(await invoke()).toBe('abc123')
     expect(getLatestLedger).not.toHaveBeenCalled()
-    const signedAuth = sent[0].operations[0].auth[0].credentials().address()
-    expect(signedAuth.signatureExpirationLedger()).toBe(5010)
-    expect(signedAuth.signature().switch().name).toBe('scvVec')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].signatures).toHaveLength(1)
+    expect(sent[0].operations[0].auth[0].credentials().switch().name).toBe('sorobanCredentialsSourceAccount')
+
+    // The transaction's own signature covers the call, so a separate one is never given.
+    entry = entryWith(byAddress)
+    const sign = vi.spyOn(sdk.Keypair.prototype, 'sign')
+    try {
+      await expect(invoke()).rejects.toThrow('Nothing was signed or sent')
+      expect(sign).not.toHaveBeenCalled()
+      expect(sent).toHaveLength(1)
+    } finally {
+      sign.mockRestore()
+    }
   })
 })

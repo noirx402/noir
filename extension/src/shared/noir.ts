@@ -19,6 +19,7 @@ import {
 } from '@noirx402/agent-sdk'
 import { AGENT_SCAN, deriveAgent } from './hd'
 import { NETWORKS, type NetworkId } from './networks'
+import { RequestedCallError, assertRequestedCall } from './requestedCall'
 import {
   CARD_LIMITS, DEFAULT_UNIT, UNITS, USDC_ISSUER, assetOf, money, pickCardToken, tokenInfo, tokenOf, wrongUnit, type CardToken, type Unit,
 } from './tokens'
@@ -150,6 +151,11 @@ export const UNCONFIRMED = 'may still go through'
 const unconfirmed = (hash: string) => new Error(`Stellar hasn’t answered yet, so this ${UNCONFIRMED}. Check Activity and your balances before trying again. Transaction ${hash}`)
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`
+
+/** Refuses when the card's agent isn't the one the user was shown. */
+export function assertShownAgent(agent: string, shown?: string): void {
+  if (shown && shown !== agent) throw new Error(`This card now uses agent ${short(agent)}, not ${short(shown)}. Nothing was changed. Open the card again.`)
+}
 
 export class Noir {
   readonly client: NoirAgentClient
@@ -298,11 +304,14 @@ export class Noir {
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.client.config.networkPassphrase })
       .addOperation(new Contract(this.client.contracts[contract]).call(method, ...args))
       .setTimeout(300).build()
+    let prepared
     try {
-      return await this.client.server.prepareTransaction(tx)
+      prepared = await this.client.server.prepareTransaction(tx)
     } catch (e) {
       throw parseContractError(contract, method, String((e as Error)?.message ?? e)) ?? e
     }
+    assertRequestedCall(prepared, { contractId: this.client.contracts[contract], method, args }, source)
+    return prepared
   }
 
   /**
@@ -388,7 +397,10 @@ export class Noir {
     let agent: string
     if (own.status === 'mine') {
       agent = own.agent
-      if (await this.policy(p.deviceHash)) return { deviceHash: p.deviceHash, agent, alreadyLinked: true }
+      const listed = await this.policy(p.deviceHash)
+      // Limits for another agent: the registry refuses this one, as on the first attempt.
+      if (listed && listed.agent !== agent) throw parseContractError('agentRegistry', 'register_agent', 'Error(Contract, #3)')
+      if (listed) return { deviceHash: p.deviceHash, agent, alreadyLinked: true }
     } else {
       agent = (await this.allocateAgent(p.seed, pub, p.retired)).kp.publicKey()
       await this.op(p.wallet, { kind: 'registerDevice', deviceHash: p.deviceHash, agent })
@@ -400,20 +412,22 @@ export class Noir {
   /**
    * Replace the policy: register_agent refuses to overwrite, so revoke first.
    * The card keeps its token unless `unit` names another, which an escrow
-   * that still holds money refuses.
+   * that still holds money refuses. `shown` is the agent the user was shown.
    */
-  async setPolicy(wallet: Keypair, deviceHash: string, perPayment: number, expiryDays: number, daily = 0, unit?: Unit) {
+  async setPolicy(wallet: Keypair, deviceHash: string, perPayment: number, expiryDays: number, daily = 0, unit?: Unit, shown?: string) {
     this.requireTestnet()
     const policy = buildPolicy(perPayment, expiryDays, daily)
     const own = await this.requireMine(deviceHash, wallet.publicKey())
     const c = await this.card(deviceHash, wallet.publicKey())
+    const agent = c.agent || own.agent
+    assertShownAgent(agent, shown)
     const token = unit ? tokenOf(unit) : c.token
     if (token.contract !== c.token.contract && c.escrow > 0n) {
       throw new Error(`This card holds ${c.token.label}. Withdraw its tap balance before switching it to ${token.label}. Nothing was changed.`)
     }
     if (c.policy) await this.op(wallet, { kind: 'revokeAgent', deviceHash })
     try {
-      return await this.op(wallet, { kind: 'registerAgent', deviceHash, agent: c.agent || own.agent, asset: token.contract, ...policy })
+      return await this.op(wallet, { kind: 'registerAgent', deviceHash, agent, asset: token.contract, ...policy })
     } catch (e) {
       if (!c.policy) throw e
       throw new Error(`The old limits are off but the new ones weren’t saved, so the card is frozen for now. Its tap balance is safe. Set the limits again to turn it on. (${(e as Error).message})`)
@@ -636,7 +650,14 @@ export class Noir {
       await step(`returning its ${token.label}`, async () => {
         // Read again: a tap may have been paid before the agent was revoked.
         const balance = await this.client.getEscrowBalance(deviceHash)
-        if (balance > 0n) await this.op(wallet, { kind: 'sweepOnRevoke', deviceHash, token: token.contract })
+        try {
+          if (balance > 0n) await this.op(wallet, { kind: 'sweepOnRevoke', deviceHash, token: token.contract })
+        } catch (e) {
+          // Skip only this step when the reply doesn't match the request. For a
+          // token on Noir's list, stop here so the card stays linked.
+          if (!(e instanceof RequestedCallError) || token.unit) throw e
+          return
+        }
         escrowReturned = fromStroops(balance)
       })
     }
@@ -700,11 +721,14 @@ export class Noir {
   private async prepareTransfer(source: string, destination: string, xlm: number) {
     const account = await this.client.server.getAccount(source)
     const stroops = BigInt(Math.round(xlm * 1e7))
+    const contractId = Asset.native().contractId(this.passphrase)
+    const args = [Address.fromString(source).toScVal(), Address.fromString(destination).toScVal(), nativeToScVal(stroops, { type: 'i128' })]
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: this.passphrase })
-      .addOperation(new Contract(Asset.native().contractId(this.passphrase)).call('transfer',
-        Address.fromString(source).toScVal(), Address.fromString(destination).toScVal(), nativeToScVal(stroops, { type: 'i128' })))
+      .addOperation(new Contract(contractId).call('transfer', ...args))
       .setTimeout(300).build()
-    return this.client.server.prepareTransaction(tx)
+    const prepared = await this.client.server.prepareTransaction(tx)
+    assertRequestedCall(prepared, { contractId, method: 'transfer', args }, source)
+    return prepared
   }
 
   private async submitClassic(from: Keypair, ops: xdr.Operation[], memo?: string): Promise<string> {

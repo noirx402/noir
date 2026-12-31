@@ -412,36 +412,46 @@ export const popup = {
 
 /** Mount once at the root (app/_layout). Shows queued requests one at a time. */
 export function PopupHost() {
-  const [queue, setQueue] = useState<Request[]>([])
-  const [visible, setVisible] = useState(false)
+  const [queue, setQueue] = useState<(Request & { id: number })[]>([])
+  /** The request whose popup is open; null while one closes. */
+  const [openId, setOpenId] = useState<number | null>(null)
+  const lastId = useRef(0)
   const current = queue[0]
+  const visible = !!current && openId === current.id
 
   useEffect(() => {
-    enqueue = (r) => setQueue((q) => [...q, r])
+    enqueue = (r) => {
+      const item = { ...r, id: ++lastId.current }
+      setQueue((q) => [...q, item])
+    }
     return () => { enqueue = null }
   }, [])
 
-  useEffect(() => { if (current) setVisible(true) }, [current])
+  useEffect(() => { if (current) setOpenId(current.id) }, [current])
 
-  const finish = useCallback((ok: boolean) => {
-    setVisible(false)
+  /** Answers request `id` only. */
+  const finish = useCallback((id: number, ok: boolean) => {
+    setOpenId((open) => (open === id ? null : open))
     // Resolve after the exit animation so a follow-up popup doesn't overlap.
     setTimeout(() => {
       setQueue((q) => {
-        q[0]?.resolve(ok)
+        if (q[0]?.id !== id) return q
+        q[0].resolve(ok)
         return q.slice(1)
       })
     }, 200)
   }, [])
 
   if (!current) return null
+  const { id } = current
   if (current.kind === 'sign') {
     const so = current.opts
     return (
       <SignSheet
+        key={id}
         visible={visible}
-        onClose={() => finish(false)}
-        onSign={() => finish(true)}
+        onClose={() => finish(id, false)}
+        onSign={() => finish(id, true)}
         title={so.title}
         message={so.message}
         icon={so.icon}
@@ -462,8 +472,9 @@ export function PopupHost() {
 
   return (
     <Dialog
+      key={id}
       visible={visible}
-      onClose={() => finish(false)}
+      onClose={() => finish(id, false)}
       title={o.title}
       message={o.message}
       icon={o.icon ?? DEFAULT_ICON[tone]}
@@ -471,7 +482,7 @@ export function PopupHost() {
       details={o.details}
       confirmLabel={confirmLabel}
       cancelLabel={cancelLabel}
-      onConfirm={() => finish(true)}
+      onConfirm={() => finish(id, true)}
     />
   )
 }

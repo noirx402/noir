@@ -1,6 +1,7 @@
 /**
- * Receipt data passed to the /receipt route. Route params are strings, so the
- * shape is flat and (de)serialised here in one place.
+ * Receipt data for the /receipt route. It stays in memory and the route
+ * carries its ID. The stored shape is flat strings, (de)serialised here in
+ * one place.
  */
 import type { useRouter } from 'expo-router'
 import type { Transaction } from '@/types'
@@ -94,12 +95,25 @@ export function receiptFromTransaction(tx: Transaction): ReceiptData {
   }
 }
 
+/** Receipts opened since the app started, oldest first. Kept after they are shown: a screen can be drawn again. */
+const receipts = new Map<string, Partial<ReceiptParams>>()
+const MAX_RECEIPTS = 50
+
+/** The stored receipt with the route's ID, or null when there is none. */
+export function receiptFromRoute(p: Partial<Record<string, string | string[]>>): ReceiptData | null {
+  const saved = receipts.get(String(p.id))
+  return saved ? fromReceiptParams(saved) : null
+}
+
 /**
  * Show the receipt after a finished flow. `replace` so Back from the receipt
  * doesn't land on the spent amount-entry screen.
  */
 export function openReceipt(router: ReturnType<typeof useRouter>, r: ReceiptData, how: 'replace' | 'push' = 'replace') {
-  const target = { pathname: '/receipt' as const, params: toReceiptParams(r) }
+  const id = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+  receipts.set(id, toReceiptParams(r))
+  if (receipts.size > MAX_RECEIPTS) receipts.delete(receipts.keys().next().value!)
+  const target = { pathname: '/receipt' as const, params: { id } }
   if (how === 'push') router.push(target)
   else router.replace(target)
 }

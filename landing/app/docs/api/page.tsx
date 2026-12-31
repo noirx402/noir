@@ -97,22 +97,25 @@ curl -X POST $NOIR_API/v1/transactions/prepare -H "Authorization: Bearer $NOIR_K
 }'
 # → { "xdr": "AAAAAgAAAAC…", "networkPassphrase": "Test SDF Network ; September 2015" }
 `} />
-      <p>Sign the XDR with the source account (Freighter, Wallets Kit, any Stellar SDK), then:</p>
+      <p>Before you sign, check that the XDR is your operation. In JavaScript, run <Link href="/docs/sdk/#sign-elsewhere"><code>checkPrepared</code></Link> (SDK 0.6.0 and later) with your own operation and your own network settings (passphrase and contract IDs), not the ones in the response. Send your own <code>nonce</code> with <code>authorize</code> so you have it to compare; if you leave it out, copy only that value from the response’s <code>operation</code>.</p>
+      <p>Then sign it with the source account (Freighter, Wallets Kit, any Stellar SDK) and submit:</p>
       <CodeBlock lang="bash" code={`
 curl -X POST $NOIR_API/v1/transactions/submit -H "Authorization: Bearer $NOIR_KEY" \\
   -H "Content-Type: application/json" -d '{ "xdr": "<signed envelope>" }'
 # → { "hash": "9f1c…" }   (returned once the network confirms)
 `} />
       <CodeBlock lang="python" title="Python — sign the prepared XDR" code={`
-from stellar_sdk import Keypair, TransactionEnvelope
+from stellar_sdk import Keypair, Network, TransactionEnvelope
 import requests
 
 H = {"Authorization": f"Bearer {NOIR_KEY}"}
 prep = requests.post(f"{API}/v1/transactions/prepare", headers=H, json={"source": agent.public_key, "operation": op}).json()
-env = TransactionEnvelope.from_xdr(prep["xdr"], prep["networkPassphrase"])
+env = TransactionEnvelope.from_xdr(prep["xdr"], Network.TESTNET_NETWORK_PASSPHRASE)  # your own network
+# Compare env.transaction with your own operation here (see below), then sign.
 env.sign(agent)
 print(requests.post(f"{API}/v1/transactions/submit", headers=H, json={"xdr": env.to_xdr()}).json())
 `} />
+      <p>Outside JavaScript, compare by hand: your account is the source, and there is one operation, which calls the contract, function and arguments you asked for. It holds at most one authorization, by the source account for that same call, with no extra calls in it (<code>fundEscrow</code> also has its own transfer into the escrow). There is no memo, it expires within 15 minutes, and the fee is one you accept.</p>
 
       <h2 id="errors">Errors</h2>
       <CodeBlock lang="json" code={`{ "error": { "code": "contract_refused", "contractError": "DuplicateAuth", "message": "paymentEscrow.authorize failed: DuplicateAuth (#6)" } }`} />

@@ -115,6 +115,20 @@ describe('payment-request relay', () => {
     const old = relayAuthHeaders(owner.secret(), 'poll', HASH, clock - 120_000)
     expect((await fetch(`${base}/v1/relay/devices/${HASH}/requests`, { headers: old })).status).toBe(401)
   })
+
+  it('passes a sealed card PIN on to the owner, and only a well-formed one', async () => {
+    clock += 1000
+    const pin = { v: 1, epk: '1a'.repeat(32), nonce: '2b'.repeat(24), ct: '3c'.repeat(22) }
+    const post = (body: unknown) => fetch(`${base}/v1/relay/requests`, { method: 'POST', headers: json, body: JSON.stringify(body) })
+    expect((await post({ ...request(), pin: { ...pin, ct: 'zz' } })).status).toBe(400)
+    expect((await post({ ...request(), pin: { ...pin, v: 2 } })).status).toBe(400)
+    expect((await post({ ...request(), pin: 'x' })).status).toBe(400)
+
+    const { id } = await (await post({ ...request(), pin: { ...pin, extra: 'dropped' } })).json()
+    const listed = (await (await poll(owner)).json()).requests as { id: string; pin?: unknown }[]
+    expect(listed.find((r) => r.id === id)?.pin).toEqual(pin) // copied field by field: extra keys don't travel
+    expect((await answer(owner, id, { status: 'declined', reason: 'Wrong PIN' })).status).toBe(200)
+  })
 })
 
 describe('relay: NTAG 424 DNA tap proofs (Sprint 2, week 3)', () => {

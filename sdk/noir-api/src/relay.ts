@@ -28,9 +28,29 @@ import { ReplayCache } from './replay.js'
 
 export type RelayStatus = 'pending' | 'paid' | 'declined' | 'expired'
 
+/**
+ * The card PIN the cardholder typed on the merchant's phone, sealed to the
+ * card's agent key (X25519 + XChaCha20-Poly1305) and bound to the request's
+ * signed bytes. The relay can't read it and only passes it on; the owner's
+ * phone opens and checks it. Hex fields.
+ */
+export interface SealedPin { v: 1; epk: string; nonce: string; ct: string }
+
+/** A well-formed sealed PIN, copied field by field, or null. */
+export function cleanSealedPin(raw: unknown): SealedPin | null {
+  if (!raw || typeof raw !== 'object') return null
+  const p = raw as Record<string, unknown>
+  const hex = (v: unknown, min: number, max: number) =>
+    typeof v === 'string' && v.length >= min && v.length <= max && v.length % 2 === 0 && /^[0-9a-f]+$/.test(v)
+  if (p.v !== 1 || !hex(p.epk, 64, 64) || !hex(p.nonce, 48, 48) || !hex(p.ct, 34, 128)) return null
+  return { v: 1, epk: p.epk as string, nonce: p.nonce as string, ct: p.ct as string }
+}
+
 export interface RelayEntry {
   id: string
   signed: SignedPaymentRequest
+  /** Sealed card PIN, forwarded as is to the owner's phone. */
+  pin?: SealedPin
   status: RelayStatus
   txHash?: string
   reason?: string
@@ -179,6 +199,9 @@ export class PaymentRelay {
     // Only the signed fields are kept; extra keys never reach storage or an owner.
     const signed = cleanSignedRequest(raw)
     if (!signed) throw new RelayError(400, 'request_invalid', 'Payment request refused: invalid')
+    const rawPin = (raw as { pin?: unknown }).pin
+    const pin = rawPin === undefined ? undefined : cleanSealedPin(rawPin)
+    if (pin === null) throw new RelayError(400, 'request_invalid', 'Payment request refused: invalid PIN field')
     const check = verifyPaymentRequest(signed, {
       networkPassphrase: this.opts.networkPassphrase,
       now: this.now(),
@@ -205,7 +228,7 @@ export class PaymentRelay {
     // A request may have expired or filled up while we awaited the registry.
     if (this.nonces.has(r.nonce)) throw new RelayError(400, 'request_replayed', 'Payment request refused: replayed')
     const id = randomBytes(16).toString('hex')
-    this.entries.set(id, { id, signed, status: 'pending', receivedAt: this.now() })
+    this.entries.set(id, { id, signed, ...(pin ? { pin } : {}), status: 'pending', receivedAt: this.now() })
     this.nonces.set(r.nonce, id)
     for (const [map, k] of [[this.pendingByDevice, r.deviceHash], [this.pendingByPair, this.pairKey(r)]] as const) {
       const set = map.get(k) ?? new Set<string>()
@@ -225,11 +248,11 @@ export class PaymentRelay {
   }
 
   /** The owner's phone collects open requests for one of its cards. */
-  async pendingFor(deviceHash: string, auth: OwnerAuth): Promise<{ id: string; signed: SignedPaymentRequest }[]> {
+  async pendingFor(deviceHash: string, auth: OwnerAuth): Promise<{ id: string; signed: SignedPaymentRequest; pin?: SealedPin }[]> {
     const hash = normalizeDeviceHash(deviceHash)
     await this.requireOwner(hash, 'poll', hash, auth)
     this.sweep()
-    return this.openIn(this.pendingByDevice.get(hash)).map((e) => ({ id: e.id, signed: e.signed }))
+    return this.openIn(this.pendingByDevice.get(hash)).map((e) => ({ id: e.id, signed: e.signed, ...(e.pin ? { pin: e.pin } : {}) }))
   }
 
   /** The owner's phone says what it did: paid (with the tx hash) or declined. */

@@ -36,7 +36,7 @@ Noir runs on Stellar Testnet today; Mainnet signing is available for any dApp.
 | Field | File |
 |---|---|
 | Store icon (128×128) | `icon-128.png` |
-| Screenshots (1280×800, upload in this order) | `1-approve-tx.png`, `2-home.png`, `3-connect.png`, `4-auth.png`, `5-welcome.png` |
+| Screenshots (1280×800, upload in this order; rebuild with `node store/capture.mjs <dir> && node store/compose.mjs <dir>`) | `1-approve-tx.png`, `2-home.png`, `3-connect.png`, `4-auth.png`, `5-welcome.png` |
 | Small promo tile (440×280) | `promo-small-440x280.png` |
 | Marquee (1400×560, optional) | `marquee-1400x560.png` |
 
@@ -54,9 +54,13 @@ Noir runs on Stellar Testnet today; Mainnet signing is available for any dApp.
 | `storage` | Stores the password-encrypted recovery phrase, public address, network choice and the list of sites the user connected. The unlocked key is kept in session storage only. |
 | `alarms` | Locks the wallet automatically after 15 minutes without use, and checks once a minute for incoming payments. |
 | `activeTab` | When the user presses "Scan the QR on this tab", captures the visible tab once to read a Stellar payment QR code. Only the tab the user opened Noir on, only on that click. |
+| `sidePanel` | Opens the wallet in Chrome's side panel when the user clicks the toolbar icon, so it stays open next to the dApp the user is using. |
 | `notifications` (optional, requested from Settings) | Shows a notification when a payment arrives, only after the user turns notifications on. |
 | Host permissions (`horizon.stellar.org`, `horizon-testnet.stellar.org`, `soroban-testnet.stellar.org`, `friendbot.stellar.org`) | Reads the user's balance and Noir card data from public Stellar network services, and funds Testnet accounts via Friendbot when the user asks. |
 | Content scripts on `https://*/*` (and localhost) | Injects the `window.noir.stellar` wallet interface so any Stellar website can request a connection or a signature. The script holds no data and only relays requests to the wallet, which asks the user to approve each one. |
+
+**Host permission use** (the dashboard has one box for both rows above):
+> Noir reads the user's balances and Noir card data from Stellar's public network services (horizon.stellar.org, horizon-testnet.stellar.org, soroban-testnet.stellar.org) and funds Testnet accounts through friendbot.stellar.org when the user asks. Its content script runs on https sites only to inject the window.noir.stellar wallet interface, so a Stellar website can ask to connect or to sign. The script reads no page content and stores no data; it relays each request to the wallet, which asks the user to approve it.
 
 **Remote code:** No, I am not using remote code. (All JavaScript is bundled in the package.)
 

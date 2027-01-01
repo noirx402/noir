@@ -46,7 +46,7 @@ function describeInvocation(fn: xdr.SorobanAuthorizedFunction | xdr.HostFunction
   if (name === 'sorobanAuthorizedFunctionTypeContractFn' || name === 'hostFunctionTypeInvokeContract') {
     const args = (fn as xdr.SorobanAuthorizedFunction).contractFn?.() ?? (fn as xdr.HostFunction).invokeContract()
     const contract = Address.fromScAddress(args.contractAddress()).toString()
-    const fnName = args.functionName().toString()
+    const fnName = Buffer.from(args.functionName()).toString()
     return [
       { label: 'Contract', value: contract },
       { label: 'Function', value: fnName },
@@ -72,7 +72,7 @@ function describeTree(inv: xdr.SorobanAuthorizedInvocation, myAddress: string | 
   const fn = inv.function()
   if (fn.switch().name === 'sorobanAuthorizedFunctionTypeContractFn') {
     const c = fn.contractFn()
-    const name = c.functionName().toString()
+    const name = Buffer.from(c.functionName()).toString()
     const from = c.args()[0] ? nativeArg(c.args()[0]).replace(/"/g, '') : ''
     if (MOVES_FUNDS.has(name) && (!myAddress || from === myAddress)) {
       warnings.push(`${label} runs ${name} on ${short(Address.fromScAddress(c.contractAddress()).toString())}${myAddress ? ' from your wallet' : ''}: check the amount and recipient.`)

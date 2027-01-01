@@ -28,9 +28,29 @@ import { ReplayCache } from './replay.js'
 
 export type RelayStatus = 'pending' | 'paid' | 'declined' | 'expired'
 
+/**
+ * The card PIN the cardholder typed on the merchant's phone, sealed to the
+ * card's agent key (X25519 + XChaCha20-Poly1305) and bound to the request's
+ * signed bytes. The relay can't read it and only passes it on; the owner's
+ * phone opens and checks it. Hex fields.
+ */
+export interface SealedPin { v: 1; epk: string; nonce: string; ct: string }
+
+/** A well-formed sealed PIN, copied field by field, or null. */
+export function cleanSealedPin(raw: unknown): SealedPin | null {
+  if (!raw || typeof raw !== 'object') return null
+  const p = raw as Record<string, unknown>
+  const hex = (v: unknown, min: number, max: number) =>
+    typeof v === 'string' && v.length >= min && v.length <= max && v.length % 2 === 0 && /^[0-9a-f]+$/.test(v)
+  if (p.v !== 1 || !hex(p.epk, 64, 64) || !hex(p.nonce, 48, 48) || !hex(p.ct, 34, 128)) return null
+  return { v: 1, epk: p.epk as string, nonce: p.nonce as string, ct: p.ct as string }
+}
+
 export interface RelayEntry {
   id: string
   signed: SignedPaymentRequest
+  /** Sealed card PIN, forwarded as is to the owner's phone. */
+  pin?: SealedPin
   status: RelayStatus
   txHash?: string
   reason?: string
@@ -49,6 +69,15 @@ const MAX_ENTRIES = 50_000
 /** A paid tx hash stays bound to its request this long, so it can't settle a second one. */
 const TX_KEEP_MS = 24 * 60 * 60_000
 const MAX_TX_TRACKED = 200_000
+/**
+ * A card's tap proofs (NTAG 424 DNA SUN) are remembered this long. Each tap's
+ * proof is new, so one seen before is a copy; the owner's phone also refuses
+ * it by the counter, this just stops it here first.
+ */
+const SUN_KEEP_MS = 30 * 24 * 60 * 60_000
+const MAX_SUN_TRACKED = 500_000
+/** How long a card's "needs a tap proof" flag is trusted before reading it again. */
+const PROFILE_CACHE_MS = 30_000
 /** Base64 of a 64-byte ed25519 signature is 88 characters. */
 const MAX_SIGNATURE_LEN = 128
 
@@ -86,15 +115,24 @@ export class PaymentRelay {
   private paidTx = new Map<string, { id: string; at: number }>()
   private signers = new Map<string, { keys: string[]; at: number }>()
   private readonly replays: ReplayCache
+  private readonly sunSeen: ReplayCache
+  private sunRequired = new Map<string, { sun: boolean; at: number }>()
   private lastSweep = 0
 
   constructor(private readonly opts: {
     networkPassphrase: string
     /** The card's owner and agent keys, from the contracts. Empty when the card isn't registered. */
     getDeviceSigners: (deviceHash: string) => Promise<string[]>
+    /**
+     * True when device_registry marks the card as proving every tap (NTAG 424
+     * DNA SUN). Such a card's requests must carry the tap proof. Optional: the
+     * owner's phone enforces this too, with the card keys this relay never has.
+     */
+    requiresSun?: (deviceHash: string) => Promise<boolean>
     now?: () => number
   }) {
     this.replays = new ReplayCache(2 * AUTH_WINDOW_SEC * 1000, 200_000, () => this.now())
+    this.sunSeen = new ReplayCache(SUN_KEEP_MS, MAX_SUN_TRACKED, () => this.now())
   }
 
   private now() { return this.opts.now?.() ?? Date.now() }
@@ -151,12 +189,19 @@ export class PaymentRelay {
     return out
   }
 
-  /** A merchant's signed request. Refused unless it verifies and isn't already here. */
-  submit(raw: unknown): { id: string; expiresAt: number } {
+  /**
+   * A merchant's signed request. Refused unless it verifies and isn't already
+   * here; for a card that proves its taps, unless it carries a tap proof this
+   * relay hasn't seen before.
+   */
+  async submit(raw: unknown): Promise<{ id: string; expiresAt: number }> {
     this.sweep()
     // Only the signed fields are kept; extra keys never reach storage or an owner.
     const signed = cleanSignedRequest(raw)
     if (!signed) throw new RelayError(400, 'request_invalid', 'Payment request refused: invalid')
+    const rawPin = (raw as { pin?: unknown }).pin
+    const pin = rawPin === undefined ? undefined : cleanSealedPin(rawPin)
+    if (pin === null) throw new RelayError(400, 'request_invalid', 'Payment request refused: invalid PIN field')
     const check = verifyPaymentRequest(signed, {
       networkPassphrase: this.opts.networkPassphrase,
       now: this.now(),
@@ -171,8 +216,19 @@ export class PaymentRelay {
       throw new RelayError(429, 'too_many_requests', 'This shop already has open requests for this card')
     }
     if (this.entries.size >= MAX_ENTRIES) throw new RelayError(503, 'relay_full', 'Relay is busy; try again shortly')
+    if (!r.sun && await this.needsSun(r.deviceHash)) {
+      throw new RelayError(400, 'sun_required', 'This card proves every tap (NTAG 424 DNA). Tap it again so the request carries its proof')
+    }
+    if (r.sun) {
+      // The proof is MACed per tap, so the same bytes twice means a copied tap.
+      const seen = this.sunSeen.claim(`${r.deviceHash}|${r.sun.picc.toLowerCase()}|${r.sun.cmac.toLowerCase()}`)
+      if (seen === 'replay') throw new RelayError(409, 'sun_replayed', 'This tap was already used. Tap the card again')
+      if (seen === 'full') throw new RelayError(503, 'relay_full', 'Relay is busy; try again shortly')
+    }
+    // A request may have expired or filled up while we awaited the registry.
+    if (this.nonces.has(r.nonce)) throw new RelayError(400, 'request_replayed', 'Payment request refused: replayed')
     const id = randomBytes(16).toString('hex')
-    this.entries.set(id, { id, signed, status: 'pending', receivedAt: this.now() })
+    this.entries.set(id, { id, signed, ...(pin ? { pin } : {}), status: 'pending', receivedAt: this.now() })
     this.nonces.set(r.nonce, id)
     for (const [map, k] of [[this.pendingByDevice, r.deviceHash], [this.pendingByPair, this.pairKey(r)]] as const) {
       const set = map.get(k) ?? new Set<string>()
@@ -192,11 +248,11 @@ export class PaymentRelay {
   }
 
   /** The owner's phone collects open requests for one of its cards. */
-  async pendingFor(deviceHash: string, auth: OwnerAuth): Promise<{ id: string; signed: SignedPaymentRequest }[]> {
+  async pendingFor(deviceHash: string, auth: OwnerAuth): Promise<{ id: string; signed: SignedPaymentRequest; pin?: SealedPin }[]> {
     const hash = normalizeDeviceHash(deviceHash)
     await this.requireOwner(hash, 'poll', hash, auth)
     this.sweep()
-    return this.openIn(this.pendingByDevice.get(hash)).map((e) => ({ id: e.id, signed: e.signed }))
+    return this.openIn(this.pendingByDevice.get(hash)).map((e) => ({ id: e.id, signed: e.signed, ...(e.pin ? { pin: e.pin } : {}) }))
   }
 
   /** The owner's phone says what it did: paid (with the tx hash) or declined. */
@@ -250,6 +306,22 @@ export class PaymentRelay {
     if (!signers.includes(auth.owner)) {
       throw new RelayError(403, 'not_owner', 'Only the card’s owner (or its agent) can see or answer its requests')
     }
+  }
+
+  private async needsSun(deviceHash: string): Promise<boolean> {
+    if (!this.opts.requiresSun) return false
+    const hit = this.sunRequired.get(deviceHash)
+    if (hit && this.now() - hit.at < PROFILE_CACHE_MS) return hit.sun
+    let sun: boolean
+    try {
+      sun = await this.opts.requiresSun(deviceHash)
+    } catch {
+      // Fail closed: without the registry we can't tell whether a proof is due.
+      throw new RelayError(503, 'registry_unavailable', 'Couldn’t read the card’s registration; try again shortly')
+    }
+    if (this.sunRequired.size >= MAX_SIGNER_CACHE) this.sunRequired.clear()
+    this.sunRequired.set(deviceHash, { sun, at: this.now() })
+    return sun
   }
 
   private async signersOf(deviceHash: string): Promise<string[]> {

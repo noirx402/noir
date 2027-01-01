@@ -174,8 +174,8 @@ export default function RootLayout() {
         logger.warn('[on-chain sync] failed:', e?.message)
       }
 
-      // Agent registration sync: register any linked device's agent that is
-      // missing from agent_registry. Runs in the background (it may submit
+      // Agent registration sync: finish a link or limits save this phone
+      // started that stopped halfway. Runs in the background (it may submit
       // transactions) so it never holds up the splash screen.
       void (async () => {
         try {
@@ -308,6 +308,7 @@ export default function RootLayout() {
         <Stack.Screen name="token/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="agent-fund/[id]" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="card-proof/[id]" />
+        <Stack.Screen name="card-pin/[id]" />
         <Stack.Screen name="setup-profile" options={{ animation: 'slide_from_right', gestureEnabled: false }} />
         <Stack.Screen name="link-device" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="receipt" options={{ animation: 'fade', gestureEnabled: false }} />

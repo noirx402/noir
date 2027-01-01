@@ -32,7 +32,7 @@ try {
   await p.locator('input[type=password]').nth(0).fill('correct horse battery')
   await p.locator('input[type=password]').nth(1).fill('correct horse battery')
   await p.getByRole('button', { name: 'Create wallet' }).click()
-  await p.getByText('Connected sites').waitFor()
+  await p.getByText('Recent activity').waitFor()
 
   const dapp = await ctx.newPage()
   await dapp.goto(`http://localhost:${server.address().port}/`)
@@ -55,12 +55,12 @@ try {
     networkId: hash(Buffer.from(Networks.TESTNET)), nonce: xdr.Int64.fromString('1'), signatureExpirationLedger: 812345,
     invocation: new xdr.SorobanAuthorizedInvocation({
       function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(new xdr.InvokeContractArgs({
-        contractAddress: new Address('CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S').toScAddress(),
+        contractAddress: new Address('CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R').toScAddress(),
         functionName: 'claim', args: [new Address('CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC').toScVal(), new Address(ADDRESS).toScVal()],
       })), subInvocations: [],
     }),
   })).toXDR('base64')
   await approve((e) => window.noir.stellar.signAuthEntry(e), pre, 'sign-auth', 'Approve')
-  await p.reload(); await p.getByText('Connected sites').waitFor(); await p.waitForTimeout(3000)
+  await p.reload(); await p.getByText('Recent activity').waitFor(); await p.waitForTimeout(3000)
   await p.screenshot({ path: join(OUT, 'home.png') })
 } finally { await ctx.close(); server.close() }

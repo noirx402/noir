@@ -44,7 +44,7 @@ describe('vault', () => {
 
 describe('signing', () => {
   const kp = Keypair.random()
-  const contract = 'CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S'
+  const contract = 'CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R'
 
   const tx = () => new TransactionBuilder(new Account(kp.publicKey(), '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
     .addOperation(Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: '12.5' }))
@@ -301,7 +301,7 @@ describe('describing transactions', () => {
 
 describe('smart-wallet recipients', () => {
   const G = 'GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6'
-  const C = 'CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH'
+  const C = 'CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL'
   it('Send pays G and C addresses, and nothing else', () => {
     expect(isPayee(G)).toBe(true)
     expect(isPayee(` ${C} `)).toBe(true)

@@ -124,21 +124,67 @@ on every tap, for example `https://…/t?picc_data=<32 hex>&cmac=<16 hex>`:
 
 How Noir uses it:
 
-1. The merchant's phone reads the NDEF URL (`NFCTag.ndefUrl`) and puts
-   `{ picc, cmac }` into the signed payment request. It can't check the proof:
-   it has no keys.
-2. The owner's phone holds the card's two AES keys, the UID and the last counter
-   it accepted (secure storage `x402.sun.<hash>`). It decrypts, checks the MAC
-   and the UID, and requires the counter to be higher than the last one, so a
-   recorded or copied tap is refused. Only then does it consider paying.
-3. A card with SUN keys set **must** send a proof: a request without one is
-   refused.
+1. **Keys, diversified per card.** The owner's phone keeps one AES master key
+   and derives each card's keys from it and the card's UID with NXP AN10922
+   (`deriveCardKeys(master, uid)`: CMAC over `slot ‖ UID ‖ "NoirSUN"`, slot 0
+   app master key, 1 SDM Meta Read, 2 SDM File Read). A key read out of one
+   card says nothing about another card's keys. The keys never leave the
+   owner's phone; Noir's server never sees them (custody, see
+   [custody.md](custody.md)).
+2. **Registration.** The app records the detected model in `device_registry`
+   (`register_with_profile`). Once the card's tap proof is saved on the
+   owner's phone, the app calls `set_profile(sun: true)`.
+3. **The tap.** The merchant's phone reads the NDEF URL (`NFCTag.ndefUrl`) and
+   puts `{ picc, cmac }` into the signed payment request. It can't check the
+   proof: it has no keys.
+4. **The gateway (payment relay)** checks what it can without keys: it reads
+   `get_profile` and refuses a request with no proof for a SUN card
+   (`sun_required`, a UID copied onto a plain tag), and refuses a proof it has
+   already seen for that card (`sun_replayed`, kept 30 days). If it can't read
+   the registry it fails closed (`registry_unavailable`).
+5. **The owner's phone** holds the card's keys, UID and last accepted counter
+   (secure storage `x402.sun.<hash>`). It decrypts, checks the MAC and the UID,
+   and requires the counter to be higher than the last one. Only then does it
+   consider paying. A card with SUN keys set **must** send a proof.
 
-Code: `parseSunUrl` / `verifySun` in `@noirx402/agent-sdk` (`sdk/agent-sdk/src/sun.ts`),
-tested against the AN12196 example vector; the owner-side check is in
-`frontend/src/services/paymentRelay.ts`. Writing the SUN configuration to a
-blank 424 (ChangeFileSettings over ISO-DEP) is not in the app yet: set the card
-up with NXP's TagXplorer or TagWriter and enter its keys on the owner's phone.
+| Attack | Stopped by | Result |
+|--------|------------|--------|
+| Cloned card (copied UID, no keys) | phone: MAC check | `Tap proof didn’t verify` |
+| UID copied to a plain tag (no proof) | gateway `sun_required`, phone | refused |
+| Replayed tap (same proof again) | gateway `sun_replayed`, phone counter | refused |
+| Out-of-order tap (older counter) | phone counter | `Copied or replayed tap` |
+| Tampered proof (bit flipped) | phone: MAC/PICC check | `Tap proof didn’t verify` |
+
+All five are in the live run `deploy-evidence/week3-sun-testnet-20261229T084053Z.md`
+(`frontend/testnet/week3-sun.testnet.ts`), next to a genuine tap that paid
+on-chain, and in the unit tests (`sdk/agent-sdk/tests/unit.test.ts`,
+`sdk/noir-api/tests/relay.test.ts`).
+
+Code: `parseSunUrl`, `verifySun`, `diversifyKey`, `deriveCardKeys` and
+`makeSunMessage` (builds the message a card would, for tests and simulators)
+in `sdk/agent-sdk/src/sun.ts`, tested against the AN12196 SUN example and the
+AN10922 AES-128 diversification example. The owner-side check is in
+`frontend/src/services/paymentRelay.ts`, the relay's in
+`sdk/noir-api/src/relay.ts`.
+
+### Provisioning an NTAG 424 DNA (Testnet)
+
+Writing the SUN configuration from the app (ChangeKey and ChangeFileSettings
+over ISO-DEP) is not in the app yet. Until it is:
+
+1. Link the card in Noir as usual; it registers as `NTAG424_DNA`.
+2. Derive the card's keys from your master key and its UID
+   (`deriveCardKeys`), or pick two random AES-128 keys for a test card.
+3. In NXP TagXplorer or TagWriter: set key 0 (app master), key 1 (SDM Meta
+   Read) and key 2 (SDM File Read); enable SDM on the NDEF file with UID and
+   read-counter mirroring, the encrypted PICC data at `picc_data=` and the
+   MAC at `cmac=` in your URL.
+4. In Noir, open the card, **Tap proof**, enter keys 1 and 2, and tap the
+   card once. Noir checks the keys against that tap, saves them on the phone
+   and records `sun: true` on-chain.
+
+These are Testnet-only keys. Production key management (an HSM or similar)
+is out of scope for this sprint.
 
 ## Not supported
 

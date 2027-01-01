@@ -197,7 +197,7 @@ describe('payments waiting to be claimed', () => {
     vi.restoreAllMocks()
     const { nativeToScVal } = await import('@stellar/stellar-sdk')
     const { AppConfig } = await import('@/constants/config')
-    vi.spyOn(AppConfig.stellar, 'paymentEscrowContract', 'get').mockReturnValue('CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S')
+    vi.spyOn(AppConfig.stellar, 'paymentEscrowContract', 'get').mockReturnValue('CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R')
     svc.readContract.mockResolvedValueOnce(nativeToScVal(25_0000000n, { type: 'i128' }))
     const shop = 'GCKALDC3ID3CZ5OMS445IMSHXM2JLK6QGUESLKBWDO4GLDFA2J55MQUW'
     expect(await x402.getPendingBalance(shop, undefined, USDC)).toBe(25_0000000)

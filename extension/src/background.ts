@@ -12,7 +12,7 @@ import { open, seal, type SealedVault } from './shared/vault'
 import { afterFailure, NO_ATTEMPTS, waitMessage, type Attempts } from './shared/guard'
 import { NETWORKS, type NetworkId } from './shared/networks'
 import { signAuthEntry, signMessage, signTransaction, SigningError } from './shared/signing'
-import { Noir } from './shared/noir'
+import { Noir, assertShownAgent } from './shared/noir'
 import { money, moneyList, tokenInfo } from './shared/tokens'
 import {
   AUTO_LOCK_CHOICES, ERR, type ApprovalKind, type DappRequest, type DappResponse, type Job, type PendingApproval, type UiMessage, type WalletError,
@@ -388,6 +388,8 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
           const own = await n.ownership(msg.deviceHash, kp.publicKey()).catch(() => null)
           if (own?.status !== 'mine' || !own.active) throw e
           await saveLabel()
+          const listed = await n.policy(msg.deviceHash).catch(() => null)
+          if (listed && listed.agent !== own.agent) throw new Error(`${msg.label} is registered, but Stellar still lists limits for another agent. Unlink the card, then link it again.`)
           throw new Error(`${msg.label} is registered but its limits aren’t set yet, so it can’t pay. Open it in Cards and set its limits to finish. (${(e as Error).message})`)
         }
         await saveLabel()
@@ -412,6 +414,7 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
       return job(`Add ${xlm(msg.amount)} for network fees`, async () => {
         const { agent } = await n.card(msg.deviceHash, kp.publicKey())
         if (!agent) throw new Error('This card has no agent.')
+        assertShownAgent(agent, msg.agent)
         return { hash: await n.topUpAgent(kp, agent, msg.amount), message: `Sent ${xlm(msg.amount)} to the card’s agent for network fees.` }
       })
     }
@@ -426,7 +429,7 @@ async function handleWrite(msg: UiMessage): Promise<unknown> {
     case 'setPolicy': {
       const { kp } = await keys()
       const n = await noir()
-      return job('Update card limits', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.perPayment, msg.expiryDays, msg.daily, msg.unit), message: 'The card’s limits are updated.' }))
+      return job('Update card limits', async () => ({ hash: await n.setPolicy(kp, msg.deviceHash, msg.perPayment, msg.expiryDays, msg.daily, msg.unit, msg.agent), message: 'The card’s limits are updated.' }))
     }
     case 'freezeCard': {
       const { kp } = await keys()

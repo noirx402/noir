@@ -11,7 +11,7 @@
  * In Noir the keys stay on the owner's phone and this check runs there
  * (issue Sensitive 2): Noir's server never sees a card key.
  */
-import { cbc, cmac } from '@noble/ciphers/aes.js'
+import { cbc, cmac, ecb } from '@noble/ciphers/aes.js'
 import { fromHex, toHex } from './bytes.js'
 
 export interface SunKeys {
@@ -67,6 +67,86 @@ export function verifySun(
 
   const uidHex = toHex(uid)
   if (opts.expectedUid && opts.expectedUid.replace(/[^0-9a-f]/gi, '').toLowerCase() !== uidHex) return { ok: false, reason: 'uid_mismatch' }
-  if (opts.lastCounter !== undefined && counter <= opts.lastCounter) return { ok: false, reason: 'replayed' }
+  // `!(a > b)` rather than `a <= b`: a lastCounter that isn't a number accepts nothing.
+  if (opts.lastCounter !== undefined && !(counter > opts.lastCounter)) return { ok: false, reason: 'replayed' }
   return { ok: true, uid: uidHex, counter }
+}
+
+const dbl = (b: Uint8Array) => {
+  const out = new Uint8Array(16)
+  for (let i = 0; i < 16; i++) out[i] = ((b[i] << 1) | (i < 15 ? b[i + 1] >> 7 : 0)) & 0xff
+  if (b[0] & 0x80) out[15] ^= 0x87
+  return out
+}
+
+/**
+ * NXP AN10922 AES-128 key diversification: a card key derived from a master
+ * key and the card's own data (`input`: 1–31 bytes, typically UID ‖ AID ‖
+ * system identifier). The result is CMAC(master, 0x01 ‖ input), with the
+ * message always padded to 32 bytes as AN10922 §2.2 requires.
+ *
+ * One master key then serves every card, and a key read out of one card says
+ * nothing about another card's keys.
+ */
+export function diversifyKey(masterKeyHex: string, input: Uint8Array): string {
+  if (input.length < 1 || input.length > 31) throw new Error('Diversification input must be 1 to 31 bytes.')
+  const k = key16(masterKeyHex)
+  const L = ecb(k, { disablePadding: true }).encrypt(new Uint8Array(16))
+  const k1 = dbl(L)
+  const d = new Uint8Array(32)
+  d[0] = 0x01
+  d.set(input, 1)
+  const padded = input.length + 1 < 32
+  if (padded) d[input.length + 1] = 0x80
+  const sub = padded ? dbl(k1) : k1
+  for (let i = 0; i < 16; i++) d[16 + i] ^= sub[i]
+  const mac = cbc(k, new Uint8Array(16), { disablePadding: true }).encrypt(d)
+  return toHex(mac.slice(16, 32))
+}
+
+/** NTAG 424 DNA key slots Noir sets up for SUN. */
+export const SUN_KEY_SLOTS = { appMaster: 0, metaRead: 1, fileRead: 2 } as const
+
+/** System identifier mixed into every Noir card key ("NoirSUN"). */
+const NOIR_SYSTEM_ID = new TextEncoder().encode('NoirSUN')
+
+/**
+ * Per-card keys for an NTAG 424 DNA, all diversified from one master key and
+ * the card's 7-byte UID (AN10922 input: slot ‖ UID ‖ "NoirSUN"). The master
+ * key is generated and kept on the owner's phone; Noir's server never sees it.
+ */
+export function deriveCardKeys(masterKeyHex: string, uidHex: string): SunKeys & { appMasterKey: string } {
+  const uid = fromHex(uidHex.replace(/[^0-9a-f]/gi, ''))
+  if (uid.length !== 7) throw new Error('An NTAG 424 DNA UID is 7 bytes (14 hex characters).')
+  const input = (slot: number) => new Uint8Array([slot, ...uid, ...NOIR_SYSTEM_ID])
+  return {
+    appMasterKey: diversifyKey(masterKeyHex, input(SUN_KEY_SLOTS.appMaster)),
+    metaReadKey: diversifyKey(masterKeyHex, input(SUN_KEY_SLOTS.metaRead)),
+    fileReadKey: diversifyKey(masterKeyHex, input(SUN_KEY_SLOTS.fileRead)),
+  }
+}
+
+/**
+ * Builds the SUN message a card with these keys would write for `uid` at tap
+ * `counter` (the inverse of `verifySun`). For tests, the security matrix and
+ * simulators: a real card makes these itself. `pad` fills PICC bytes 11–15,
+ * which a real card randomizes; pass fixed bytes for a reproducible message.
+ */
+export function makeSunMessage(keys: SunKeys, uidHex: string, counter: number, pad: Uint8Array = randomPad()): { picc: string; cmac: string } {
+  const uid = fromHex(uidHex.replace(/[^0-9a-f]/gi, ''))
+  if (uid.length !== 7) throw new Error('An NTAG 424 DNA UID is 7 bytes (14 hex characters).')
+  if (!Number.isInteger(counter) || counter < 0 || counter > 0xffffff) throw new Error('The tap counter is 3 bytes.')
+  if (pad.length !== 5) throw new Error('pad is 5 bytes.')
+  const ctr = new Uint8Array([counter & 0xff, (counter >> 8) & 0xff, (counter >> 16) & 0xff])
+  const plain = new Uint8Array([0xc7, ...uid, ...ctr, ...pad])
+  const picc = cbc(key16(keys.metaReadKey), new Uint8Array(16), { disablePadding: true }).encrypt(plain)
+  const sv2 = new Uint8Array([0x3c, 0xc3, 0x00, 0x01, 0x00, 0x80, ...uid, ...ctr])
+  const full = cmac(new Uint8Array(0), cmac(sv2, key16(keys.fileReadKey)))
+  return { picc: toHex(picc), cmac: toHex(full.filter((_, i) => i % 2 === 1)) }
+}
+
+function randomPad(): Uint8Array {
+  const b = new Uint8Array(5)
+  globalThis.crypto.getRandomValues(b)
+  return b
 }

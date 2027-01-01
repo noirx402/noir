@@ -7,7 +7,9 @@
  *    check: the phone signs with its own passphrase, which binds the signature);
  *  - every operation pays Gaian's deposit address, and only in the agreed
  *    token (a plain payment of exactly the order amount, or a path payment
- *    that delivers exactly that amount and spends no more than sendMax);
+ *    that delivers exactly that amount);
+ *  - together they can't take more than the user confirmed: the order amount
+ *    when paying in the settlement token, sendMax when paying in XLM;
  *  - nothing else: no trustline, signer, merge or data changes;
  *  - the fee is sane and the memo is the order's.
  *
@@ -83,6 +85,8 @@ export function checkGaianTransaction(xdrB64: string, e: ExpectedGaianPayment): 
   const want = units(e.settlementAmount)
   let delivered = 0n
   let spend = 0n
+  /** The most all operations together can take from the wallet. */
+  let most = 0n
   for (const op of tx.operations as any[]) {
     if (op.source && op.source !== e.wallet) throw new GaianTxRefused('an operation spends from another account')
     if (op.type === 'payment') {
@@ -92,18 +96,22 @@ export function checkGaianTransaction(xdrB64: string, e: ExpectedGaianPayment): 
       if (!isAsset(op.asset, e.source)) throw new GaianTxRefused('it spends a token you didn’t choose')
       delivered += units(op.amount)
       spend += units(op.amount)
+      most += units(op.amount)
     } else if (op.type === 'pathPaymentStrictReceive') {
       if (op.destination !== e.depositAddress) throw new GaianTxRefused('it pays someone other than Gaian’s deposit address')
       if (!isAsset(op.destAsset, e.settlement)) throw new GaianTxRefused(`it delivers ${op.destAsset.getCode?.() ?? 'XLM'}, not ${e.settlement.code}`)
       if (!isAsset(op.sendAsset, e.source)) throw new GaianTxRefused('it spends a token you didn’t choose')
-      if (e.sendMax !== undefined && units(op.sendMax) > units(e.sendMax)) throw new GaianTxRefused('it may spend more than the quote')
       delivered += units(op.destAmount)
       spend += units(op.sendMax)
+      // Nothing is traded when every token on the way is the same one, so exactly destAmount leaves.
+      const noTrade = [op.sendAsset, ...op.path].every((a: Asset) => a.equals(op.destAsset))
+      most += units(noTrade ? op.destAmount : op.sendMax)
     } else {
       throw new GaianTxRefused(`it contains a "${op.type}" operation`)
     }
   }
   if (delivered !== want) throw new GaianTxRefused(`it pays ${fmt(delivered)} ${e.settlement.code}, not ${e.settlementAmount}`)
+  if (most > units(e.source === 'XLM' ? e.sendMax! : e.settlementAmount)) throw new GaianTxRefused('it may spend more than the quote')
   return {
     spend: fmt(spend),
     spendAsset: e.source === 'XLM' ? 'XLM' : e.source.code,

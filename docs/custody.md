@@ -32,10 +32,11 @@ SEP-5 wallet.
    `agent_registry.register_agent`, both signed by the owner's wallet key.
 2. The owner funds that card's escrow: `payment_escrow.fund_escrow`, signed by
    the owner.
-3. On a tap, the card's **agent key** signs `payment_escrow.authorize`. The
+3. On a tap, the card's **agent key** signs `payment_escrow.pay`. The
    contract checks the agent, the policy and an increasing nonce before it
    moves anything.
-4. The merchant claims with their own key: `payment_escrow.claim`.
+4. The money goes straight to the payee. Only a payment made with `authorize`
+   needs a claim, signed with the merchant's own key: `payment_escrow.claim`.
 5. Revoking returns the card's whole escrow to the owner:
    `payment_escrow.sweep_on_revoke`, signed by the owner.
 
@@ -55,26 +56,82 @@ card's UID.
 3. The owner's phone checks the merchant's signature, the network, the expiry,
    that it never saw the nonce, the tap proof (424 cards), and the on-chain
    policy, daily limit and balance. The owner approves on the phone, with one
-   exception: an NTAG 424 card whose tap proof just verified as new pays
-   without asking at or under its auto-approve amount (default 5 XLM). A plain
-   NTAG213 card sends the same ID on every tap, so its ID alone never pays:
-   every request for it needs the owner's yes. No answer before the request
-   expires means no payment.
-4. It pays with `payment_escrow.authorize`, signed by the agent key, so the
+   exception. The phone pays without asking when all three are true:
+   - the card is an NTAG 424 whose tap proof just verified as new;
+   - the amount is at or under the card's auto-approve amount (default 5, in
+     the card's token; the owner can change it or set it to always ask);
+   - the owner has approved a payment to this payee address before.
+
+   A plain NTAG213 card sends the same ID on every tap, so its ID alone never
+   pays: every request for it needs the owner's yes. No answer before the
+   request expires means no payment.
+
+   **A card with a PIN** works like a debit card at a shop's terminal instead
+   (see [Card PIN](#card-pin) below): the right PIN is the approval, and the
+   owner's phone pays without asking.
+4. It pays with `payment_escrow.pay`, signed by the agent key, so the
    contract enforces the same policy and daily limit again, and tells the relay
    the transaction hash. The merchant can check the hash on-chain.
 
 The relay is `sdk/noir-api` (`/v1/relay/*`). It stores signed requests in
-memory for about a minute. It can drop or delay a request, but it can't create
-one (no merchant key), change one (the signature breaks), or fake a payment
-(the hash is on-chain).
+memory for about a minute, and it can drop or delay one. It holds no merchant
+key: every request is signed by the address it pays, and that signature covers
+the network, card, payee, token, amount, nonce, times, shop name and tap
+proof, so changing any of them breaks it. Any wallet can be a payee, and the
+shop name is only what the payee typed. So when the owner's phone asks, it
+shows the payee address and the amount, and it always asks about a payee the
+owner hasn't approved before. The relay can't fake a payment either: the
+merchant's phone looks the hash up on-chain.
+
+### Card PIN
+
+The owner sets a 4–6 digit PIN for a card on their own phone (card → **Card
+PIN**). From then on, the phone the card is tapped on is the shop's terminal
+and the owner's phone is the card's bank:
+
+1. The tapped phone reads the card. The cardholder types the PIN on that
+   phone.
+2. The tapped phone reads the card's agent key (public) from `agent_registry`
+   and seals the PIN to it: X25519 with a new key each time, HKDF-SHA256,
+   XChaCha20-Poly1305. The payment request's signed bytes are the cipher's
+   associated data, so the sealed PIN opens only with that exact request. It
+   can't be moved to another payee, amount or request. The PIN is padded to 6
+   digits, so its length doesn't show. The sealed PIN goes to the relay next
+   to the signed request (`pin: { v, epk, nonce, ct }`).
+3. The owner's phone opens it with the agent key and checks it against a salted
+   argon2id hash (same settings as the wallet password), kept in the phone's
+   secure storage. The relay, Noir and anyone who reads the card never see the
+   PIN or its hash.
+4. With the right PIN it pays at once with `payment_escrow.pay`, after the same
+   request, tap-proof and policy checks as above. A request over a limit is
+   refused before the PIN is checked, so it costs no try.
+5. Each wrong PIN is final for its request. Three wrong PINs in a row lock the
+   card: every tap is refused, even with the right PIN, and the owner gets a
+   notification. A new PIN unlocks it.
+6. The tapped phone looks the transaction up on-chain and shows the payment as
+   received and confirmed only when it is a successful `pay` (or `authorize`)
+   of this amount, token and card to this payee.
+
+A card linked on the phone taking the payment checks its PIN on that phone.
+A card with no PIN yet works as before: its owner approves each tap.
+
+What a PIN doesn't stop: anyone who reads the card's ID can send guesses, one
+per request, so the lock can be used to lock someone's card (not to spend
+from it). The tapped phone sees the PIN as it is typed, as a shop's terminal
+does. The contracts are unchanged: the PIN is checked by the phone that holds
+the agent key, and Stellar still enforces the per-payment and daily limits.
 
 ### Freezing a card
 
 Freeze revokes the card's agent on-chain (`agent_registry.revoke_agent`, signed
 by the owner), so the next tap is refused by the contract; the card's balance
-stays where it is. Unfreeze registers the policy again. The app also sends a
-notification for every `payment_escrow` `authorize` from the owner's cards.
+stays where it is. Unfreeze registers the policy again, with the same card key.
+The app also sends a notification for every `payment_escrow` `authorize` from
+the owner's cards.
+
+If someone may have copied the card's key, don't unfreeze it: unlink the card
+and link it again, which gives it a new key. After a lost phone, link your
+cards under a wallet with a new recovery phrase.
 
 ## Noir's hosted gateway
 
@@ -139,8 +196,8 @@ this page.
 ## Done for the non-custodial review (2026-12-21)
 
 - Paying from a card linked on another phone: merchant-signed request with a
-  nonce and expiry; the owner's phone signs, confirming above an auto-approve
-  amount.
+  nonce and expiry; the owner's phone signs, and asks first except in the one
+  case [above](#a-card-tapped-on-someone-elses-phone).
 - A daily spending limit in `AgentPolicy`, enforced by `payment_escrow`
   (needs the contract redeploy to be live).
 - Freezing a card in one tap, a notification for every payment, and the cap,

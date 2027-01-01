@@ -5,7 +5,7 @@
 # Noir Wallet
 
 **Contactless payments powered by Stellar**<br>
-Tap any NFC tag, RFID sticker, or wearable to pay — no app opens, no confirmation, just go.
+Tap any NFC tag, RFID sticker, or wearable to pay. Your phone asks first, except for small NTAG 424 taps to payees you've approved before.
 
 [![Stellar](https://img.shields.io/badge/Stellar-testnet-blue?logo=stellar&logoColor=white)](https://stellar.expert/explorer/testnet)
 [![Soroban](https://img.shields.io/badge/Soroban-3%20contracts-blueviolet)](backend/contracts/)
@@ -51,7 +51,7 @@ Tap any NFC tag, RFID sticker, or wearable to pay — no app opens, no confirmat
 
 ## Project Description
 
-Noir Wallet implements the **x402 protocol** — a zero-interaction payment flow where the wallet is debited immediately upon hardware tap. The user never unlocks their phone, opens an app, or confirms a transaction. The payment terminal reads the device UID, resolves the linked Stellar wallet, and executes the transfer in under 2 seconds.
+Noir Wallet implements the **x402 protocol**: a tap pays from the card's own balance, within limits the owner set on-chain. When a card is tapped on someone else's phone, the owner's phone signs the payment. It pays without asking when three things are true: the card is an NTAG 424 that just proved a fresh tap, the amount is within the owner's no-question limit, and the owner has approved this payee before. It asks about every other tap ([how a card pays](docs/custody.md#how-a-card-pays)).
 
 Built for high-throughput environments: transit turnstiles, campus canteens, event gates, and retail checkout.
 
@@ -65,8 +65,8 @@ A world where:
 
 ## Key Features
 
-- **Zero-Interaction Payments**: Tap any RFID sticker, NFC card, or wearable to pay instantly
-- **x402 Protocol**: A tap pays from the card's escrow within its on-chain policy; small taps need no confirmation, larger ones are approved on the owner's phone
+- **Tap to Pay**: Tap any RFID sticker, NFC card, or wearable to pay
+- **x402 Protocol**: A tap pays from the card's escrow within its on-chain policy; small NTAG 424 taps to a payee approved before need no confirmation, others are approved on the owner's phone
 - **Stellar-Powered**: Fast, low-cost settlement via the Stellar network
 - **Multi-token wallet**: Hold, send and receive any Stellar token (USDC, EURC or any issuer) next to XLM; the issuer's domain is shown before you add one
 - **Soroban Smart Contracts**: `device_registry` for hardware-to-wallet mapping
@@ -134,9 +134,9 @@ Mobile App / POS Terminal
 
 | Contract | ID | WASM SHA-256 | Explorer |
 |----------|----|--------------|----------|
-| device_registry | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` | `a82859b5…f4fbe3` | [view](https://stellar.expert/explorer/testnet/contract/CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH) |
-| agent_registry | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` | `e846ef80…8f7a75` | [view](https://stellar.expert/explorer/testnet/contract/CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ) |
-| payment_escrow | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` | `1c05ec21…7a573a` | [view](https://stellar.expert/explorer/testnet/contract/CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S) |
+| device_registry | `CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL` | `259ddbb0…b6a220` | [view](https://stellar.expert/explorer/testnet/contract/CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL) |
+| agent_registry | `CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG` | `e846ef80…8f7a75` | [view](https://stellar.expert/explorer/testnet/contract/CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG) |
+| payment_escrow | `CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R` | `1c05ec21…7a573a` | [view](https://stellar.expert/explorer/testnet/contract/CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R) |
 
 > **About redeployment:** each `./scripts/redeploy-contracts.sh` run deploys **fresh contract instances**, so every deploy produces **new contract IDs** — a redeploy is a clean slate, not an in-place upgrade (prior on-chain state on the old instances is abandoned). The script writes the authoritative IDs, WASM hashes, and init args to a timestamped evidence file in [`deploy-evidence/`](deploy-evidence/), and when run with `UPDATE_ENV=1` it also patches `frontend/.env`. The IDs above are from the latest run ([`deploy-evidence/deploy-testnet-20261222T070907Z.md`](deploy-evidence/deploy-testnet-20261222T070907Z.md)); explorer captures of all three contracts are in [`docs/Evidence/week4-security/`](docs/Evidence/week4-security/README.md), earlier screenshots in [`docs/Evidence/`](docs/Evidence/README.md).
 
@@ -305,9 +305,9 @@ Copy `.env.example` to `.env` and configure:
 
 | Variable | Description | Current Value |
 |----------|-------------|---------------|
-| `EXPO_PUBLIC_DEVICE_REGISTRY_CONTRACT` | Soroban device registry contract ID | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` |
-| `EXPO_PUBLIC_AGENT_REGISTRY_CONTRACT` | Soroban agent registry contract ID | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` |
-| `EXPO_PUBLIC_PAYMENT_ESCROW_CONTRACT` | Soroban payment escrow contract ID | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` |
+| `EXPO_PUBLIC_DEVICE_REGISTRY_CONTRACT` | Soroban device registry contract ID | `CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL` |
+| `EXPO_PUBLIC_AGENT_REGISTRY_CONTRACT` | Soroban agent registry contract ID | `CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG` |
+| `EXPO_PUBLIC_PAYMENT_ESCROW_CONTRACT` | Soroban payment escrow contract ID | `CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R` |
 | `EXPO_PUBLIC_ISSUER_ADDRESS` | Asset issuer address | (configure per deployment) |
 | `EXPO_PUBLIC_TERMINAL_ID` | x402 Terminal ID | (optional) |
 

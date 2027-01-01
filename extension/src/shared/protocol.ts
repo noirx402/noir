@@ -72,10 +72,10 @@ export type UiMessage =
   | { type: 'linkCard'; deviceHash: string; label: string; unit: Unit; perPayment: number; expiryDays: number; daily: number }
   | { type: 'setCardLabel'; deviceHash: string; label: string }
   | { type: 'fundEscrow' | 'withdrawEscrow'; deviceHash: string; amount: number; token: string }
-  /** XLM for the agent's network fees. */
-  | { type: 'topUpAgent'; deviceHash: string; amount: number }
+  /** XLM for the agent's network fees. `agent` is the one the user was shown, here and in setPolicy. */
+  | { type: 'topUpAgent'; deviceHash: string; agent: string; amount: number }
   | { type: 'addUsdc' }
-  | { type: 'setPolicy'; deviceHash: string; unit?: Unit; perPayment: number; expiryDays: number; daily: number }
+  | { type: 'setPolicy'; deviceHash: string; agent: string; unit?: Unit; perPayment: number; expiryDays: number; daily: number }
   | { type: 'freezeCard'; deviceHash: string }
   | { type: 'unlinkCard'; deviceHash: string }
   | { type: 'charge'; deviceHash: string; amount: number; unit: Unit }

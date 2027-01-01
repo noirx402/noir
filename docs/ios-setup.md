@@ -35,7 +35,7 @@ The recovery phrase, wallet secret and each card's agent secret are stored in th
 
 The `expo-secure-store` default (`WHEN_UNLOCKED`) can be restored from an encrypted backup, and overwriting an existing item keeps its old setting. A secret saved by an older build is therefore moved once, the first time it is read: it is deleted, written again device-only and read back. If any step fails, the original is put back and the move is tried again on the next read, so a wallet is never lost. Tests: [`frontend/tests/24-ios-keychain.test.ts`](../frontend/tests/24-ios-keychain.test.ts).
 
-The wallet password unlocks the app. Face ID is an opt-in toggle in **Settings → Phone lock** (`NSFaceIDUsageDescription` is set by the `expo-local-authentication` plugin in `app.json`).
+The wallet password unlocks the app, and so does phone unlock (Face ID, Touch ID or the passcode). Phone unlock is on by default and can be turned off in **Settings → Unlock & auto-lock → Phone unlock** (`NSFaceIDUsageDescription` is set by the `expo-local-authentication` plugin in `app.json`).
 
 ## Reading NTAG213, NTAG215 and NTAG216 on iOS
 

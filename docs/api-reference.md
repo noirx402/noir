@@ -79,12 +79,14 @@ await noir.claim({ merchant: merchantSigner, token: asset })
 |------|---------|
 | Reads | `getPolicy`, `getDeviceOwner`, `listDevices`, `getEscrowBalance`, `getPendingBalance`, `checkPayment` |
 | Writes | `authorizePayment`, `claim`, `execute(signer, { kind: 'registerAgent' \| 'revokeAgent' \| 'fundEscrow' \| 'defundEscrow' \| … })` |
-| Split signing | `prepare(source, op)` → sign elsewhere → `submit(signedXdr)` |
+| Split signing | `prepare(source, op)` → the signer runs `checkPrepared(xdr, { source, op, networkPassphrase, contracts })` with its own values (SDK 0.6.0 and later) and signs → `submit(signedXdr)` |
 | Signers | `keypairSigner(secret)`, `walletSigner(kit, address)` (any SEP-43 wallet), `noirExtensionSigner()` |
 | Amounts | `toStroops('1.5')`, `fromStroops(15000000n)` (exact, no floats) |
-| Events | `watch({ types, merchant?, deviceHash?, onEvent })`, `pastEvents(fromLedger)`: `device.*`, `agent.*`, `escrow.funded/defunded/swept`, `payment.authorized/claimed` |
+| Events | `watch({ types, merchant?, deviceHash?, token?, onEvent })` (`token` from SDK 0.6.0), `pastEvents(fromLedger)`: `device.*`, `agent.*`, `escrow.funded/defunded/swept`, `payment.authorized/claimed/paid`. Escrow and payment events carry `token` |
 | Webhooks | `startWebhookRelay(noir, { url, secret, … })`, `verifyWebhookSignature(secret, rawBody, header)` (HMAC-SHA256, 5-minute replay window) |
 | Networks | `new NoirAgentClient({ network: { rpcUrl, networkPassphrase, contracts } })` for your own deploy |
+
+**Before you mark an order paid,** listen for both `payment.authorized` (payee in `merchant`) and `payment.paid` (payee in `recipient`, which the `merchant` filter doesn't match), and check the payee, the `token`, the exact `amount` and that you haven't handled the event `id` before. The same goes for webhooks. Handler: [`sdk/agent-sdk/README.md`](../sdk/agent-sdk/README.md#events).
 
 Contract refusals throw `NoirContractError` with the contract's error name (`AgentNotAuthorized`, `DuplicateAuth`, …). Runnable examples: [`sdk/agent-sdk/examples/`](../sdk/agent-sdk/examples/).
 
@@ -92,7 +94,7 @@ Contract refusals throw `NoirContractError` with the contract's error name (`Age
 
 ## REST gateway (`sdk/noir-api`)
 
-A self-hosted, **non-custodial** HTTP gateway. Writes are `prepare` (unsigned XDR) → the caller signs → `submit`.
+A self-hosted, **non-custodial** HTTP gateway. Writes are `prepare` (unsigned XDR) → the caller checks it against its own operation (`checkPrepared`, SDK 0.6.0 and later) and signs → `submit`.
 
 ```bash
 cd sdk/noir-api

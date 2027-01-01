@@ -5,12 +5,13 @@ import { popup } from '@/components/popup/Popup'
 import { PressableScale } from '@/components/brand/PressableScale'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter, useLocalSearchParams } from 'expo-router'
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import * as Haptics from 'expo-haptics'
 import { useAppStore } from '@/store/useAppStore'
 import { Keypair } from '@stellar/stellar-sdk/axios'
-import { x402, buildAgentPolicy, tokenLabel, defaultCardPolicy, CARD_LIMITS, DeviceOwnedByOtherWalletError, type CardTokenChoice } from '@/domain/x402'
-import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS } from '@/services/paymentRelay'
+import { x402, limitsToSave, tokenLabel, defaultCardPolicy, CARD_LIMITS, DeviceOwnedByOtherWalletError, type CardTokenChoice } from '@/domain/x402'
+import { getAutoApprove, setAutoApprove, relayConfigured, STROOPS, cardPin } from '@/services/paymentRelay'
+import type { PinStatus } from '@/lib/cardPin'
 import { Segmented } from '@/components/ui/Segmented'
 import type { AgentWallet, OnChainAgentPolicy, AgentChainStatus } from '@/domain/x402'
 import { usdStablecoins } from '@/domain/assets'
@@ -24,7 +25,7 @@ import { logger } from '@/lib/logger'
 import { useHorizonPayments } from '@/hooks/useHorizonPayments'
 import { ProcessingOverlay } from '@/components/flow/ProcessingOverlay'
 import { openReceipt } from '@/lib/receipt'
-import { formatAmount, shortAddress } from '@/lib/txFormat'
+import { formatAmount, formatLimit, shortAddress } from '@/lib/txFormat'
 import { humanizeStellarError } from '@/lib/stellarErrors'
 import { spendableBalance } from '@/lib/stellarAccount'
 import { stellarService } from '@/services/stellar-service'
@@ -65,6 +66,7 @@ export function AgentDetailScreen() {
   const [policy, setPolicy] = useState<OnChainAgentPolicy | null>(null)
   const [dailyLeft, setDailyLeft] = useState<{ remaining: bigint | null; resetsAt: Date | null } | null>(null)
   const [autoApprove, setAutoApproveState] = useState<bigint | null>(null)
+  const [pinStatus, setPinStatus] = useState<PinStatus | null>(null)
   const [limitsBusy, setLimitsBusy] = useState<null | 'freeze' | 'save'>(null)
 
   const device = devices.find((d) => d.id === id) ?? null
@@ -74,6 +76,11 @@ export function AgentDetailScreen() {
   const authorized = chainStatus === 'active'
   // Frozen from this phone: Unfreeze is the way back (it re-applies limits), not a bare Authorize.
   const [frozenByOwner, setFrozenByOwner] = useState(false)
+  // Read again on return from the PIN screen.
+  const deviceHash = device?.deviceUidHash
+  useFocusEffect(useCallback(() => {
+    if (deviceHash) cardPin.status(deviceHash).then(setPinStatus, () => setPinStatus(null))
+  }, [deviceHash]))
   useEffect(() => {
     if (device) x402.isFrozen(device.deviceUidHash).then(setFrozenByOwner, () => {})
   }, [device, chainStatus])
@@ -199,14 +206,8 @@ export function AgentDetailScreen() {
       await loadAgent()
       setToast({ visible: true, type: 'success', title: 'Card authorized', message: 'It can pay as soon as it has a balance.' })
     } catch (e: any) {
-      const msg = e?.message ?? ''
-      // x402 already treats AlreadyRegistered as success; #4 from agent_registry
-      // is InvalidPolicy, so only #3 / the named error mean "already on-chain".
-      if (msg.includes('AlreadyRegistered') || msg.includes('Error(Contract, #3)')) {
-        setToast({ visible: true, type: 'info', title: 'Already authorized', message: 'This card was already registered on Stellar.' })
-      } else {
-        setToast({ visible: true, type: 'error', title: 'Couldn’t authorize the card', message: e instanceof DeviceOwnedByOtherWalletError ? e.message : describeContractError('agent_registry', e) })
-      }
+      // x402 already treats this card's own agent being registered as success.
+      setToast({ visible: true, type: 'error', title: 'Couldn’t authorize the card', message: e instanceof DeviceOwnedByOtherWalletError ? e.message : describeContractError('agent_registry', e) })
     } finally {
       setRegistering(false)
     }
@@ -316,14 +317,10 @@ export function AgentDetailScreen() {
     if (!device || limitsBusy) return
     const agentPub = agent?.publicKey ?? device.agentPublicKey
     if (!agentPub) return
-    const daily = dailyChoice === 'keep' ? Number((policy?.dailyCapStroops ?? 0n) / 100_000n) / 100 : Number(dailyChoice)
     // Dollar stablecoins share the USDC limits; XLM has its own.
     const choice: CardTokenChoice = (switching ? tokenChoice : unit) === 'XLM' ? 'XLM' : 'USDC'
-    const perPayment = perChoice !== 'keep' ? Number(perChoice)
-      : policy && !switching ? Number(policy.maxAmountStroops / 100_000n) / 100 : CARD_LIMITS[choice].perPayment
-    const dailyFinal = switching && dailyChoice === 'keep' ? CARD_LIMITS[choice].daily : daily
     const next = {
-      ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: dailyFinal, expiryDays: 0 }),
+      ...limitsToSave({ policy, perChoice, dailyChoice, switching, defaults: CARD_LIMITS[choice] }),
       ...(switching && switchTo ? { token: defaultCardPolicy(switchTo.issuer ? { code: switchTo.code, issuer: switchTo.issuer } : 'XLM').token } : {}),
     }
     const shownUnit = switching ? tokenChoice : unit
@@ -333,8 +330,8 @@ export function AgentDetailScreen() {
       icon: 'shield-checkmark-outline',
       details: [
         ...(switching ? [{ label: 'Pays with', value: `${unit} → ${tokenChoice}` }] : []),
-        { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(next.maxAmountStroops)} ${shownUnit}` },
-        { label: 'Daily limit', value: next.dailyCapStroops ? `${xlmOf(next.dailyCapStroops)} ${shownUnit}` : 'None', emphasis: true },
+        { label: 'Per payment', value: next.maxAmountStroops === 0n ? 'No limit' : `${formatLimit(next.maxAmountStroops)} ${shownUnit}` },
+        { label: 'Daily limit', value: next.dailyCapStroops ? `${formatLimit(next.dailyCapStroops)} ${shownUnit}` : 'None', emphasis: true },
       ],
       confirmLabel: frozen ? 'Unfreeze' : 'Save limits',
     })
@@ -459,9 +456,9 @@ export function AgentDetailScreen() {
   const balanceXlm = totalCents == null ? '—' : formatAmount(totalCents)
   const limitText = policy === null ? '—'
     : policy.maxAmountStroops === 0n ? 'No limit'
-    : `${formatAmount(Number(policy.maxAmountStroops / 100_000n))} ${unit}`
+    : `${formatLimit(policy.maxAmountStroops)} ${unit}`
   const xlmOf = (v: bigint) => formatAmount(Number(v / 100_000n))
-  const dailyText = policy === null ? '—' : policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} ${unit}`
+  const dailyText = policy === null ? '—' : policy.dailyCapStroops === 0n ? 'None' : `${formatLimit(policy.dailyCapStroops)} ${unit}`
   const leftText = !dailyLeft || dailyLeft.remaining === null ? null
     : `${xlmOf(dailyLeft.remaining)} ${unit} · resets ${dailyLeft.resetsAt?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? ''}`
   const statusText = chainStatus === null ? 'Checking Stellar…'
@@ -555,6 +552,26 @@ export function AgentDetailScreen() {
           </Group>
         )}
 
+        {device.agentPublicKey && (
+          <Group
+            header="Card PIN"
+            footer={pinStatus?.locked
+              ? 'Locked after too many wrong PINs. Nothing was paid. Set a new PIN to use the card again.'
+              : pinStatus?.set
+                ? 'Whoever taps this card types its PIN on the phone they tap, like a debit card at a shop. This phone checks it and pays.'
+                : 'Without a PIN, you approve each tap on another phone here. With one, the right PIN pays on its own.'}
+          >
+            <GroupRow
+              icon={pinStatus?.locked ? 'lock-closed' : 'keypad-outline'}
+              title={pinStatus?.set ? 'Change PIN' : 'Set a PIN'}
+              value={pinStatus == null ? '—' : pinStatus.locked ? 'Locked' : pinStatus.set ? 'On' : 'Not set'}
+              chevron
+              last
+              onPress={() => router.push({ pathname: '/card-pin/[id]', params: { id: device.id } })}
+            />
+          </Group>
+        )}
+
         <Group header="Spending limits">
           <GroupValueRow label="Per payment" value={limitText} />
           <GroupValueRow label="Daily limit" value={dailyText} />
@@ -584,14 +601,14 @@ export function AgentDetailScreen() {
                   />
                 </GroupControl>
               )}
-              <GroupControl label="Most per payment" value={perChoice === 'keep' ? (policy ? (policy.maxAmountStroops === 0n ? 'No limit' : `${xlmOf(policy.maxAmountStroops)} ${unit}`) : '—') : `${Number(perChoice).toLocaleString()} ${switching ? tokenChoice : unit}`}>
+              <GroupControl label="Most per payment" value={perChoice === 'keep' ? (policy ? (policy.maxAmountStroops === 0n ? 'No limit' : `${formatLimit(policy.maxAmountStroops)} ${unit}`) : '—') : `${Number(perChoice).toLocaleString()} ${switching ? tokenChoice : unit}`}>
                 <Segmented
                   value={perChoice}
                   onChange={setPerChoice}
                   options={[{ value: 'keep', label: 'Keep' }, ...(limitUnit === 'XLM' ? [100, 250, 500, 1_000] : [25, 50, 100, 250]).map((v) => ({ value: String(v), label: v.toLocaleString() }))]}
                 />
               </GroupControl>
-              <GroupControl label="Daily limit" value={dailyChoice === 'keep' ? (policy ? (policy.dailyCapStroops === 0n ? 'None' : `${xlmOf(policy.dailyCapStroops)} ${unit}`) : '—') : dailyChoice === '0' ? 'None' : `${Number(dailyChoice).toLocaleString()} ${switching ? tokenChoice : unit}`} last={!relayConfigured()}>
+              <GroupControl label="Daily limit" value={dailyChoice === 'keep' ? (policy ? (policy.dailyCapStroops === 0n ? 'None' : `${formatLimit(policy.dailyCapStroops)} ${unit}`) : '—') : dailyChoice === '0' ? 'None' : `${Number(dailyChoice).toLocaleString()} ${switching ? tokenChoice : unit}`} last={!relayConfigured()}>
                 <Segmented
                   value={dailyChoice}
                   onChange={setDailyChoice}

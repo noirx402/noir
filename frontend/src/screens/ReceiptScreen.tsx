@@ -12,7 +12,7 @@ import { Toast } from '@/components/Toast'
 import { useAppStore } from '@/store/useAppStore'
 import { Colors, Spacing, Fonts, FontScaleCap, Layout, Type } from '@/constants/theme'
 import { GroupedRow, GroupedSection, TextAction } from '@/components/ui/List'
-import { fromReceiptParams } from '@/lib/receipt'
+import { receiptFromRoute } from '@/lib/receipt'
 import { logger } from '@/lib/logger'
 import { Button } from '@/components/Button'
 import { ErrorState } from '@/components/ui/ErrorState'
@@ -28,7 +28,7 @@ export function ReceiptScreen() {
   const router = useRouter()
   const params = useLocalSearchParams()
   const network = useAppStore((s) => s.network)
-  const receipt = fromReceiptParams(params)
+  const receipt = receiptFromRoute(params)
   const shotRef = useRef<View>(null)
   const { width, fontScale } = useWindowDimensions()
   const [busy, setBusy] = useState<'save' | 'share' | null>(null)

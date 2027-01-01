@@ -296,26 +296,6 @@ export function DeviceProvisioningScreen() {
         return
       }
 
-      // ── Register device + agent sharing one Horizon account load ──
-      setPhase('chain')
-      try {
-        // Already-registered is handled inside; anything else (incl.
-        // agent_registry InvalidPolicy) must surface as an error.
-        await x402.registerDeviceAndAgentOnChain({
-          walletSecret: keys.stellarSecret,
-          deviceHashHex: hashHex,
-          agentPublicKey: _agentPubKey,
-          policy: { ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 }), token: defaultCardPolicy(chosen.issuer ? { code: chosen.code, issuer: chosen.issuer } : 'XLM').token },
-        })
-      } catch (e: any) {
-        if (e instanceof DeviceOwnedByOtherWalletError) {
-          setOwnership({ status: 'other', owner: e.owner, agent: '', createdAt: e.createdAt, active: true })
-          setStep('owned_other')
-          return
-        }
-        throw e
-      }
-
       const newDevice: Device = {
         id: hashHex,
         userId: user?.id || 'local',
@@ -329,6 +309,30 @@ export function DeviceProvisioningScreen() {
         lastTapAt: null,
         createdAt: new Date().toISOString(),
       }
+
+      // ── Register device + agent sharing one Horizon account load ──
+      setPhase('chain')
+      try {
+        // Already-registered is handled inside; anything else (incl.
+        // agent_registry InvalidPolicy) must surface as an error.
+        await x402.registerDeviceAndAgentOnChain({
+          walletSecret: keys.stellarSecret,
+          deviceHashHex: hashHex,
+          agentPublicKey: _agentPubKey,
+          tagModel,
+          policy: { ...buildAgentPolicy({ maxAmountXlm: perPayment, dailyXlm: daily, expiryDays: 0 }), token: defaultCardPolicy(chosen.issuer ? { code: chosen.code, issuer: chosen.issuer } : 'XLM').token },
+        })
+      } catch (e: any) {
+        if (e instanceof DeviceOwnedByOtherWalletError) {
+          setOwnership({ status: 'other', owner: e.owner, agent: '', createdAt: e.createdAt, active: true })
+          setStep('owned_other')
+          return
+        }
+        // The card is this wallet's, with another agent's limits: list it, so it can be revoked from its page.
+        if (e?.otherAgent) addDevice(newDevice)
+        throw e
+      }
+
       addDevice(newDevice)
       setStep('success')
     } catch (err: any) {

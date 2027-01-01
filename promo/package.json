@@ -34,5 +34,8 @@
   },
   "sideEffects": [
     "*.css"
-  ]
+  ],
+  "overrides": {
+    "ws": "8.23.4"
+  }
 }

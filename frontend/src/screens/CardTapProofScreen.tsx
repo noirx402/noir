@@ -17,6 +17,9 @@ import { popup } from '@/components/popup/Popup'
 import { nfcService } from '@/services/nfc'
 import { hashTagUid } from '@/lib/cardTap'
 import { getCardSun, setCardSun, removeCardSun, sunConfigFromTap, type CardSunConfig } from '@/services/paymentRelay'
+import { walletService } from '@/services/wallet'
+import { x402 } from '@/domain/x402'
+import { logger } from '@/lib/logger'
 
 /**
  * NTAG 424 DNA tap proofs for one card. The owner enters the card's two SUN
@@ -48,6 +51,21 @@ export function CardTapProofScreen() {
     )
   }
 
+  /**
+   * Tells device_registry whether this card proves its taps, so the payment
+   * relay refuses proof-less requests for it before they reach this phone.
+   * Best effort: this phone checks every proof itself either way.
+   */
+  const recordOnChain = async (sun: boolean) => {
+    try {
+      const keys = await walletService.loadKeys()
+      if (!keys?.stellarSecret) return
+      await x402.setTagProfileOnChain({ walletSecret: keys.stellarSecret, deviceHashHex: device.deviceUidHash, tagModel: 'NTAG424_DNA', sun })
+    } catch (e: any) {
+      logger.warn(`[tap-proof] couldn’t record the card profile on-chain: ${e?.message ?? e}`)
+    }
+  }
+
   const cancelScan = () => { cancelled.current = true; void nfcService.cancelRead(); setScanning(false) }
 
   const save = async () => {
@@ -63,6 +81,7 @@ export function CardTapProofScreen() {
       await setCardSun(device.deviceUidHash, cfg)
       setCurrent(cfg)
       setMetaKey(''); setFileKey('')
+      void recordOnChain(true)
     } catch (e: any) {
       setError(e?.message ?? 'Couldn’t read the card. Hold it flat on the back of the phone and try again.')
     } finally {
@@ -81,6 +100,7 @@ export function CardTapProofScreen() {
     if (!ok) return
     await removeCardSun(device.deviceUidHash)
     setCurrent(null)
+    void recordOnChain(false)
   }
 
   return (

@@ -4,9 +4,9 @@ The three Soroban contracts in [`backend/contracts/`](../backend/contracts/). Th
 
 | Contract | Source | Tests | Testnet ID (2026-12-22 deploy) |
 |----------|--------|-------|--------------------------------|
-| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH`](https://stellar.expert/explorer/testnet/contract/CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH) |
-| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 26 | [`CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ`](https://stellar.expert/explorer/testnet/contract/CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ) |
-| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 52 | [`CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S`](https://stellar.expert/explorer/testnet/contract/CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S) |
+| `device_registry` | [`device_registry/src/lib.rs`](../backend/contracts/device_registry/src/lib.rs) | 10 | [`CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL`](https://stellar.expert/explorer/testnet/contract/CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL) |
+| `agent_registry` | [`agent_registry/src/lib.rs`](../backend/contracts/agent_registry/src/lib.rs) | 26 | [`CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG`](https://stellar.expert/explorer/testnet/contract/CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG) |
+| `payment_escrow` | [`payment_escrow/src/lib.rs`](../backend/contracts/payment_escrow/src/lib.rs) | 52 | [`CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R`](https://stellar.expert/explorer/testnet/contract/CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R) |
 
 WASM hashes and deploy transactions: [`deploy-evidence/deploy-testnet-20261222T070907Z.md`](../deploy-evidence/deploy-testnet-20261222T070907Z.md).
 
@@ -37,7 +37,14 @@ pub struct DeviceInfo {
     pub created_at: u64,  // ledger timestamp at registration
 }
 
-enum DataKey { Admin, WalletDeviceCount(Address), WalletDeviceByIndex(Address, u32), Device(BytesN<32>) }
+/// Sprint 2: the tag's hardware profile, stored apart from DeviceInfo so the
+/// record agent_registry and payment_escrow read is unchanged.
+pub struct TagProfile {
+    pub model: u32,  // 0 unknown, 1 NTAG213, 2 NTAG215, 3 NTAG216, 4 NTAG424 DNA
+    pub sun: bool,   // every tap proven with an NTAG 424 DNA SUN message (model 4 only)
+}
+
+enum DataKey { Admin, WalletDeviceCount(Address), WalletDeviceByIndex(Address, u32), Device(BytesN<32>), Profile(BytesN<32>) }
 ```
 
 ### Functions
@@ -46,7 +53,10 @@ enum DataKey { Admin, WalletDeviceCount(Address), WalletDeviceByIndex(Address, u
 |----------|------|-----------|--------|
 | `initialize(admin: Address)` | `admin` | Stores the admin once. | `AlreadyInitialized` |
 | `register(wallet: Address, device_hash: BytesN<32>, agent: Address)` | `wallet` | Records `DeviceInfo { owner: wallet, agent, status: 0 }` and appends the hash to the wallet's index. Emits `register`. | `AlreadyRegistered` |
-| `revoke(wallet: Address, device_hash: BytesN<32>)` | `wallet` | Deletes the device entry and compacts the wallet index, so the tag can be registered again. Emits `revoke`. | `DeviceNotFound`, `NotOwner` |
+| `register_with_profile(wallet, device_hash, agent, profile: TagProfile)` | `wallet` | `register` plus the tag's hardware profile, in one transaction. Emits `register` and `profile`. | `InvalidProfile`, `AlreadyRegistered` |
+| `set_profile(wallet, device_hash, profile: TagProfile)` | `wallet` (owner) | Records or changes the profile of a registered device, e.g. `sun: true` once its NTAG 424 DNA tap proof is set up. Emits `profile`. | `InvalidProfile`, `DeviceNotFound`, `NotOwner` |
+| `get_profile(device_hash) -> TagProfile` | — | The profile; `{ model: 0, sun: false }` for a device registered without one. | `DeviceNotFound` |
+| `revoke(wallet: Address, device_hash: BytesN<32>)` | `wallet` | Deletes the device entry and its profile, compacts the wallet index, so the tag can be registered again. Emits `revoke`. | `DeviceNotFound`, `NotOwner` |
 | `get_device(device_hash) -> DeviceInfo` | — | Read the full record. | `DeviceNotFound` |
 | `get_owner(device_hash) -> Address` | — | Owner wallet. `payment_escrow` reads it when an escrow is first funded (to record the escrow owner) and on every payment. | `DeviceNotFound` |
 | `get_agent(device_hash) -> Address` | — | Agent recorded at registration. | `DeviceNotFound` |
@@ -62,6 +72,7 @@ enum DataKey { Admin, WalletDeviceCount(Address), WalletDeviceByIndex(Address, u
 | 2 | `DeviceNotFound` | Unknown `device_hash` |
 | 3 | `NotOwner` | `revoke` by a wallet that does not own the device |
 | 4 | `AlreadyRegistered` | `register` for a hash that already exists (duplicate registration) |
+| 5 | `InvalidProfile` | Unknown tag model number, or `sun: true` on a tag that isn't an NTAG 424 DNA |
 
 ### Events
 
@@ -69,6 +80,7 @@ enum DataKey { Admin, WalletDeviceCount(Address), WalletDeviceByIndex(Address, u
 |--------|------|
 | `("register", device_hash)` | `agent: Address` |
 | `("revoke", device_hash)` | — |
+| `("profile", device_hash)` | `TagProfile` |
 
 ---
 
@@ -273,21 +285,39 @@ From a security review of the three contracts (88 tests, was 77). Live on Testne
 
 **Breaking:** `sweep_on_revoke` drops its `agent` argument, `pending_balance` takes a `token`, event data is a map. Known limit, documented in source: the daily cap is a fixed window, so up to 2× `period_cap` can move across a window boundary.
 
+## Tag hardware profiles (Sprint 2 week 3, deployed 2026-12-29)
+
+`device_registry` now records which tag a `device_hash` belongs to and whether
+it proves its taps (NTAG 424 DNA SUN). Nothing existing changed: `register`,
+`DeviceInfo` and every function `agent_registry` and `payment_escrow` call are
+the same, so Sprint 1 registrations and tests are untouched (88 → 98 contract
+tests, the 10 new ones in `device_registry/tests/integration.rs`).
+
+The profile is informational on-chain: the contracts don't check SUN
+themselves (the card keys stay on the owner's phone). The payment relay reads
+`get_profile` and refuses a request without a tap proof for a card marked
+`sun: true`; see [nfc-hardware.md](nfc-hardware.md#tap-authenticity-with-ntag-424-dna-sun).
+
+Deployed with new IDs for all three contracts (agent_registry and
+payment_escrow store the device_registry address at `initialize`):
+`deploy-evidence/deploy-testnet-20261229T082922Z.md`. Live run:
+`deploy-evidence/week3-sun-testnet-20261229T084053Z.md`.
+
 ## Invoking with the Stellar CLI
 
 ```bash
 # Read a policy (simulation only, no fee)
-stellar contract invoke --id CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ \
+stellar contract invoke --id CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG \
   --source <identity> --network testnet --send=no -- \
   get_policy --device_hash <64-hex-char hash>
 
 # Check whether a payment would pass (amount in stroops)
-stellar contract invoke --id CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ \
+stellar contract invoke --id CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG \
   --source <identity> --network testnet --send=no -- \
   check_payment --device_hash <hash> --agent <G…> --asset <SAC C…> --amount 10000000
 
 # Escrow balance
-stellar contract invoke --id CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S \
+stellar contract invoke --id CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R \
   --source <identity> --network testnet --send=no -- \
   balance_of --device_hash <hash>
 ```

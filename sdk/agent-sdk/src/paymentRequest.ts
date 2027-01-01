@@ -103,8 +103,10 @@ export function signPaymentRequest(request: NoirPaymentRequest, merchantSecret: 
   return { request, signature: toB64(new Uint8Array(kp.sign(paymentRequestBytes(request) as Bin))) }
 }
 
+/** `test()` turns its argument into text, so the types are checked first. An amount may also be a plain number. */
 function wellFormed(r: NoirPaymentRequest): boolean {
   return r?.v === 1
+    && typeof r.deviceHash === 'string' && typeof r.nonce === 'string' && typeof r.amount !== 'object'
     && /^[0-9a-f]{64}$/.test(r.deviceHash)
     && StrKey.isValidEd25519PublicKey(r.merchant)
     && StrKey.isValidContract(r.asset)
@@ -112,7 +114,8 @@ function wellFormed(r: NoirPaymentRequest): boolean {
     && /^[0-9a-f]{32}$/.test(r.nonce)
     && Number.isInteger(r.createdAt) && Number.isInteger(r.expiresAt)
     && (r.label === undefined || (typeof r.label === 'string' && r.label.length <= MAX_LABEL))
-    && (r.sun === undefined || (/^[0-9a-f]{32}$/.test(r.sun.picc) && /^[0-9a-f]{16}$/.test(r.sun.cmac)))
+    && (r.sun === undefined || (typeof r.sun?.picc === 'string' && typeof r.sun.cmac === 'string'
+      && /^[0-9a-f]{32}$/.test(r.sun.picc) && /^[0-9a-f]{16}$/.test(r.sun.cmac)))
 }
 
 /**
@@ -156,6 +159,8 @@ export type PaymentDecision =
  * verified (verifySun) and its counter moved forward. A plain card sends the
  * same ID on every tap, so a request that only names the card could come
  * from anyone who read it once; without a fresh proof the owner is asked.
+ *
+ * Pass `knownPayee` to have the owner asked about a payee they haven't approved.
  */
 export function decidePaymentRequest(p: {
   request: NoirPaymentRequest
@@ -169,6 +174,8 @@ export function decidePaymentRequest(p: {
   autoApproveCap: bigint
   /** The tap carried an NTAG 424 SUN proof that verified as new. Default false. */
   freshTap?: boolean
+  /** Whether the owner approved `request.merchant` before. `false` = ask the owner. Left out, it isn't considered. */
+  knownPayee?: boolean
   now?: Date
 }): PaymentDecision {
   const amount = BigInt(p.request.amount)
@@ -182,6 +189,7 @@ export function decidePaymentRequest(p: {
   if (pol.expiresAt && now > pol.expiresAt) return { action: 'refuse', reason: 'expired' }
   if (p.periodRemaining !== null && amount > p.periodRemaining) return { action: 'refuse', reason: 'over_period_cap' }
   if (amount > p.escrowBalance) return { action: 'refuse', reason: 'insufficient_escrow' }
+  if (p.knownPayee !== undefined && !p.knownPayee) return { action: 'confirm' }
   return p.freshTap === true && amount <= p.autoApproveCap ? { action: 'auto' } : { action: 'confirm' }
 }
 

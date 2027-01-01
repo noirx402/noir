@@ -36,6 +36,12 @@ export function formatAmount(amountCents: number): string {
   return `${negative ? '-' : ''}${grouped}.${frac}`
 }
 
+/** A card limit to its last decimal, at least two: "100.00", "0.005". */
+export function formatLimit(stroops: bigint): string {
+  const whole = (stroops / 10_000_000n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return `${whole}.${(stroops % 10_000_000n).toString().padStart(7, '0').replace(/0{1,5}$/, '')}`
+}
+
 /** "+10,000.00 XLM" / "−25.00 XLM"; failed transactions moved nothing, so no sign. */
 export function formatSignedAmount(tx: Pick<Transaction, 'direction' | 'merchantName' | 'amountCents' | 'assetCode' | 'status'> & Partial<Pick<Transaction, 'swapFrom'>>): string {
   const sign = tx.status === 'failed' ? '' : tx.swapFrom || isIncomingTx(tx) ? '+' : '−'

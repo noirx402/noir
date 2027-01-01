@@ -6,7 +6,7 @@ import path from 'node:path'
 import { isValidStellarAddress, isContractAddress, isValidRecipient, decimalToStroops } from '@/lib/stellarAccount'
 
 const G = 'GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6'
-const C = 'CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH'
+const C = 'CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL'
 const src = (f: string) => readFileSync(path.resolve(__dirname, '..', f), 'utf8')
 
 describe('contract-account recipients', () => {

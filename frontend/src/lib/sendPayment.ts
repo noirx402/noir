@@ -1,6 +1,6 @@
 import { stellarService } from '@/services/stellar-service'
 import { toStellarAmount } from '@/lib/stellarAccount'
-import { startLocalTx, settleLocalTx } from '@/lib/localTx'
+import { startLocalTx, noteSent, settleLocalTx } from '@/lib/localTx'
 import { useAppStore } from '@/store/useAppStore'
 
 /** A payment that didn't return a success. `unconfirmedHash` is set when Stellar never answered. */
@@ -51,6 +51,7 @@ export async function sendXlm(params: {
       amount: toStellarAmount(params.amountXlm),
       memo: params.memo?.trim() || undefined,
       memoType: params.memoType,
+      beforeSend: noteSent(localId),
     })
     if ('error' in result) throw new SubmitError(result.error, result.unconfirmedHash)
     settleLocalTx(localId, { stellarTxHash: result.hash, status: 'confirmed' })
@@ -96,6 +97,7 @@ export async function sendToken(params: {
       assetIssuer: params.issuer,
       memo: params.memo?.trim() || undefined,
       memoType: params.memoType,
+      beforeSend: noteSent(localId),
     })
     if ('error' in result) throw new SubmitError(result.error, result.unconfirmedHash)
     settleLocalTx(localId, { stellarTxHash: result.hash, status: 'confirmed' })

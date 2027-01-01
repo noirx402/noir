@@ -420,7 +420,7 @@ export async function agentDetail(deviceHash: string) {
         btn('Add XLM for fees', '', () => amountStep({
           title: 'Add XLM for network fees', caption: `Sends XLM from your wallet to the agent’s own account. It only pays network fees. To give the card money to spend, add ${c.token.label} to its tap balance.`,
           confirm: 'Add XLM', unit: 'XLM', from: 'wallet', hint: fee,
-          msg: (n) => ({ type: 'topUpAgent', deviceHash, amount: n }), onBack: self,
+          msg: (n) => ({ type: 'topUpAgent', deviceHash, agent: c.agent, amount: n }), onBack: self,
         }), c.agent && c.active ? {} : { disabled: '' }),
         btn(c.policy ? 'Edit limits' : 'Set limits', 'gold', () => editPolicy(c), c.active ? {} : { disabled: '' })),
       btn('Open card', 'block', () => cardDetail(deviceHash)),
@@ -468,7 +468,7 @@ function editPolicy(c: CardSummary) {
       void run({
         label: 'Updating the limits',
         steps: c.policy ? ['Turning the old limits off', 'Saving the new limits'] : ['Saving the new limits'],
-        msg: { type: 'setPolicy', deviceHash: c.deviceHash, unit: v.unit, perPayment: v.perPayment, expiryDays: v.days, daily: v.daily },
+        msg: { type: 'setPolicy', deviceHash: c.deviceHash, agent: c.agent, unit: v.unit, perPayment: v.perPayment, expiryDays: v.days, daily: v.daily },
         explorer: TESTNET.explorer, done,
       })
     })],

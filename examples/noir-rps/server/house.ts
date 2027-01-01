@@ -49,6 +49,7 @@ export class HouseError extends Error {
 }
 
 const ROUND_TTL_MS = 10 * 60_000
+const MAX_OPEN_ROUNDS = 10_000
 
 export function createHouse(chain: HouseChain, now: () => number = Date.now) {
   const rounds = new Map<string, Round>()
@@ -68,6 +69,10 @@ export function createHouse(chain: HouseChain, now: () => number = Date.now) {
       const houseMove = randomMove()
       const salt = randomHex(16)
       const round: Round = { id, houseMove, salt, commitment: await commitment(id, houseMove, salt), createdAt: now(), state: 'open' }
+      // Counted right before adding. An open round is never dropped to make room: its player may have staked.
+      let open = 0
+      for (const r of rounds.values()) if (r.state !== 'settled') open++
+      if (open >= MAX_OPEN_ROUNDS) throw new HouseError(503, 'Too many open rounds. Try again in a few minutes.')
       rounds.set(id, round)
       return { roundId: id, commitment: round.commitment, house: chain.address, minStake: MIN_STAKE.toString(), maxStake: MAX_STAKE.toString() }
     },

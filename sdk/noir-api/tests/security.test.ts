@@ -43,44 +43,44 @@ describe('relay hardening', () => {
     const { relay, auth } = mkRelay()
     const signed = mkRequest(Keypair.random(), Date.now())
     const padded = { ...signed, junk: 'x'.repeat(500), request: { ...signed.request, displayName: 'Pay here: evil.example' } }
-    relay.submit(padded)
+    await relay.submit(padded)
     const [got] = await relay.pendingFor(HASH, auth(owner, 'poll', HASH))
     expect(got.signed).toEqual(signed)
     expect(JSON.stringify(got.signed)).not.toMatch(/junk|displayName/)
   })
 
-  it('H2: refuses a non-object sun or an oversized signature', () => {
+  it('H2: refuses a non-object sun or an oversized signature', async () => {
     const { relay } = mkRelay()
     const signed = mkRequest(Keypair.random(), Date.now())
-    expect(() => relay.submit({ ...signed, request: { ...signed.request, sun: 'x' } })).toThrow(/invalid/)
-    expect(() => relay.submit({ ...signed, signature: 'A'.repeat(4000) })).toThrow(/invalid/)
+    await expect(relay.submit({ ...signed, request: { ...signed.request, sun: 'x' } })).rejects.toThrow(/invalid/)
+    await expect(relay.submit({ ...signed, signature: 'A'.repeat(4000) })).rejects.toThrow(/invalid/)
   })
 
   it('H1 (relay side): one transaction hash settles one request only', async () => {
     const { relay, auth, clock } = mkRelay()
     const m = Keypair.random()
-    const a = relay.submit(mkRequest(m, clock.t))
-    const b = relay.submit(mkRequest(m, clock.t))
+    const a = await relay.submit(mkRequest(m, clock.t))
+    const b = await relay.submit(mkRequest(m, clock.t))
     const tx = 'c'.repeat(64)
     await relay.report(a.id, { status: 'paid', txHash: tx }, auth(owner, 'result', a.id))
     await expect(relay.report(b.id, { status: 'paid', txHash: tx }, auth(owner, 'result', b.id)))
       .rejects.toMatchObject({ status: 409, code: 'tx_already_used' })
   })
 
-  it('M2: one merchant key holds at most 3 open requests per card; other shops still get through', () => {
+  it('M2: one merchant key holds at most 3 open requests per card; other shops still get through', async () => {
     const { relay, clock } = mkRelay()
     const greedy = Keypair.random()
-    for (let i = 0; i < 3; i++) relay.submit(mkRequest(greedy, clock.t))
-    expect(() => relay.submit(mkRequest(greedy, clock.t))).toThrow(/open requests/)
-    expect(relay.submit(mkRequest(Keypair.random(), clock.t)).id).toMatch(/^[0-9a-f]{32}$/)
+    for (let i = 0; i < 3; i++) await relay.submit(mkRequest(greedy, clock.t))
+    await expect(relay.submit(mkRequest(greedy, clock.t))).rejects.toThrow(/open requests/)
+    expect((await relay.submit(mkRequest(Keypair.random(), clock.t))).id).toMatch(/^[0-9a-f]{32}$/)
   })
 
-  it('M2: the per-card cap still holds across many merchants, and frees up on expiry', () => {
+  it('M2: the per-card cap still holds across many merchants, and frees up on expiry', async () => {
     const { relay, clock } = mkRelay()
-    for (let i = 0; i < 20; i++) relay.submit(mkRequest(Keypair.random(), clock.t))
-    expect(() => relay.submit(mkRequest(Keypair.random(), clock.t))).toThrow(/this card/)
+    for (let i = 0; i < 20; i++) await relay.submit(mkRequest(Keypair.random(), clock.t))
+    await expect(relay.submit(mkRequest(Keypair.random(), clock.t))).rejects.toThrow(/this card/)
     clock.t += 61_000
-    expect(relay.submit(mkRequest(Keypair.random(), clock.t)).id).toBeTruthy()
+    expect((await relay.submit(mkRequest(Keypair.random(), clock.t))).id).toBeTruthy()
   })
 
   it('L2: a signed poll or result is good once', async () => {
@@ -88,7 +88,7 @@ describe('relay hardening', () => {
     const a = auth(owner, 'poll', HASH)
     await relay.pendingFor(HASH, a)
     await expect(relay.pendingFor(HASH, a)).rejects.toMatchObject({ status: 401, code: 'replayed' })
-    const { id } = relay.submit(mkRequest(Keypair.random(), clock.t))
+    const { id } = await relay.submit(mkRequest(Keypair.random(), clock.t))
     const r = auth(owner, 'result', id)
     await expect(relay.report(id, { status: 'declined' }, r)).resolves.toMatchObject({ status: 'declined' })
     await expect(relay.report(id, { status: 'declined' }, r)).rejects.toMatchObject({ code: 'replayed' })

@@ -106,15 +106,28 @@ export async function payQrPh(secret: string, quote: QrPhQuote, source: 'USDC' |
     // What the user saw and approved, not what the order says.
     settlementAmount: quote.settlementAmount,
     source: source === 'XLM' ? 'XLM' : usdc,
-    sendMax: source === 'XLM' ? maxXlm : order.sendMax,
+    sendMax: source === 'XLM' ? maxXlm : undefined,
     memo: order.memo,
     latestExpiry: latestExpiryOf(order, quote),
   })
   const tx = TransactionBuilder.fromXDR(order.encodedTransaction, stellarService.passphrase)
   tx.sign(kp)
   const hash = await stellarService.submitSignedXdr(tx.toXDR())
-  await call(secret, 'POST', `/v1/gaian/orders/${order.orderId}/verify`, { transactionHash: hash }).catch(() => {})
+  await reportHash(secret, order.orderId, hash).catch(() => void reportHashLater(secret, order.orderId, hash))
   return { orderId: order.orderId, hash, checked }
+}
+
+const reportHash = (secret: string, orderId: string, hash: string) =>
+  call(secret, 'POST', `/v1/gaian/orders/${orderId}/verify`, { transactionHash: hash })
+
+/** Waits between further tries when the gateway didn't hear the hash. Nobody waits for these. */
+const REPORT_RETRY_MS = [2_000, 4_000, 8_000, 16_000, 30_000]
+
+async function reportHashLater(secret: string, orderId: string, hash: string): Promise<void> {
+  for (const ms of REPORT_RETRY_MS) {
+    await new Promise((r) => setTimeout(r, ms))
+    if (await reportHash(secret, orderId, hash).then(() => true, () => false)) return
+  }
 }
 
 /** Seconds of slack after the order's expiry before its transaction must be dead. */

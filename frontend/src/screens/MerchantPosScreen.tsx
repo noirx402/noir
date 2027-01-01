@@ -29,7 +29,8 @@ import { humanizeStellarError } from '@/lib/stellarErrors'
 import { Ionicons } from '@expo/vector-icons'
 import { TokenIcon } from '@/components/TokenIcon'
 import { parseSunUrl } from '@noirx402/agent-sdk'
-import { relayConfigured, requestPayment, waitForPayment } from '@/services/paymentRelay'
+import { cardPin, relayConfigured, requestPayment, waitForPayment } from '@/services/paymentRelay'
+import { PIN_MAX, PIN_MIN, pinRefusalText } from '@/lib/cardPin'
 import { verifyTapPayment, tapRefusalMessage, rpcGetTransaction } from '@/services/tapPaymentCheck'
 import { AppConfig } from '@/constants/config'
 
@@ -63,6 +64,25 @@ export function MerchantPosScreen() {
   const [cardRead, setCardRead] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState(0)
   const cancelRead = () => { readCancelled.current = true; void nfcService.cancelRead(); setPaymentState('idle') }
+
+  // Card PIN: after the card is read, the cardholder types it on this phone,
+  // like a shop's card terminal. handleTap waits for the answer (null = cancelled).
+  const [pinFor, setPinFor] = useState<string | null>(null)
+  const [pin, setPin] = useState('')
+  const pinAnswer = useRef<((pin: string | null) => void) | null>(null)
+  const askPin = (cardName: string) => new Promise<string | null>((resolve) => {
+    pinAnswer.current = resolve
+    setPin('')
+    setPinFor(cardName)
+  })
+  const answerPin = (value: string | null) => {
+    const resolve = pinAnswer.current
+    pinAnswer.current = null
+    setPinFor(null)
+    setPin('')
+    resolve?.(value)
+  }
+  useEffect(() => () => { pinAnswer.current?.(null) }, [])
 
   const value = keypadValueToNumber(amount)
   const amountCents = value * 100 // unrounded: amounts can have 7 decimals
@@ -121,6 +141,15 @@ export function MerchantPosScreen() {
       let txHash: string | null = null
 
       if (linkedDevice?.agentPublicKey) {
+        // A card linked on this phone checks its PIN right here.
+        const pinState = await cardPin.status(scannedHash)
+        if (pinState.locked) throw new Error(pinRefusalText({ ok: false, reason: 'locked' }))
+        if (pinState.set) {
+          const typed = await askPin(linkedDevice.label)
+          if (typed === null) { setPaymentState('idle'); return }
+          const c = await cardPin.check(scannedHash, typed)
+          if (!c.ok) throw new Error(pinRefusalText(c))
+        }
         setAgentMode(true)
         const paid = await payFromLinkedCard({ device: linkedDevice, unit, amountStroops, receiptTitle: 'Tap payment received' })
           .catch((e: any) => {
@@ -152,6 +181,11 @@ export function MerchantPosScreen() {
         assertCardPaysIn(cardToken, unit)
         // The card pays straight into this wallet, so it must be able to hold the token.
         await ensureCanReceive(cardToken, keys)
+        // The PIN is sealed to the card's agent key, which only its owner's phone holds.
+        const policy = await x402.getAgentPolicy(scannedHash, keys.stellarPublic)
+        if (!policy?.agent) throw new Error('This card has no payment authorization on Stellar, so it can’t pay.')
+        const typed = await askPin(linkedDevice?.label ?? 'this card')
+        if (typed === null) { setPaymentState('idle'); return }
         setAwaitingOwner(true)
         // Pending in Activity while the owner answers.
         localId = startLocalTx({
@@ -168,11 +202,12 @@ export function MerchantPosScreen() {
           asset: cardToken,
           label: user?.displayName || 'Noir merchant',
           sun: scanned.ndefUrl ? parseSunUrl(scanned.ndefUrl) ?? undefined : undefined,
+          pin: { value: typed, agentPublicKey: policy.agent },
         })
         const r = await waitForPayment(id)
         if (r.status !== 'paid' || !r.txHash) {
           throw new Error(r.status === 'expired'
-            ? 'The card’s owner didn’t answer within a minute. Nothing was paid.'
+            ? 'The card’s phone didn’t answer within a minute. Nothing was paid.'
             : `Not paid: ${r.reason ?? 'the card’s owner declined.'}`)
         }
         // The hash comes from the payer's phone via the relay: check on-chain
@@ -184,6 +219,7 @@ export function MerchantPosScreen() {
           amount: amountStroops,
           deviceHash: scannedHash,
           requestedAt: signed.request.createdAt,
+          nonce: signed.request.nonce,
         }, { getTransaction: rpcGetTransaction })
         if (!check.ok) {
           logger.warn('Relayed payment did not check out:', check.reason, r.txHash)
@@ -194,9 +230,10 @@ export function MerchantPosScreen() {
       }
 
       if (txHash) {
-        logger.debug('Payment queued:', txHash)
-        // Hash attached; txMonitor flips it to confirmed when the ledger closes.
-        if (localId) settleLocalTx(localId, { stellarTxHash: txHash })
+        logger.debug('Payment received:', txHash)
+        // verifyTapPayment only passes a SUCCESS transaction, which is in a
+        // closed ledger: final on Stellar, so it shows as confirmed.
+        if (localId) settleLocalTx(localId, { stellarTxHash: txHash, status: 'confirmed' })
         useAppStore.getState().addPendingTxHash(txHash)
         if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
 
@@ -207,8 +244,8 @@ export function MerchantPosScreen() {
           amountCents: Number(amountStroops) / 100_000, // unrounded: the receipt shows every decimal
           assetCode: unit,
           direction: 'in',
-          // Submitted, not yet final — the receipt says so honestly.
-          status: 'pending',
+          // Checked on-chain above: in a closed ledger, so final.
+          status: 'confirmed',
           createdAt: new Date().toISOString(),
           hash: txHash,
           note: linkedDevice ? `Paid by ${linkedDevice.label}` : 'Paid by NFC card',
@@ -262,12 +299,48 @@ export function MerchantPosScreen() {
   const canCancel = waitingForCard && !cardRead
   // The phone's Back cancels a wait for the card instead of leaving the screen.
   useBackTo(canCancel, cancelRead)
+  useBackTo(pinFor !== null, () => answerPin(null))
   useEffect(() => {
     if (!canCancel) return
     const t = setInterval(() => setSecondsLeft((n) => Math.max(0, n - 1)), 1000)
     return () => clearInterval(t)
   }, [canCancel])
   const unitLabel = `${keypadValueToNumber(amount) ? amount : '0'} ${unit}`
+
+  if (pinFor !== null) {
+    const pinOk = pin.length >= PIN_MIN
+    return (
+      <SafeAreaView style={styles.container}>
+        <ScreenHeader title="Enter PIN" onBackPress={() => answerPin(null)} />
+        <View style={styles.waitArea}>
+          <AmountText value={amount} size={40} asset={unit} />
+          <Text style={styles.waitTitle} accessibilityRole="header">Cardholder, enter your PIN</Text>
+          <Text style={styles.hint}>{`For ${pinFor}. Hand the phone to the cardholder.`}</Text>
+          <View
+            style={styles.pinDots}
+            accessible
+            accessibilityLabel={`${pin.length} of ${PIN_MAX} digits entered`}
+            accessibilityLiveRegion="polite"
+          >
+            {Array.from({ length: PIN_MAX }, (_, i) => (
+              <View key={i} style={[styles.pinDot, i < pin.length && styles.pinDotFilled, i >= PIN_MIN && i >= pin.length && styles.pinDotOptional]} />
+            ))}
+          </View>
+        </View>
+        <NumericKeypad value={pin} onChangeValue={(v) => setPin(v.replace(/\D/g, '').slice(0, PIN_MAX))} maxDigits={PIN_MAX} />
+        <View style={styles.footer}>
+          <Button
+            label={pinOk ? `Pay ${unitLabel}` : `Enter ${PIN_MIN} to ${PIN_MAX} digits`}
+            onPress={() => answerPin(pin)}
+            disabled={!pinOk}
+            icon="lock-closed"
+            fullWidth
+            accessibilityLabel={`Pay ${unitLabel} with this PIN`}
+          />
+        </View>
+      </SafeAreaView>
+    )
+  }
 
   if (waitingForCard) {
     return (
@@ -278,7 +351,7 @@ export function MerchantPosScreen() {
           <NfcScanPulse size={pulseSize} />
           <Text style={styles.waitTitle} accessibilityRole="header" accessibilityLiveRegion="polite">
             {awaitingOwner
-              ? 'Waiting for the card’s owner to approve'
+              ? 'Checking the PIN and confirming the payment'
               : cardRead
                 ? (agentMode ? 'Card read. Signing the payment…' : 'Card read. Checking it…')
                 : 'Ask them to hold their card to the top of your phone'}
@@ -286,7 +359,7 @@ export function MerchantPosScreen() {
           <Text style={styles.hint}>
             {canCancel
               ? `Keep this screen open. Stops waiting in 0:${String(secondsLeft).padStart(2, '0')}.`
-              : awaitingOwner ? 'They approve on their own phone. This takes up to a minute.' : 'Don’t move the card yet.'}
+              : awaitingOwner ? 'The card owner’s phone checks the PIN and pays. Stellar then confirms it here. This takes up to a minute.' : 'Don’t move the card yet.'}
           </Text>
         </View>
         <View style={styles.footer}>
@@ -363,4 +436,8 @@ const styles = StyleSheet.create({
   waitTitle: { ...Type.title2, textAlign: 'center', maxWidth: 320 },
   claim: { marginTop: 0, marginHorizontal: Layout.gutter, marginBottom: Spacing.sm },
   footer: { paddingHorizontal: Layout.gutter, paddingTop: Spacing.sm, paddingBottom: Spacing.md },
+  pinDots: { flexDirection: 'row', gap: Spacing.md, marginTop: Spacing.sm },
+  pinDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: Colors.gold },
+  pinDotFilled: { backgroundColor: Colors.gold },
+  pinDotOptional: { opacity: 0.4 },
 })

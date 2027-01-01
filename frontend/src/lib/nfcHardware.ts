@@ -131,3 +131,16 @@ export function tagSummary(model: TagModel | undefined): string {
   if (p.model === 'unknown') return 'NFC tag (model not detected)'
   return p.authenticatedTaps ? `${p.label} · signed taps` : `${p.label} · ID only`
 }
+
+/** device_registry `TagProfile.model` numbers (Sprint 2 contract). */
+const REGISTRY_MODEL: Record<TagModel, number> = { unknown: 0, NTAG213: 1, NTAG215: 2, NTAG216: 3, NTAG424_DNA: 4 }
+
+/**
+ * The profile device_registry records for a tag. `sun` (every tap proven by
+ * an NTAG 424 DNA SUN message) only applies to an NTAG 424 DNA.
+ */
+export function registryProfile(model: TagModel | undefined, sun = false): { model: number; sun: boolean } {
+  const m = model ?? 'unknown'
+  if (sun && m !== 'NTAG424_DNA') throw new Error('Only an NTAG 424 DNA can prove its taps.')
+  return { model: REGISTRY_MODEL[m], sun }
+}

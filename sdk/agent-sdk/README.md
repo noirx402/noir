@@ -207,8 +207,11 @@ refused with `InvalidAsset`.
 **Unlinking a card.** Never send `revokeDevice` while the escrow holds funds:
 the escrow finds its owner through `device_registry`, so the funds would be
 stranded. `unlinkDevice` runs the safe order (revoke the agent, then
-`sweepOnRevoke` returns the whole escrow, then revoke the device) and picks up
-where it left off if a step failed:
+`sweepOnRevoke` returns the whole escrow, then revoke the device). If a step
+fails, call it again to continue from that step. A step that ends in
+`PreparedMismatchError` stops there each time until its prepared transaction
+matches, and the device stays registered. A balance the escrow records for another
+wallet stays where it is, and `escrowReturned` is `0n`:
 
 ```ts
 const { escrowReturned } = await noir.unlinkDevice({ owner: ownerWallet, deviceHash })
@@ -221,6 +224,49 @@ transaction pipeline): split it in two.
 const unsignedXdr = await noir.prepare(ownerAddress, op) // simulated, fees set
 const hash = await noir.submit(signedXdr)                 // waits for confirmation
 ```
+
+On the signing side, check the XDR against the operation first. This applies to
+`prepare()`, to the REST gateway's `POST /v1/transactions/prepare`, and to any
+outside signer:
+
+```ts
+import { checkPrepared, TESTNET } from '@noirx402/agent-sdk'
+
+const { networkPassphrase, contracts } = TESTNET // your own settings, not the response's
+const tx = checkPrepared(unsignedXdr, { source: ownerAddress, op, networkPassphrase, contracts })
+// throws PreparedMismatchError when it differs; otherwise sign `tx` (or the same XDR)
+```
+
+- `op` is your own operation, in SDK types: amounts and `nonce` are `bigint`, and
+  `expiresAt` is a `Date`.
+- Send your own `nonce`. If you left it out, copy only that value (example below).
+  Never pass the returned `operation` itself.
+- Use your own network passphrase, here and when signing. The XDR doesn't name a network.
+- The transaction must hold that one call and at most one authorization, by the
+  source account and for the same call. `fundEscrow` may also contain its own
+  transfer into the escrow. `execute` applies the same rule.
+- `checkPrepared` also needs an expiry at most 15 minutes ahead of your clock, no
+  other precondition (ledger bounds, minimum sequence, extra signers) and no memo.
+  The SDK sets 5 minutes, so check and sign soon after preparing.
+- **Not checked:** the fee and the sequence number. Look at `tx.fee` (in stroops)
+  before signing.
+- If a submit is reported as failed, look up the hash or wait for the expiry before
+  signing again, and reuse the same `nonce`. When `submit` stops waiting after 60
+  seconds, or its first send gets no answer, the error has that hash as `hash`.
+
+```ts
+// The gateway chose the nonce: write out your own operation and copy only that value.
+const tx = checkPrepared(response.xdr, {
+  source: agentAddress, networkPassphrase, contracts,
+  op: {
+    kind: 'authorize', deviceHash, merchant, asset, amount: 10_000_000n,
+    nonce: BigInt(response.operation.nonce),
+  },
+})
+```
+
+Tokens whose `transfer` needs another approval from the signer are not supported
+by `execute` or `prepare`. Use `toCall` to build such a transaction yourself.
 
 Or just take the contract call and build the transaction yourself:
 
@@ -256,9 +302,14 @@ const d = decidePaymentRequest({
   escrowBalance: await noir.getEscrowBalance(deviceHash),
   autoApproveCap: 50_000_000n, // 5 XLM pays without asking; 0n = always ask
   freshTap: sunVerified,       // only a fresh NTAG 424 proof may skip the owner
+  knownPayee: approvedPayees.has(signed.request.merchant), // false = ask the owner
 })
 // { action: 'auto' } | { action: 'confirm' } | { action: 'refuse', reason }
 ```
+
+`knownPayee` is optional; left out, the decision doesn't consider the payee. Pass
+it so the owner is always asked about a payee they haven't approved. Keep that
+list on their phone, and add a payee only after they confirm it.
 
 The request covers network, card, merchant, asset, amount, label, a 128-bit
 nonce and a 60-second lifetime; changing any of them breaks the signature.
@@ -287,22 +338,43 @@ const r = verifySun(sun!, { metaReadKey, fileReadKey }, { expectedUid, lastCount
 |---|---|
 | `device.registered` / `agent.registered` | `deviceHash`, `agent` |
 | `device.revoked` / `agent.revoked` | `deviceHash` |
-| `escrow.funded` / `escrow.defunded` / `escrow.swept` | `deviceHash`, `amount` |
-| `payment.authorized` | `deviceHash`, `merchant`, `amount` |
-| `payment.claimed` | `merchant`, `amount` |
+| `escrow.funded` / `escrow.defunded` / `escrow.swept` | `deviceHash`, `amount`, `token` |
+| `payment.authorized` | `deviceHash`, `merchant`, `amount`, `token` |
+| `payment.claimed` | `merchant`, `amount`, `token` |
+| `payment.paid` | `deviceHash`, `recipient`, `amount`, `token` |
 
 Each also carries `id` (unique), `contractId`, `ledger`, `ledgerClosedAt` and `txHash`.
 
 ```ts
 const stop = noir.watch({
-  types: ['payment.authorized'],
-  merchant: myMerchantAddress,
-  onEvent: (e) => markOrderPaid(e),
+  types: ['payment.authorized', 'payment.paid'],
+  token: asset, // optional: only events in this token
+  onEvent: (e) => {
+    if (e.type !== 'payment.authorized' && e.type !== 'payment.paid') return
+    const payee = e.type === 'payment.paid' ? e.recipient : e.merchant
+    if (payee !== myMerchantAddress || e.token !== asset) return
+    if (seenEvents.has(e.id)) return           // each event pays for one order
+    const order = findOpenOrder(e.amount)      // the exact price, in the token's smallest unit
+    if (!order) return
+    seenEvents.add(e.id)
+    markOrderPaid(order, e.txHash)
+  },
 })
 
 const { sequence } = await noir.server.getLatestLedger()
 const lastDay = await noir.pastEvents(sequence - 17_000) // RPC keeps about 7 days
 ```
+
+**Before marking an order paid**, check the payee, the `token`, the exact `amount`
+and that you haven't handled this `id` before. A card can hold any token its owner
+chose, so an amount means nothing until you know which token it is in. Two open
+orders at the same price can't be told apart by the amount, so give each its own
+amount or payee address.
+
+A payment arrives as `payment.authorized` (you collect it with `claim`) or as
+`payment.paid` (it went straight to you; the Noir app pays this way), so listen for
+both. `payment.paid` names the payee `recipient`, so the `merchant` filter doesn't
+match it. Check the payee in your handler, as above.
 
 ## Webhooks
 
@@ -324,6 +396,9 @@ import { verifyWebhookSignature } from '@noirx402/agent-sdk'
 if (!(await verifyWebhookSignature(secret, rawBody, req.headers['x-noir-signature']))) return 401
 ```
 
+The signature proves who sent the event, not that it pays your order: check the
+payee, `token`, `amount` and `id` as in [Events](#events).
+
 Deliveries older than 5 minutes are rejected (replay protection). Delivery is
 at-least-once, with retries on network errors, 429 and 5xx, so dedupe on
 `event.id`. Ready-to-run examples are in [`examples/`](https://github.com/noirx402/noir/tree/main/sdk/agent-sdk/examples):
@@ -338,9 +413,9 @@ The Testnet deployment is built in as `TESTNET`:
 
 | Contract | Testnet ID |
 |---|---|
-| `device_registry` | `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH` |
-| `agent_registry` | `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ` |
-| `payment_escrow` | `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S` |
+| `device_registry` | `CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL` |
+| `agent_registry` | `CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG` |
+| `payment_escrow` | `CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R` |
 
 A contract redeploy mints new IDs, and a new SDK version ships them (see the
 [changelog](./CHANGELOG.md)). For your own deployment, or to pin IDs yourself:

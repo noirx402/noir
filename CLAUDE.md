@@ -54,14 +54,15 @@ device's full escrow balance to owner.
 Build order matters: `agent_registry` + `device_registry` WASM before `payment_escrow`
 (it `contractimport!`s them). See `Noir/_Redeploy Contracts.md` for the redeploy runbook.
 
-## Current state (as of 2026-12-22)
+## Current state (as of 2026-12-29)
 
 - **Deployed Testnet Contract IDs** (current — matches `frontend/.env`):
-  - device_registry: `CBL6535TKW3GAH7Z2PSBGJTBIJLPSNJ3ZEIWW4EZZ77YODTZKTR5NWQH`
-  - agent_registry: `CAVZY6LC7XKZHLJS5E53ZLUNFV3FBB6NKPO4WTP32U3RMLCHWO7REBOQ`
-  - payment_escrow: `CDGWVPYSBTTXPDLX667MGNVQGNEZHHLUKTLOIXWWOBOT5TUOFAMARH5S`
-  - Evidence: `deploy-evidence/deploy-testnet-20261222T070907Z.md` (second 2026-12-22
-    redeploy: escrow security-review fixes; WASM SHA-256 hashes listed there). **New deployer/admin**
+  - device_registry: `CBSEXG7OVANQGTA2GVJZBDZ7VTDNKVAN46UJZZT34IE655A24NAMAYEL`
+  - agent_registry: `CDBJUSCATYVGC7EWFRUGLYDTJYGZIRJFDFL7RRRLO4CLQ3A6YN4MPAHG`
+  - payment_escrow: `CA2H2JZZSS3D4B74QZLF4K7AJZO5M42K22YBI66DPBOAYA62WHDHUY4R`
+  - Evidence: `deploy-evidence/deploy-testnet-20261229T082922Z.md` (2026-12-29 redeploy:
+    device_registry tag hardware profiles, Sprint 2 week 3; WASM SHA-256 hashes listed there).
+    Previous: `deploy-testnet-20261222T070907Z.md` (escrow security-review fixes). **New deployer/admin**
     `GBOTQMALHWAQ3TLPHPZRJG4WMBTPNKINQRY4BK2MTS4UMBHNDXJPS5AX` (local identity `deployer`; the same
     key is the GitHub secret `STELLAR_DEPLOYER_SECRET`). The old deployer key was lost.
     Older screenshots: `docs/Evidence/week4-security/`.
@@ -73,7 +74,11 @@ Build order matters: `agent_registry` + `device_registry` WASM before `payment_e
     `sdk/agent-sdk/src/networks.ts` + `sdk/agent-sdk/README.md`, `extension/` tests/store scripts,
     PROGRESS.md). `scripts/redeploy-contracts.sh UPDATE_ENV=1` auto-patches `frontend/.env`
     only — the docs above are manual.
-- Contract tests: 88 passing, 0 failed (`cargo test` from `backend/`, device 10 + agent 26 + escrow 52).
+- Contract tests: 98 passing, 0 failed (`cargo test` from `backend/`, device 20 + agent 26 + escrow 52).
+  **Tag hardware profiles live since the 2026-12-29 redeploy**: `device_registry.register_with_profile`,
+  `set_profile`, `get_profile` (`TagProfile { model: u32, sun: bool }`, models 0 unknown…4 NTAG424 DNA,
+  `InvalidProfile = 5`). Relay refuses proof-less requests for `sun` cards and repeated SUN proofs.
+  Live week 3 run: `deploy-evidence/week3-sun-testnet-20261229T084053Z.md`.
   **Hardened escrow live since the second 2026-12-22 redeploy** (`docs/contracts.md#escrow-hardening-2026-12-22`):
   escrow owner recorded at funding (only it can defund/sweep; nobody else funds/spends while it holds
   a balance, `NotDeviceOwner`), `claim` pays at most 25 per call (queue per merchant+token, `pending_count`),

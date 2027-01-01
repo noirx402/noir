@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use device_registry::{DeviceRegistry, DeviceRegistryClient};
+    use device_registry::{DeviceRegistry, DeviceRegistryClient, TagProfile, TAG_NTAG213, TAG_NTAG215, TAG_NTAG216, TAG_NTAG424_DNA, TAG_UNKNOWN};
     use soroban_sdk::{Address, BytesN, Env};
 
     fn random_address(env: &Env) -> Address {
@@ -187,5 +187,124 @@ mod tests {
         client.register(&wallet, &device_hash, &agent);
         // Non-owner revoke must panic NotOwner (#3).
         client.revoke(&other, &device_hash);
+    }
+
+    fn profile(model: u32, sun: bool) -> TagProfile {
+        TagProfile { model, sun }
+    }
+
+    #[test]
+    fn test_register_with_profile_records_each_tag_model() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        let wallet = random_address(&env);
+        let agent = random_address(&env);
+        for (model, sun) in [(TAG_NTAG213, false), (TAG_NTAG215, false), (TAG_NTAG216, false), (TAG_NTAG424_DNA, true)] {
+            let hash = random_bytes_32(&env);
+            client.register_with_profile(&wallet, &hash, &agent, &profile(model, sun));
+            assert_eq!(client.get_profile(&hash), profile(model, sun));
+            assert!(client.is_authorized(&hash, &agent));
+            assert_eq!(client.get_owner(&hash), wallet);
+        }
+        assert_eq!(client.wallet_device_count(&wallet), 4);
+    }
+
+    #[test]
+    fn test_plain_register_reads_as_unknown_profile() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        let (wallet, agent, hash) = (random_address(&env), random_address(&env), random_bytes_32(&env));
+        client.register(&wallet, &hash, &agent);
+        assert_eq!(client.get_profile(&hash), profile(TAG_UNKNOWN, false));
+    }
+
+    #[test]
+    fn test_owner_can_set_profile_later() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        let (wallet, agent, hash) = (random_address(&env), random_address(&env), random_bytes_32(&env));
+        client.register(&wallet, &hash, &agent);
+        client.set_profile(&wallet, &hash, &profile(TAG_NTAG424_DNA, true));
+        assert_eq!(client.get_profile(&hash), profile(TAG_NTAG424_DNA, true));
+        client.set_profile(&wallet, &hash, &profile(TAG_NTAG424_DNA, false));
+        assert_eq!(client.get_profile(&hash), profile(TAG_NTAG424_DNA, false));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #3)")]
+    fn test_set_profile_non_owner_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        let (wallet, agent, hash) = (random_address(&env), random_address(&env), random_bytes_32(&env));
+        client.register(&wallet, &hash, &agent);
+        client.set_profile(&random_address(&env), &hash, &profile(TAG_NTAG213, false));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #2)")]
+    fn test_set_profile_unregistered_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        client.set_profile(&random_address(&env), &random_bytes_32(&env), &profile(TAG_NTAG213, false));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #5)")]
+    fn test_sun_on_static_uid_tag_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        client.register_with_profile(&random_address(&env), &random_bytes_32(&env), &random_address(&env), &profile(TAG_NTAG215, true));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #5)")]
+    fn test_unknown_model_number_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        client.register_with_profile(&random_address(&env), &random_bytes_32(&env), &random_address(&env), &profile(9, false));
+    }
+
+    #[test]
+    fn test_invalid_profile_registers_nothing() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        let (wallet, hash) = (random_address(&env), random_bytes_32(&env));
+        let r = client.try_register_with_profile(&wallet, &hash, &random_address(&env), &profile(TAG_NTAG213, true));
+        assert!(r.is_err());
+        assert_eq!(client.wallet_device_count(&wallet), 0);
+        assert!(client.try_get_device(&hash).is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #4)")]
+    fn test_register_with_profile_duplicate_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        let (wallet, agent, hash) = (random_address(&env), random_address(&env), random_bytes_32(&env));
+        client.register(&wallet, &hash, &agent);
+        client.register_with_profile(&random_address(&env), &hash, &agent, &profile(TAG_NTAG424_DNA, true));
+    }
+
+    #[test]
+    fn test_revoke_clears_profile_so_next_owner_starts_clean() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = deploy(&env);
+        let (wallet, agent, hash) = (random_address(&env), random_address(&env), random_bytes_32(&env));
+        client.register_with_profile(&wallet, &hash, &agent, &profile(TAG_NTAG424_DNA, true));
+        client.revoke(&wallet, &hash);
+        assert!(client.try_get_profile(&hash).is_err());
+        let next = random_address(&env);
+        client.register(&next, &hash, &agent);
+        assert_eq!(client.get_profile(&hash), profile(TAG_UNKNOWN, false));
     }
 }
